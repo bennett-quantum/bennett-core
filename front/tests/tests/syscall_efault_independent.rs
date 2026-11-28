@@ -514,3 +514,11 @@ fn scalar_arguments_are_taken_as_their_declared_types() {
 fn vectors_check_the_position_plus_the_capped_total() {
     assert_agrees("efault-iov", "vector-capped-total", false);
 }
+
+/// Witness of the file-size limit: an appending write past `LONG_MAX`, the device's largest file size as tmpfs's,
+/// is shortened there and `EFBIG` at it (Linux's `generic_write_check_limits`). Device before: `EFBIG` for the
+/// write that Linux shortens to 4 bytes, and the rows after it differed from there on.
+#[test]
+fn appending_writes_stop_at_the_largest_file_size() {
+    assert_agrees("efault-iov", "append-at-limit", false);
+}

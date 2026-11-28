@@ -205,7 +205,11 @@ components before later ones, a last component `.`, `..` or the root refused by 
 renames, and once removed they name nothing (relative names then give `ENOENT`; Linux would still find `.`
 and `..` there, a recorded debt). `O_ACCMODE` opens for neither reading nor writing, directories accept
 `fsync`, and `SEEK_DATA`/`SEEK_HOLE` report the model's unwritten 4096-byte pages as holes, as ext4 and tmpfs
-with 4 KiB blocks do. A vector with a bad element after a good one transfers the good part, except on the
+with 4 KiB blocks do. A file's largest size is `LONG_MAX` bytes, tmpfs's (Linux's `MAX_LFS_FILESIZE`; ext4's
+is smaller, so natively the limit depends on the file system): `truncate`, `ftruncate` and `lseek` reach it, an
+appending write that would pass it is shortened there and one at it is `EFBIG`, as Linux's
+`generic_write_check_limits` (any other write that would pass it is `EINVAL` before, "Structures in system
+calls"). A vector with a bad element after a good one transfers the good part, except on the
 console, which is checked whole ("Structures in system calls"). A directory descriptor of the `*at` calls is
 an `int` ("Arguments"), so `AT_FDCWD` passed with its upper 32 bits clear is still the working directory. The
 CPU-time clocks of the caller (`clock_getcpuclockid`, `pthread_getcpuclockid`) share the clock's counter.

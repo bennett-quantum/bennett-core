@@ -19,6 +19,9 @@
 static void *checked_malloc(size_t n) { void *p=malloc(n); if(!p) __builtin_trap(); return p; }
 static void *checked_calloc(size_t n,size_t size) { void *p=calloc(n,size); if(!p) __builtin_trap(); return p; }
 
+/* The largest size of a file, as tmpfs's (Linux's MAX_LFS_FILESIZE): a length, a position and a size reach
+ * LONG_MAX at most. */
+#define BENNETT_FILE_SIZE_MAX ((uint64_t)LONG_MAX)
 struct page { uint64_t number; struct page *next; unsigned char bytes[4096]; };
 struct bennett_inode {
     enum bennett_file_kind kind;
@@ -246,9 +249,13 @@ long __bennett_rt_vfs_io(struct bennett_file *f,void *buffer,uint64_t n,int writ
     struct bennett_inode *i=f->inode;
     uint64_t pos=positional?offset:f->pos;
     if(writing && (f->flags&O_APPEND)) pos=i->size;
-    /* The caller refused a position plus count beyond LONG_MAX (EINVAL, rw_verify_area); an appending write,
-     * whose position is the size, can still pass it. */
-    if(pos>LONG_MAX || n>(uint64_t)LONG_MAX-pos) return -EFBIG;
+    /* The caller refused a position plus count beyond LONG_MAX (EINVAL, rw_verify_area), so only an appending
+     * write, whose position is the size, can reach the file system's largest size: it is shortened there and
+     * EFBIG at it, as Linux's generic_write_check_limits. */
+    if(writing) {
+        if(pos>=BENNETT_FILE_SIZE_MAX) return -EFBIG;
+        if(n>BENNETT_FILE_SIZE_MAX-pos) n=BENNETT_FILE_SIZE_MAX-pos;
+    }
     if(!writing) { if(pos>=i->size) n=0; else if(n>i->size-pos) n=i->size-pos; }
     if(__bennett_user_unmapped(buffer,n)) return -EFAULT;
     unsigned char *bytes=buffer; uint64_t done=0;

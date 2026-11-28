@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
 #include <unistd.h>
@@ -342,6 +343,33 @@ int main(int argc, char **argv)
         errno = 0; r = syscall(SYS_readv, f, two, 2); report("readv-two-over", r, errno);
         errno = 0; r = syscall(SYS_writev, f, two, 2); report("writev-two-over", r, errno);
         errno = 0; r = syscall(SYS_readv, f, &one, 1); report("readv-one-over", r, errno);
+        return 0;
+    }
+    if (!strcmp(c, "append-at-limit")) {
+        /* An appending write is shortened at the file system's largest size, LONG_MAX, and is EFBIG there
+         * (Linux's generic_write_check_limits); its position is the size, and the call's own position has passed
+         * rw_verify_area before. */
+        int f = limit_file(O_APPEND);
+        char got[8] = { 0 };
+        struct iovec v = { "uvwxyz", 6 };
+        struct stat st;
+        errno = 0; r = ftruncate(f, LONG_MAX - 4); report("truncate-near-limit", r, errno);
+        errno = 0; r = syscall(SYS_write, f, "abcdefgh", 8l); report("append-shortened", r, errno);
+        errno = 0; r = fstat(f, &st); report("size-is-limit", r == 0 && st.st_size == LONG_MAX, errno);
+        errno = 0; r = lseek(f, 0, SEEK_CUR); report("position-is-limit", r == LONG_MAX, errno);
+        errno = 0; r = syscall(SYS_pread64, f, got, 4l, LONG_MAX - 4); report("pread-tail", r, errno);
+        printf("tail=%.4s\n", got);
+        errno = 0; r = syscall(SYS_write, f, "x", 1l); report("append-past-own-position", r, errno);
+        errno = 0; r = lseek(f, 0, SEEK_SET); report("seek-start", r, errno);
+        errno = 0; r = syscall(SYS_write, f, "x", 1l); report("append-at-limit", r, errno);
+        errno = 0; r = syscall(SYS_writev, f, &v, 1l); report("appendv-at-limit", r, errno);
+        errno = 0; r = syscall(SYS_write, f, "x", 0l); report("append-nothing-at-limit", r, errno);
+        errno = 0; r = ftruncate(f, LONG_MAX - 2); report("truncate-below-limit", r, errno);
+        errno = 0; r = syscall(SYS_writev, f, &v, 1l); report("appendv-shortened", r, errno);
+        errno = 0; r = fstat(f, &st); report("size-is-limit-again", r == 0 && st.st_size == LONG_MAX, errno);
+        errno = 0; r = syscall(SYS_pwrite64, f, "pq", 2l, LONG_MAX - 2); report("pwrite-to-limit", r, errno);
+        errno = 0; r = syscall(SYS_pread64, f, got, 2l, LONG_MAX - 2); report("pread-tail-again", r, errno);
+        printf("tail=%.2s\n", got);
         return 0;
     }
     if (!strcmp(c, "getcwd-low8")) {
