@@ -1674,13 +1674,28 @@ each `apply` used, and a result build with those counts, which prints what the m
 with one step less, an input of that `apply` ends at the budget. Both levels print the same with every seed. What
 they print is in the stand-in's comparison class: the thesis program's eight shots each measure `q = 0, r = 1` or
 `q = 1, r = 0`; Grover prints the stand-in's line, `iterations 12, measured 235, is_marked = 1`; each `y` Shor
-measures has nonzero probability in the stand-in's table for its exponent register, and the last line is `15 = 3 x
-5`. The budgets measured on the device, at `-O0` and `-O2`: `negate` 17 and 17 steps, `is_marked` 21 and 21,
-`modexp` 100 and 99 (the stand-in counts its own steps, `docs/HANDLES.md`, section 7).
+measures has nonzero probability in the stand-in's table for its exponent register, and the last line is `15 = 3 x 5`. The
+distributions themselves are compared as well, since a wrong oracle can print lines of that class (a period-2 oracle
+for Shor gives `y` = 0 or 128, and both factor 15): just before the first measurement after each `apply` of the
+measured register's width, the test reads the probabilities of that register's values from the simulator's state (a
+snapshot of a replay with the same seed, taken only before the steps that reduce the stored configurations; the
+register's head column from its handle, its qubits through the wire table) and compares them with the stand-in's
+table within 10^-6, the stand-in printing six decimals: Shor's exponent register in every attempt with 1/4 each on
+0, 64, 128 and 192; Grover's search register with the stand-in's table (235 with probability 0.999947); the thesis
+program's `q` and `r` jointly, 1/2 each on `q = 0, r = 1` and `q = 1, r = 0`, in every shot, where the stand-in
+gives `q` 1/2 each and `r` the negation of the `q` it measured with certainty. The test runs Shor with a period-2
+oracle (base 4 in the applied function) and asserts that the printed checks pass and the distribution check fails.
+The budgets measured on the device, at `-O0` and `-O2`: `negate` 17 and 17 steps, `is_marked` 21 and 21, `modexp`
+100 and 99 (the stand-in counts its own steps, `docs/HANDLES.md`, section 7).
 
 Every `apply` of the three programs runs on the simulator's direct evaluation. The counter, the OpenQASM writer and
-`--apply-circuit` stop at the first one by name ("apply to a block is evaluated by the simulator only"), so the
-Toffoli and qubit counts of these programs wait on the gate emitter's D17.
+`--apply-circuit` stop at the first one by name ("apply to a block is evaluated by the simulator only"). The Toffoli
+and qubit counts of these programs wait on two things: the gate emitter's D17, and the counter's synthetic
+measurement bits. Each program measures its fault register after every `apply` (`bq_faults_check`); the counter
+gives that measurement its seeded synthetic bits, not the register's value, so even with the `apply` removed each
+program reads a nonzero fault code there and ends (`fault bad_gate in negate`, `in is_marked`, `in modexp`, status
+4, after 1 to 10 gates at seed 0), and its counts describe that short execution. A count of the whole program needs
+the counter to take those outcomes from the state (as the OpenQASM writer does by default) or another source.
 
 The simulator holds a released register's qubits as unnamed columns (the partial trace kept exactly), so a register
 released while entangled keeps its values in the state: Shor for 15 releases its residue register (4 values) in
