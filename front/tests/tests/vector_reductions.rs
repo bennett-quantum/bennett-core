@@ -1,6 +1,8 @@
-//! Integer vector reductions (`front/src/Passes.h`, `scalariseSealed`): C whose loops clang `-O2`'s vectorisers turn into a vector
-//! accumulator ended by `llvm.vector.reduce.*` gives the native results, at `-O0` and at `-O2` with the vectorisers
-//! on, as clang's default `-O2` compiles (the SQLite amalgamation's checksum is the first such loop met).
+//! Vector reductions (`front/src/Reductions.h`): C whose loops clang `-O2`'s vectorisers turn into a vector
+//! accumulator ended by `llvm.vector.reduce.*`, and the `__builtin_reduce_*` builtins at 3, 5 and 7 lanes of 8- to
+//! 64-bit integers and of floating-point values, give the native results, at `-O0` and at `-O2` with the
+//! vectorisers on, as clang's default `-O2` compiles (the SQLite amalgamation's checksum is the first such loop met);
+//! so do `fmaximum` and `fminimum` from LLVM IR, with NaNs and signed zeros.
 use bennett_exec::Outcome;
 use bennett_front_tests::{CLANG_FLAGS, c_dir, clang, lower, native_build, out_dir, run};
 use std::process::Command;
@@ -8,8 +10,28 @@ use std::process::Command;
 /// clang's default `-O2`, with its vectorisers, and the tests' debug and name options.
 const VECTORISED_O2: &[&str] = &["-O2", "-gline-tables-only", "-fno-discard-value-names"];
 
-/// The reductions the loops of `vector_reductions.c` become at `-O2`, each of which must be in the input.
-const REDUCTIONS: [&str; 7] = ["add", "xor", "and", "or", "mul", "smax", "umin"];
+/// Reductions `vector_reductions.c` becomes at `-O2`, each of which must be in the input: every integer kind, at
+/// 3, 5 and 7 lanes among them, and every floating-point kind clang writes from C, ordered and with `reassoc`.
+const REDUCTIONS: [&str; 18] = [
+    "call i32 @llvm.vector.reduce.add.v4i32(",
+    "call i8 @llvm.vector.reduce.add.v3i8(",
+    "call i16 @llvm.vector.reduce.mul.v5i16(",
+    "call i64 @llvm.vector.reduce.and.v7i64(",
+    "call i32 @llvm.vector.reduce.or.v3i32(",
+    "call i8 @llvm.vector.reduce.xor.v7i8(",
+    "call i64 @llvm.vector.reduce.smax.v5i64(",
+    "call i16 @llvm.vector.reduce.smin.v7i16(",
+    "call i8 @llvm.vector.reduce.umax.v5i8(",
+    "call i32 @llvm.vector.reduce.umin.v7i32(",
+    "call float @llvm.vector.reduce.fmax.v3f32(",
+    "call double @llvm.vector.reduce.fmin.v7f64(",
+    "call float @llvm.vector.reduce.fadd.v4f32(",
+    "call reassoc float @llvm.vector.reduce.fadd.v4f32(",
+    "call double @llvm.vector.reduce.fmul.v2f64(",
+    "call reassoc double @llvm.vector.reduce.fmul.v2f64(",
+    "call float @llvm.vector.reduce.fmax.v4f32(",
+    "call double @llvm.vector.reduce.fmax.v5f64(",
+];
 
 /// `(seed, count)` pairs: counts below, at and above the vector width, odd ones for the remainder loop, and the
 /// array's capacity.
@@ -43,8 +65,8 @@ fn the_vectorised_input_has_every_reduction() {
         .unwrap_or_else(|e| panic!("clang: {e}"));
     assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
     let text = std::fs::read_to_string(&text).unwrap_or_else(|e| panic!("{text:?}: {e}"));
-    for kind in REDUCTIONS {
-        assert!(text.contains(&format!("@llvm.vector.reduce.{kind}.")), "no llvm.vector.reduce.{kind} in the input");
+    for call in REDUCTIONS {
+        assert!(text.contains(call), "no `{call}` in the input");
     }
     assert!(
         text.contains("insertelement <4 x i32>"),
@@ -63,6 +85,47 @@ fn vector_reductions_give_the_native_results() {
         for (&(seed, count), &expected) in INPUTS.iter().zip(&native) {
             let outcome = run(&module, "entry", &[seed, count], 0);
             assert_eq!(outcome, Outcome::Returned(Some(u128::from(expected))), "{name}: entry({seed}, {count})");
+        }
+    }
+}
+
+/// Bits of doubles: 1, 2, 3, a quiet NaN, +0, -0, -infinity.
+const ONE: u64 = 0x3ff0_0000_0000_0000;
+const TWO: u64 = 0x4000_0000_0000_0000;
+const THREE: u64 = 0x4008_0000_0000_0000;
+const NAN: u64 = 0x7ff8_0000_0000_0000;
+const PLUS_ZERO: u64 = 0;
+const MINUS_ZERO: u64 = 0x8000_0000_0000_0000;
+const MINUS_INFINITY: u64 = 0xfff0_0000_0000_0000;
+
+/// `fmaximum` and `fminimum` over `<3 x double>` from LLVM IR: a NaN in any lane propagates, -0 is below +0.
+#[test]
+fn fmaximum_and_fminimum_give_the_native_results() {
+    let triples: [[u64; 3]; 7] = [
+        [ONE, TWO, THREE],
+        [NAN, ONE, TWO],
+        [ONE, NAN, TWO],
+        [ONE, TWO, NAN],
+        [MINUS_ZERO, PLUS_ZERO, MINUS_INFINITY],
+        [PLUS_ZERO, MINUS_ZERO, MINUS_ZERO],
+        [MINUS_INFINITY, THREE, MINUS_ZERO],
+    ];
+    let source = c_dir().join("vector_reductions_nan.ll");
+    let driver = c_dir().join("vector_reductions_nan.c");
+    let driver = driver.to_str().expect("a UTF-8 path");
+    let executable = native_build(&source, "vector_reductions_nan", &["-Wno-override-module", driver]);
+    let args: Vec<String> = triples.iter().flatten().map(u64::to_string).collect();
+    let output = Command::new(&executable).args(&args).output().unwrap_or_else(|e| panic!("{executable:?}: {e}"));
+    assert!(output.status.success(), "the native build failed: {output:?}");
+    let native: Vec<u64> =
+        String::from_utf8_lossy(&output.stdout).lines().map(|l| l.parse().expect("a number")).collect();
+    assert_eq!(native.len(), triples.len());
+    for (level, flags) in [("O0", CLANG_FLAGS), ("O2", VECTORISED_O2)] {
+        let name = format!("vector_reductions_nan.{level}");
+        let module = lower(&source, &name, flags, &[]);
+        for (triple, &expected) in triples.iter().zip(&native) {
+            let outcome = run(&module, "entry", triple, 0);
+            assert_eq!(outcome, Outcome::Returned(Some(u128::from(expected))), "{name}: entry{triple:x?}");
         }
     }
 }

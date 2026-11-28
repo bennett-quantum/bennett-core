@@ -83,7 +83,7 @@ The startup enters musl's own start and exit code. Limits and options, including
 explicit stderr fault, are in [rt/musl/README.md](rt/musl/README.md).
 
 `bennett-front` runs its own O2 pipeline, so the input need not be optimised. It may come from clang's vectorisers:
-vector values are split into their elements, and integer vector reductions are expanded first (`docs/DESIGN.md`).
+vector values are split into their elements, and vector reductions are expanded first (`docs/DESIGN.md`).
 `float`, `double` and `long double` become calls of the floating-point runtime, `target/front/float-runtime.bc` by default
 (`--float-runtime file.bc` takes any bitcode defining the libgcc soft-float names). Complex products and quotients
 call libgcc's six self-contained helpers (including long-double division), from

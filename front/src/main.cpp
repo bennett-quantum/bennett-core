@@ -15,6 +15,7 @@
 #include "Outline.h"
 #include "HandleProgram.h"
 #include "Passes.h"
+#include "Reductions.h"
 #include "RelativeLoads.h"
 #include "SoftFloat.h"
 #include "Startup.h"
@@ -154,6 +155,9 @@ int main(int argc, char **argv) {
   bennett::linkComplexHelpers(*module,
                               complexRuntime.empty() ? besideFront(argv[0], "complex-runtime.bc") : complexRuntime);
   verify(*module, "after linking the complex multiply and divide helpers");
+  // Before the floating-point lowering, which would take a reduction for an element-wise operation (Reductions.h).
+  bennett::expandReductions(*module);
+  verify(*module, "after expanding vector reductions");
   bool softFloat = bennett::lowerFloatOperations(
       *module, floatRuntime.empty() ? besideFront(argv[0], "float-runtime.bc") : floatRuntime);
   verify(*module, "after lowering floating-point operations");

@@ -1349,17 +1349,26 @@ and utilities where they exist (`Abi.h`, `Normalise.h`):
   fields side by side, so code under a condition on a qubit can call such a function. **Other aggregate and vector
   results, and vector parameters**, go through memory: a result address, or the address of a copy.
   **Vector values** are split into their elements by LLVM's Scalarizer; a bitcast between a vector and an
-  integer goes through memory first. A **vector reduction** (`llvm.vector.reduce.add` and the others), which
-  clang `-O2`'s loop vectoriser writes for a loop that accumulates (a checksum: a `<4 x i32>` accumulator started
-  by `insertelement`, ended by `llvm.vector.reduce.add`), is first expanded by LLVM's own ExpandReductions into
-  shuffles and element-wise operations, which the Scalarizer then splits; before that, such input was refused at
-  the `insertelement`. The expansion is the first pass of the Scalarizer's run (`front/src/Passes.h`,
-  `scalariseSealed`), in `front/src/Passes.cpp`, the one module that runs LLVM's passes, under the same seal of the
-  classified instructions. By then no floating-point value is left, so each reduction is one over integers, whose
-  result does not depend on the order of the elements. Tests (`front/tests/tests/vector_reductions.rs`): seven
-  reductions (add, xor, and, or, mul, smax, umin; the input is checked to carry each) over run-time trip counts at
-  `-O0` and at clang's default `-O2`, equal to native. Measured with the same pass run just before the Scalarizer's
-  run: Grover over SQLite with the amalgamation at clang's default `-O2` links (457 s wall, 674 MiB peak resident
+  integer goes through memory first. A **vector reduction** (`llvm.vector.reduce.*`), which clang `-O2`'s loop
+  vectoriser writes for a loop that accumulates (a checksum: a `<4 x i32>` accumulator started by `insertelement`,
+  ended by `llvm.vector.reduce.add`) and `__builtin_reduce_*` writes at any length (`<3 x i8>`), becomes scalar
+  operations on its elements in element order, before floating-point values are lowered (which would take it for
+  an element-wise operation; `front/src/Reductions.h`). Integer add, mul, and, or and xor are the binary
+  operation; smax, smin, umax and umin a comparison and a select. fadd and fmul start from their start operand,
+  `((start + e0) + e1) + ...`: the order of an ordered reduction, and one of the orders a reduction with `reassoc`
+  allows, which may round otherwise than a native build's tree of shuffles. fmax and fmin become `maxnum` and
+  `minnum` (a quiet NaN element is ignored), fmaximum and fminimum `maximum` and `minimum` (a NaN propagates, -0 is
+  below +0), each lowered as the floating-point section says. A reduction over a vector of scalable length is
+  refused by name. Before this, such input was refused at the `insertelement`, or the front crashed on a
+  floating-point maximum. Tests (`front/tests/tests/vector_reductions.rs`), at `-O0` and at clang's default `-O2`,
+  equal to native, the `-O2` input checked to carry each reduction: the loops' seven integer reductions over
+  run-time trip counts; the builtins at 3, 5 and 7 lanes of signed and unsigned 8-, 16-, 32- and 64-bit integers;
+  float and double maxima and minima at 3, 4, 5 and 7 lanes with a NaN lane; float sums and double products,
+  ordered and with `reassoc`, over small integers (exact in every order); `fmaximum` and `fminimum` from LLVM IR
+  with NaNs and signed zeros. Not built: a `bool` vector, which clang reduces through a bitcast of `<3 x i1>` to
+  `i3`, is refused by name at its `insertelement`. Measured with an earlier form of the expansion (LLVM's
+  ExpandReductions just before the Scalarizer, which covered the power-of-two integer reductions SQLite has):
+  Grover over SQLite with the amalgamation at clang's default `-O2` links (457 s wall, 674 MiB peak resident
   memory) and prints the native result with seed 1.
 - **Computed goto** numbers the blocks whose address is taken and makes each `indirectbr` a `switch`, as
   LLVM's IndirectBrExpand does. **Empty inline assembly** (an optimisation barrier) is removed, its outputs
