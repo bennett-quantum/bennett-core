@@ -962,22 +962,201 @@ powmod.exit(i64 %result.0.lcssa.i):
     store i64 %result.0.lcssa.i, %residue
     ret";
 
-/// A cost debt, measured (`docs/DESIGN.md`, "`apply` to a block"): the in-place construction recognises the
-/// loop of the register form and of `powmod` as a copied call, whose modulus is a parameter, but not this one,
-/// whose modulus is loaded from the block and whose entry test leads to a preheader, so it takes the step
-/// machine. The circuit gives the direct evaluation's state at the budgets around its measured steps.
 #[test]
-fn shor_for_15_inlined_agrees_on_the_step_machine() {
+fn shor_for_15_inlined_uses_the_in_place_circuit_at_its_measured_budget() {
     let case = |budget| Case { body: MODEXP_INLINED, helpers: "", ..shor(budget) };
-    let measured = agree(&case(1000), ApplyMode::Automatic, "measuring inlined Shor").expect("a step count");
-    for budget in [measured - 1, measured] {
-        agree(&case(budget), ApplyMode::Automatic, &format!("inlined Shor, budget {budget}"));
+    let measured = direct(&case(1000).module()).2.expect("a step count");
+    assert_eq!(measured, 99);
+    for budget in [measured - 1, measured, 100] {
+        let case = case(budget);
+        agree(&case, ApplyMode::Automatic, &format!("inlined Shor, budget {budget}"));
+        let (_, state, compiled) = emitted(&case.module(), ApplyMode::Automatic);
+        let cost = compiled[0].1;
+        let faults = state
+            .quantum
+            .amplitudes
+            .iter()
+            .filter_map(|(values, _)| (values[2] != 0).then_some((values[0], values[2])))
+            .collect::<Vec<_>>();
+        if budget == measured - 1 {
+            assert_eq!(faults, [(255, Fault::Budget.code())]);
+            assert!(!matches!(cost.construction, Construction::ModularInPlace { .. }));
+        } else {
+            assert!(faults.is_empty());
+            assert_eq!(cost.construction, Construction::ModularInPlace { passes: 8 });
+            assert_eq!((cost.gates, cost.scratch), ([962, 3236, 1552], 16));
+            if budget == measured {
+                println!(
+                    "| Shor 15 inlined block | budget {budget} | {:?} | scratch {} | {} |",
+                    cost.gates, cost.scratch, cost.construction
+                );
+            }
+        }
     }
-    let (_, _, compiled) = emitted(&case(measured).module(), ApplyMode::Automatic);
-    let cost = compiled[0].1;
-    println!(
-        "| Shor 15 inlined block | budget {measured} | {:?} | scratch {} | {} |",
-        cost.gates, cost.scratch, cost.construction
+}
+
+const MOD5_LOOP: &str = r#"    %exp = load i2 %b
+    %modptr = add i64 %b, 1
+    %modulus = load i8 %modptr
+    br loop(i8 1, i8 2, %exp)
+loop(i8 %r, i8 %a, i2 %e):
+    %empty = icmp eq i2 %e, 0
+    br %empty, exit(%r), test
+test:
+    %odd = trunc i2 %e to i1
+    br %odd, product, next(%r)
+product:
+    %full = mul i8 %r, %a
+    %updated = urem i8 %full, %modulus
+    br next(%updated)
+next(i8 %residue):
+    %square = mul i8 %a, %a
+    %a1 = urem i8 %square, %modulus
+    %e1 = lshr i2 %e, 1
+    br loop(%residue, %a1, %e1)
+exit(i8 %out):
+    %outptr = add i64 %b, 2
+    store i8 %out, %outptr
+    ret"#;
+
+fn mod5(body: &str) -> Case<'_> {
+    Case {
+        registers: &[2, 4],
+        hadamards: &[(1, 0), (1, 1)],
+        image: &[0, 5, 0, 0],
+        fields: &[(1, 0, 2, 0, IN), (2, 0, 4, 2, OUT)],
+        controls: &[],
+        body,
+        helpers: "",
+        budget: 40,
+        memory: 8192,
+    }
+}
+
+fn mod5_outputs(case: &Case<'_>) -> (Measured, Vec<(u64, u64)>) {
+    agree(case, ApplyMode::Automatic, "modular recurrence");
+    let (_, state, compiled) = emitted(&case.module(), ApplyMode::Automatic);
+    let rows = state.quantum.amplitudes.iter().map(|(regs, _)| (regs[0], regs[1])).collect();
+    (compiled[0].1, rows)
+}
+
+#[test]
+fn even_update_requires_a_reached_stage() {
+    let body = MOD5_LOOP.replace("br %odd, product, next(%r)", "br %odd, next(%r), product");
+    let (cost, outputs) = mod5_outputs(&mod5(&body));
+    assert_eq!(cost.construction, Construction::ModularInPlace { passes: 2 });
+    assert_eq!(outputs, [(0, 1), (1, 1), (2, 2), (3, 1)]);
+}
+
+#[test]
+fn in_place_proof_checks_every_declared_output_bit() {
+    for stored in [false, true] {
+        let body = if stored {
+            MOD5_LOOP.replace(
+                "    ret",
+                "    %second = add i64 %b, 3
+    store i8 1, %second
+    ret",
+            )
+        } else {
+            MOD5_LOOP.to_owned()
+        };
+        let fields = [(1, 0, 2, 0, IN), (2, 0, 4, 2, OUT), (2, 4, 1, 3, OUT)];
+        let case = Case { registers: &[2, 5], image: &[0, 5, 0, u8::from(!stored)], fields: &fields, ..mod5(&body) };
+        let (cost, outputs) = mod5_outputs(&case);
+        assert!(!matches!(cost.construction, Construction::ModularInPlace { .. }));
+        assert_eq!(outputs, [(0, 17), (1, 18), (2, 20), (3, 19)]);
+    }
+}
+
+#[test]
+fn in_place_proof_joins_split_entries_and_two_updates_per_iteration() {
+    let split = MOD5_LOOP.replacen(
+        "    br loop(i8 1, i8 2, %exp)",
+        "    %choose = trunc i2 %exp to i1
+    br %choose, left, right
+left:
+    br loop(i8 1, i8 2, %exp)
+right:
+    br loop(i8 1, i8 2, %exp)",
+        1,
     );
-    assert!(matches!(cost.construction, Construction::StepMachine { .. }), "{cost:?}: update the debt");
+    let unrolled = MOD5_LOOP.replace(
+        "    br loop(%residue, %a1, %e1)",
+        r#"    %finished = icmp eq i2 %e1, 0
+    br %finished, exit(%residue), second
+second:
+    %odd2 = trunc i2 %e1 to i1
+    br %odd2, product2, next2(%residue)
+product2:
+    %full2 = mul i8 %residue, %a1
+    %updated2 = urem i8 %full2, %modulus
+    br next2(%updated2)
+next2(i8 %residue2):
+    %square2 = mul i8 %a1, %a1
+    %a2 = urem i8 %square2, %modulus
+    %e2 = lshr i2 %e, 2
+    br loop(%residue2, %a2, %e2)"#,
+    );
+    for body in [MOD5_LOOP, &split, &unrolled] {
+        let (cost, outputs) = mod5_outputs(&mod5(body));
+        assert_eq!(cost.construction, Construction::ModularInPlace { passes: 2 });
+        assert_eq!(outputs, [(0, 1), (1, 2), (2, 4), (3, 3)]);
+    }
+
+    let differing = split.replace("right:\n    br loop(i8 1, i8 2,", "right:\n    br loop(i8 1, i8 4,");
+    let (cost, outputs) = mod5_outputs(&mod5(&differing));
+    assert!(!matches!(cost.construction, Construction::ModularInPlace { .. }));
+    assert_eq!(outputs, [(0, 1), (1, 2), (2, 1), (3, 3)]);
+}
+
+#[test]
+fn in_place_xors_nonzero_destination_under_superposed_control() {
+    let case = Case { registers: &[2, 4, 1], controls: &[(3, 0)], hadamards: &[(3, 0)], ..mod5(MOD5_LOOP) };
+    let text = case.text().replace(
+        "    %fa = faddr @f",
+        "    x %r1[0]
+    x %r1[1]
+    x %r2[0]
+    %fa = faddr @f",
+    );
+    let module = load(&text).expect("controlled example");
+    let (outcome, expected, _) = direct(&module);
+    let (emitted_outcome, actual, compiled) = emitted(&module, ApplyMode::Automatic);
+    assert_eq!(emitted_outcome, outcome);
+    assert_eq!(outcome, Outcome::Returned(Some(0)));
+    assert_eq!(expected.quantum.wires, actual.quantum.wires);
+    assert_eq!(expected.quantum.amplitudes, actual.quantum.amplitudes);
+    assert_eq!(compiled[0].1.construction, Construction::ModularInPlace { passes: 2 });
+    let rows = &actual.quantum.amplitudes;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].0, [3, 1, 0, 0]);
+    assert_eq!(rows[1].0, [3, 2, 1, 0]);
+    assert_eq!(rows[0].1, rows[1].1);
+    assert!((rows[0].1.re - std::f64::consts::FRAC_1_SQRT_2).abs() <= f64::EPSILON);
+    assert_eq!(rows[0].1.im, 0.0);
+}
+
+#[test]
+fn shor_for_15_inlined_registers_reach_the_in_place_cost() {
+    use bennett_emit::{ApplyInput, Argument, compile_apply};
+
+    let module = load(include_str!("fixtures/shor_powmod_15_inlined.bn")).expect("optimized register oracle");
+    let input = ApplyInput {
+        module: &module,
+        callee: module.function_named("oracle").expect("oracle"),
+        args: &[Argument::Register(0..8)],
+        out: 8..16,
+        fault: 16..21,
+        budget: 100,
+        entry_fault: None,
+        stack_available: 65536,
+        memory: None,
+        scratch_start: 21,
+    };
+    let measured = Measured::of(&compile_apply(input.clone()).expect("register oracle circuit"));
+    assert_eq!(measured.construction, Construction::ModularInPlace { passes: 8 });
+    assert_eq!((measured.gates, measured.scratch), ([962, 3236, 1552], 16));
+    let short = compile_apply(ApplyInput { budget: 96, ..input }).expect("short-budget register oracle");
+    assert!(!matches!(short.construction, Construction::ModularInPlace { .. }));
 }

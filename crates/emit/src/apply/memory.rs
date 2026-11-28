@@ -133,6 +133,8 @@ impl<'a> Memory<'a> {
         let mut word = Word::new();
         for &(address, bits) in fields {
             for start in (0..bits).step_by(8) {
+                #[cfg(test)]
+                super::modular_loop::tests::record_exit_read();
                 let at = address + (start / 8) as u64;
                 let initial = self.base.and_then(|base| base.read(at, Width::BYTE).ok()).map_or(0, |bytes| bytes[0]);
                 word.extend(self.byte(at, initial).into_iter().take(bits - start));
@@ -143,6 +145,10 @@ impl<'a> Memory<'a> {
 
     pub(super) fn counts(&self) -> MemoryCounts {
         self.counts
+    }
+
+    pub(super) fn proof_copy_work(&self) -> usize {
+        self.bytes.len() * 9
     }
 
     // A speculative exit uses arbitrary symbolic residue wires. Address replay

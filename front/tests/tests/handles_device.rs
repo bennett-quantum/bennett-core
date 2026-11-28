@@ -12,9 +12,8 @@
 //! gate emitter (`counted`), every `apply` compiled to gates, with the measurement outcomes of a simulation of the
 //! counted commands, so that each program reads its fault register and its results as on the simulator and runs to
 //! its end: the same checks of its output hold, and the Toffoli and qubit counts of each `apply` and of the whole
-//! run are printed. Shor at `-O2` compiles its `modexp` to the step machine (a cost debt, `docs/DESIGN.md`,
-//! "Translating the handle interface"), a circuit with thousands of scratch qubits that the simulation would take
-//! far longer than the other runs to carry out, so only its first `apply`'s circuit is counted (`circuits`).
+//! run are printed. For Shor at `-O2` the test counts the first `modexp` circuit (`circuits`) and checks
+//! its construction, Toffolis, scratch and peak qubits.
 use bennett_emit::{
     ApplyMode, CompiledApply, Construction, CountingAlongside, CountingDevice, Counts, GateCompiler, LowerControls,
     seeded_bits,
@@ -507,9 +506,10 @@ fn shor_for_15_runs_on_the_device() {
         let n = attempts as u128;
         assert_eq!(totals(counted), (978 * n, 3_276 * n, 1_552 * n, 33), "{counted:?}");
     }
-    // -O2: the first modexp's circuit only, the step machine at its measured budget (a cost debt).
+    // -O2: the first modexp's in-place circuit at its measured budget.
     let [first] = first else { panic!("one circuit count at -O2: {first:?}") };
-    assert!(matches!(first.applies.first(), Some((72_900, 6_203, Construction::StepMachine { .. }))), "{first:?}");
+    assert_eq!(first.applies.first(), Some(&(1_552, 16, Construction::ModularInPlace { passes: 8 })), "{first:?}");
+    assert_eq!(first.counts.peak_qubits, 33, "{first:?}");
     for run in runs {
         check_shor_lines(&run, exponent);
         assert!(shor_distribution_is(&run, exponent), "{:?}\n{exponent:?}", run.before);

@@ -200,6 +200,15 @@ impl<'a> Program<'a> {
         }
     }
 
+    /// Bytes read and bits constructed when the proof extracts the out fields.
+    pub(super) fn extraction_work(&self, work: &mut super::modular_work::Work) -> Option<(usize, usize)> {
+        let fields = self.extraction.as_deref().unwrap_or_default();
+        work.charge(fields.len())?;
+        fields.iter().try_fold((0usize, 0usize), |(bytes, bits), &(_, width)| {
+            Some((bytes.checked_add(width.div_ceil(8))?, bits.checked_add(width)?))
+        })
+    }
+
     pub(super) fn root(&self) -> &Frame<'a> {
         &self.copies[0].frame
     }
@@ -249,11 +258,19 @@ impl<'a> Program<'a> {
         if !matches!(self.block(point).insts.get(point.index), Some(Inst::Call { .. })) {
             return None;
         }
+        self.resolved_child(point)
+    }
+
+    pub(super) fn resolved_child(&self, point: Point) -> Option<Point> {
         let Site::Call(Ok(index), _) = self.copies[point.copy].sites.get(&(point.block, point.index))? else {
             return None;
         };
         self.copies[*index].available_stack?;
         Some(Point { copy: *index, ..Point::entry(BlockId(0)) })
+    }
+
+    pub(super) fn resolved_child_slots(&self, point: Point) -> usize {
+        self.resolved_child(point).map_or(0, |child| self.copies[child.copy].slots.len())
     }
 
     pub(super) fn resume(&self, point: Point) -> Option<Point> {

@@ -936,7 +936,39 @@ exponent bit and pass the old residue through the other route. The exponent shif
 right by one each pass, and the base is squared and reduced by the same modulus.
 The test can sit before the body or at its end.
 
-The proof checks the data flow before allocating the residue. The product has one
+For up to eight independent input qubits carrying the exponent, the compiler can
+prove the recurrence over every definite input. It follows the copied calls and
+returns and transfers the values on each feasible edge, including distinct entries
+to the loop and iterations with multiple updates. The block form supplies the
+private object's fixed base and its input bytes at entry. Loads and stores must
+use addresses fixed at their sites. The proof carries the private byte versions
+through those accesses and joins the definite initial residue, base and modulus
+across the reached routes.
+
+The proof follows preserved projections of the exponent and checks the exact
+products and squarings. Each stage takes the factor carried by the preceding
+modular square, even when successive factors have the same numerical value.
+The observed updates must occur in stage order, at most once per exponent bit.
+For every input the scheduled enable must match an update the program reaches
+and takes. An even update needs a nonzero remaining exponent as well as a clear
+low bit. Every instruction and terminator in a complete return counts against
+the original budget. After each update the proof tracks a fresh set of opaque
+residue bits. Their last version must match all returned bits in order, including
+every output field and any untouched image bytes. A return that reaches no
+update must give the same initial residue. The proof requires exact conversions,
+a nonfaulting route, and an inverse for each scheduled multiplier.
+
+The compiler charges a fixed allowance per applied call, independent of its
+step budget, for fact visits, copied slots and byte versions, factor checks,
+return steps, the bytes read and bits built or compared, and the gates built or
+scanned. The new proof compares the completed circuit with the existing
+lowering. It requires no increase in Toffolis or peak scratch and prefers a
+reduction in either. When both tie, it requires fewer one- and two-qubit gates in
+total and no increase in isolated depth. Exhausting the allowance keeps the
+existing lowering.
+
+The structural proof also serves wider exponents and exponents already combined
+with constants. It checks the data flow before allocating the residue. The product has one
 use. The old residue can feed the update, pass through the skipped route or leave
 the loop before another update. The initial residue must be a known value below the
 known modulus, which fits in 64 bits. The remainder preserves that bound. The
@@ -1794,15 +1826,17 @@ the counts below. Measured, the same at `-O0` and `-O2` with every seed but wher
 | Thesis program (`negate`, 8 shots) | definite, 0 Toffolis, 1 scratch qubit | 40 one-qubit, 24 two-qubit, 0 Toffolis, peak 8 qubits |
 | Grover over a C predicate (`is_marked`, 12 iterations) | definite, 156 Toffolis, 175 scratch qubits | 682 one-qubit, 4,680 two-qubit, 2,016 Toffolis, peak 189 qubits |
 | Shor for 15, `-O0` (`modexp`, 1 to 3 attempts) | in place, 1,552 Toffolis, 16 scratch qubits | per attempt 978 one-qubit, 3,276 two-qubit, 1,552 Toffolis; peak 33 qubits |
-| Shor for 15, `-O2` | step machine (94 ticks), 72,900 Toffolis, 6,203 scratch qubits (the first `apply`'s circuit) | not measured |
+| Shor for 15, `-O2` | in place, 1,552 Toffolis, 16 scratch qubits | seed 2, one attempt: 978 one-qubit, 3,276 two-qubit, 1,552 Toffolis, peak 33 qubits |
 
-At `-O0` Shor's `modexp` is the register form's circuit exactly (1,552 Toffolis; the register-form harness peaks at
-47 qubits, this program at 33). At `-O2` clang inlines `powmod` into `modexp`: the loop is then the applied
-function's own, its modulus a value loaded from the block, and its entry test leads to a preheader. The in-place
-construction recognises a loop whose modulus is a constant or a parameter and whose entry test leads to the loop,
-so this one takes the step machine, 47 times the register form's Toffolis: a cost debt ("Not yet"). Its whole run
-is not counted because the counter's simulation of a circuit with 6,203 scratch qubits takes far longer than the
-other runs (over 30 minutes of one core, unfinished); the test counts its first `apply`'s circuit only.
+At both levels Shor's `modexp` has the register form's in-place cost. At `-O2` clang inlines
+`powmod` into `modexp`. The proof follows the block's fixed address through the loads of the base and
+modulus, then the carried values through the loop and the store into the output field. At the measured
+99 steps every exponent completes. At 98, exponent 255 still returns the budget fault. At both 99 and
+100 steps, seed 2 factors 15 into 3 and 5 on the first attempt and gives the counts above. The register
+form compiled at `-O2` needs 100 steps for every exponent to complete. At that budget its in-place
+circuit is 962 one-qubit gates, 3,236 two-qubit gates and 1,552 Toffolis, with 16 scratch qubits.
+It peaks at 37 qubits in isolation and 47 in the Fourier harness. At budget 96 its budget faults
+still use the step machine.
 
 **Grover over SQLite on the device** (`front/tests/tests/handles_sqlite.rs`). The example
 (`examples/handles/grover_sqlite.c`) and the pinned SQLite 3.54.1 amalgamation (its SHA-256 checked) are two units
@@ -3187,12 +3221,10 @@ The handle interface's front end ("The declaration check" above; the old layer s
   `crates/emit/tests/block_apply.rs`, with a recursive function of the pointer's type beside it, "recursive call
   frames"; the simulator gives 7). Route: memory facts in the constant analysis along control flow, the image's
   known bytes carried across edges, met at joins and removed by any store or call that may change them.
-- **Shor for 15 at `-O2` costs 72,900 Toffolis per `modexp` in the block form** (the register form's 1,552 at
-  `-O0`): the in-place construction recognises one loop shape, a modulus that is a constant or a parameter and an
-  entry test that leads to the loop, and clang's inlined loop has a modulus loaded from the block and a
-  preheader. Route: the in-place proof as a property of the carried residue's updates rather than of a block
-  layout ("Translating the handle interface", "Their counts"); and, for whole-run counts of such circuits, a
-  bit-parallel simulation of permutation blocks in the simulated device.
+- **The modular value proof enumerates up to eight independent exponent qubits.** Wider inputs, or
+  recurrences that cannot be followed with exact value transfers and fixed-address memory operations,
+  use the existing lowering. Route: reuse common facts along edges without enumerating the entire
+  exponent domain.
 - **`out_of_handles` is not tested through C.** It needs 2^64 - 1 allocations; the device's own tests cover the
   check. Route: none needed beyond the device's.
 - **A program that uses both interfaces is refused by name.** Cheap to reverse: one test in

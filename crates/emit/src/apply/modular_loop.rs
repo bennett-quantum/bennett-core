@@ -11,6 +11,7 @@ use super::calls::Program;
 use super::identity::same_word;
 use super::memory::Memory;
 use super::modular::{self, Factor, Multiplier};
+use super::modular_work::Work;
 use super::ranges::{bits, unsigned_max};
 use super::symbolic::{Point, Step};
 
@@ -19,8 +20,25 @@ pub(super) struct Plan {
     modulus: u64,
     exponent: Word,
     factors: Vec<Factor>,
-    condition: Condition,
+    enable: Enable,
     pub(super) skipped_empty_exit: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Enable {
+    Odd,
+    Even,
+    EveryPass,
+}
+
+impl Enable {
+    pub(super) fn mask(self, exponent: usize, reached: usize) -> usize {
+        match self {
+            Self::Odd => exponent,
+            Self::Even => reached & !exponent,
+            Self::EveryPass => reached,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -70,12 +88,12 @@ impl Product {
 
     // A direct helper can supply exactly the same update. Resolve its
     // arguments back to the caller's operands and charge call and return.
-    fn recognize(program: &Program<'_>, point: Point, instructions: &[Inst]) -> Option<Self> {
+    fn recognize(program: &Program<'_>, point: Point, instructions: &[Inst], work: &mut Work) -> Option<Self> {
         if let [Inst::Call { dst: Some(result), args, .. }] = instructions {
             let child = program.direct_child(point)?;
             let body = program.block(child);
             let product = Self::inline(&body.insts)?;
-            if uses(program.function(child), product.dividend) != 1
+            if uses(program.function(child), product.dividend, work)? != 1
                 || !matches!(body.term, Terminator::Return(Some(Operand::Slot(slot))) if slot == product.result)
             {
                 return None;
@@ -97,7 +115,7 @@ impl Product {
             })
         } else {
             let product = Self::inline(instructions)?;
-            (uses(program.function(point), product.dividend) == 1).then_some(product)
+            (uses(program.function(point), product.dividend, work)? == 1).then_some(product)
         }
     }
 
@@ -106,16 +124,25 @@ impl Product {
     }
 }
 
-fn uses(function: &Function, slot: Slot) -> usize {
+fn uses(function: &Function, slot: Slot, work: &mut Work) -> Option<usize> {
     let mut count = 0;
-    let mut read = |source| count += usize::from(source == slot);
     for block in &function.blocks {
+        work.charge(1 + block.insts.len())?;
         for inst in &block.insts {
-            inst.visit_uses(&mut read);
+            if let Inst::Call { args, .. } | Inst::CallIndirect { args, .. } = inst {
+                work.charge(args.len())?;
+            }
+            inst.visit_uses(|source| count += usize::from(source == slot));
         }
-        block.term.visit_uses(&mut read);
+        if let Terminator::Switch { cases, .. } = &block.term {
+            work.charge(cases.len())?;
+        }
+        let mut arguments = 0usize;
+        block.term.visit_targets(|target| arguments = arguments.saturating_add(target.args.len()));
+        work.charge(arguments)?;
+        block.term.visit_uses(|source| count += usize::from(source == slot));
     }
-    count
+    Some(count)
 }
 
 fn at_block(point: Point, block: BlockId) -> Point {
@@ -150,7 +177,7 @@ fn parity_test(instructions: &[Inst], condition: &Operand) -> Option<(Operand, b
 }
 
 impl<'a> Update<'a> {
-    fn recognize(program: &Program<'a>, head: Point) -> Option<Self> {
+    fn recognize(program: &Program<'a>, head: Point, work: &mut Work) -> Option<Self> {
         let body = program.block(head);
         match &body.term {
             Terminator::Branch { cond, if_true, if_false } => {
@@ -166,7 +193,7 @@ impl<'a> Update<'a> {
                     if join.block != skip.block {
                         continue;
                     }
-                    let Some(product) = Product::recognize(program, update, &arm.insts) else { continue };
+                    let Some(product) = Product::recognize(program, update, &arm.insts, work) else { continue };
                     if join.args != [Operand::Slot(product.result)] {
                         continue;
                     }
@@ -177,7 +204,7 @@ impl<'a> Update<'a> {
                 None
             }
             Terminator::Jump(latch) => {
-                let product = Product::recognize(program, head, &body.insts)?;
+                let product = Product::recognize(program, head, &body.insts, work)?;
                 if latch.args != [Operand::Slot(product.result)] {
                     return None;
                 }
@@ -193,10 +220,12 @@ impl<'a> Update<'a> {
     }
 }
 
-fn clone_slots(slots: &[Word]) -> Vec<Word> {
+fn clone_slots(slots: &[Word], work: &mut Work) -> Option<Vec<Word>> {
+    work.charge(slots.len())?;
+    work.charge(slots.iter().map(Vec::len).sum())?;
     #[cfg(test)]
     tests::record_slot_words(slots.len());
-    slots.to_vec()
+    Some(slots.to_vec())
 }
 
 fn next_definite<'a>(
@@ -233,19 +262,25 @@ fn next_definite<'a>(
 fn replay_exit(
     program: &Program<'_>,
     slots: &mut [Word],
-    mut point: Point,
+    entry: (Point, u64),
     loop_copy: usize,
     memory: &Memory<'_>,
     scratch: Wire,
-    budget: u64,
+    work: &mut Work,
 ) -> Option<Word> {
+    let (mut point, budget) = entry;
     let mut seen = BTreeSet::new();
     let mut circuit = Circuit::new(scratch);
+    work.charge(memory.proof_copy_work())?;
     let mut memory = memory.fork_for_exit();
     let mut steps = 0;
-    while steps < budget && seen.insert(point) {
+    while steps < budget {
+        work.charge(1)?;
+        if !seen.insert(point) {
+            return None;
+        }
+        let block = program.block(point);
         if point.copy == loop_copy {
-            let block = program.block(point);
             let safe = if let Some(inst) = block.insts.get(point.index) {
                 let Inst::Cast { op: CastOp::Zext | CastOp::Trunc, value, to, .. } = inst else {
                     return None;
@@ -259,14 +294,61 @@ fn replay_exit(
             }
         }
         steps += 1;
-        #[cfg(test)]
+        if let Some(inst) = block.insts.get(point.index) {
+            match inst {
+                Inst::Binary {
+                    op: BinOp::Mul | BinOp::Udiv | BinOp::Sdiv | BinOp::Urem | BinOp::Srem, width, ..
+                } => {
+                    work.charge(128 * (width.bits() as usize).pow(2))?;
+                }
+                Inst::Load { address, width, .. } | Inst::Store { address, width, .. } => {
+                    work.charge(384 + width.bytes() as usize)?;
+                    definite(&program.read(slots, point, address))?;
+                }
+                Inst::Call { .. } | Inst::CallIndirect { .. } => {
+                    program.resolved_child(point)?;
+                    work.charge(program.resolved_child_slots(point) * 129)?;
+                }
+                Inst::Binary { .. }
+                | Inst::Cast { .. }
+                | Inst::Compare { .. }
+                | Inst::Select { .. }
+                | Inst::FuncAddr { .. } => work.charge(8192)?,
+                Inst::StackSave { .. }
+                | Inst::StackRestore { .. }
+                | Inst::Alloca { .. }
+                | Inst::Setjmp { .. }
+                | Inst::ReturnAddress { .. }
+                | Inst::Effect { .. }
+                | Inst::Qalloc { .. }
+                | Inst::QallocBy { .. }
+                | Inst::Qwidth { .. }
+                | Inst::Qfree { .. }
+                | Inst::Gate { .. }
+                | Inst::GateAt { .. }
+                | Inst::RotateBy { .. }
+                | Inst::GateBy { .. }
+                | Inst::MeasureSlice { .. }
+                | Inst::ApplyBlock { .. }
+                | Inst::Measure { .. }
+                | Inst::Apply { .. } => return None,
+            }
+        } else {
+            if let Terminator::Switch { cases, .. } = &block.term {
+                work.charge(cases.len())?;
+            }
+            work.charge(128)?;
+        }
         let gates = circuit.forward_len();
         let step = program.step_in(&mut circuit, slots, point, &mut memory, ONE).ok()?;
         memory.commit(&mut circuit);
         #[cfg(test)]
         tests::record_replay_gates(circuit.forward_len() - gates);
-        if !circuit.fits() {
+        if !circuit.fits() || circuit.forward_len() != gates {
             return None;
+        }
+        if let Step::Jump(target) = &step {
+            work.charge(target.args.len() * 128)?;
         }
         let stop = match next_definite(program, slots, point, step) {
             Ok(next) => {
@@ -276,6 +358,8 @@ fn replay_exit(
             Err(stop) => stop,
         };
         let Step::Return(word) = stop else { return None };
+        let (bytes, bits) = program.extraction_work(work)?;
+        work.charge(bytes.checked_add(bits.checked_mul(3)?)?.checked_add(word.len() * 3)?)?;
         return Some(program.returned(word, &memory));
     }
     None
@@ -300,7 +384,8 @@ struct Shape<'a> {
 }
 
 impl<'a> Shape<'a> {
-    fn recognize(program: &Program<'a>, entry: Point) -> Option<Self> {
+    fn recognize(program: &Program<'a>, entry: Point, work: &mut Work) -> Option<Self> {
+        work.charge(1)?;
         let entry_block = program.block(entry);
         if entry.index + 1 != entry_block.insts.len() {
             return None;
@@ -314,7 +399,7 @@ impl<'a> Shape<'a> {
         let entry_condition = program.slot(entry, *entry_condition).index();
         let head = at_block(entry, begin.block);
         let body = program.block(head);
-        let update = Update::recognize(program, head)?;
+        let update = Update::recognize(program, head, work)?;
         let latch_point = at_block(head, update.latch.block);
         let latch = program.block(latch_point);
         let [joined] = latch.params.as_slice() else { return None };
@@ -351,7 +436,7 @@ impl<'a> Shape<'a> {
         if carried.params.len() != 3 {
             return None;
         }
-        let square = Product::recognize(program, latch_point.next(), square_insts)?;
+        let square = Product::recognize(program, latch_point.next(), square_insts, work)?;
         let index_of = |source| back.args.iter().position(|&arg| arg == Operand::Slot(source));
         let residue = index_of(joined.slot)?;
         let exponent = index_of(*shifted)?;
@@ -362,7 +447,7 @@ impl<'a> Shape<'a> {
         let old_residue = Operand::Slot(carried.params[residue].slot);
         let old_base = Operand::Slot(carried.params[base].slot);
         let residue_uses = 1 + usize::from(update.skipped.is_some()) + usize::from(pretested);
-        if uses(program.function(entry), carried.params[residue].slot) != residue_uses {
+        if uses(program.function(entry), carried.params[residue].slot, work)? != residue_uses {
             return None;
         }
         if *old_exp != Operand::Slot(carried.params[exponent].slot)
@@ -424,11 +509,12 @@ impl<'a> Candidate<'a> {
         entry: Point,
         prefix_steps: u64,
         circuit: &Circuit,
+        work: &mut Work,
     ) -> Option<Self> {
-        let shape = Shape::recognize(program, entry)?;
+        let shape = Shape::recognize(program, entry, work)?;
         Some(Self {
             shape,
-            slots: clone_slots(slots),
+            slots: clone_slots(slots, work)?,
             checkpoint: circuit.checkpoint(),
             prefix_steps,
             scratch: circuit.scratch_end()?,
@@ -455,6 +541,7 @@ impl<'a> Candidate<'a> {
         input: &ApplyInput<'_>,
         program: &Program<'a>,
         memory: &Memory<'_>,
+        work: &mut Work,
     ) -> Option<(Plan, Checkpoint)> {
         #[cfg(test)]
         tests::record_attempt();
@@ -492,6 +579,7 @@ impl<'a> Candidate<'a> {
         }
         let mut factors = Vec::new();
         for _ in &exponent_bits {
+            work.charge(128)?;
             shape.update.exact_product(modulus - 1, factor)?;
             factors.push(Factor::prove(factor, modulus64)?);
             factor = shape.square.exact_product(factor, factor)? % modulus;
@@ -503,11 +591,12 @@ impl<'a> Candidate<'a> {
         let probe_end = scratch.checked_add(residue_width as u64)?;
         // When this exit is impossible the probe only tells whether the
         // in-place construction was already eligible without the skip.
+        work.charge(output_width.checked_mul(2)?)?;
         let zero_exit_matches = {
-            let mut empty_slots = clone_slots(&slots);
+            let mut empty_slots = clone_slots(&slots, work)?;
             empty_slots[shape.entry_condition] = vec![Bit::Constant(shape.true_if_zero)];
             let empty_point = program.jump(&mut empty_slots, entry, shape.empty);
-            replay_exit(program, &mut empty_slots, empty_point, entry.copy, memory, probe_end, loop_budget)
+            replay_exit(program, &mut empty_slots, (empty_point, loop_budget), entry.copy, memory, probe_end, work)
                 .is_some_and(|result| same_word(&result, &constant(initial, output_width)))
         };
         if empty_possible && !zero_exit_matches {
@@ -522,7 +611,7 @@ impl<'a> Candidate<'a> {
         let (condition, value) = shape.exit_condition;
         slots[condition] = vec![Bit::Constant(value)];
         let exit_point = program.jump(&mut slots, exit_from, shape.exit);
-        let result = replay_exit(program, &mut slots, exit_point, entry.copy, memory, probe_end, exit_budget)?;
+        let result = replay_exit(program, &mut slots, (exit_point, exit_budget), entry.copy, memory, probe_end, work)?;
         let mut expected = probe;
         expected.resize(output_width, ZERO);
         if !same_word(&result, &expected) {
@@ -535,7 +624,11 @@ impl<'a> Candidate<'a> {
                 modulus: modulus64,
                 exponent: exponent_bits,
                 factors,
-                condition: shape.condition,
+                enable: match shape.condition {
+                    Condition::BitSet(_) => Enable::Odd,
+                    Condition::BitClear(_) => Enable::Even,
+                    Condition::EveryPass => Enable::EveryPass,
+                },
                 skipped_empty_exit: !zero_exit_matches,
             },
             checkpoint,
@@ -544,6 +637,19 @@ impl<'a> Candidate<'a> {
 }
 
 impl Plan {
+    pub(super) fn new(initial: u128, modulus: u64, exponent: Word, factors: Vec<Factor>, enable: Enable) -> Self {
+        Self { initial, modulus, exponent, factors, enable, skipped_empty_exit: false }
+    }
+
+    pub(super) fn gate_bound(&self, controls: usize) -> usize {
+        let width = modular::width(self.modulus);
+        // Each stage can do two modular additions per residue bit. For each
+        // addition the ripple passes and controlled copies cost at most 128
+        // native gates per digit, including negative and extra controls.
+        let compute = self.factors.len() * (2 * width * (width + 1) * 128 + 16 * width + 16) + 16 * width;
+        compute.saturating_add(controls.saturating_mul(16))
+    }
+
     pub(super) fn passes(&self) -> usize {
         self.factors.len()
     }
@@ -556,7 +662,7 @@ impl Plan {
             }
         }
         let multiplier = Multiplier::new(circuit, self.modulus);
-        let controls = if matches!(self.condition, Condition::BitSet(_)) {
+        let controls = if matches!(self.enable, Enable::Odd) {
             self.exponent.clone()
         } else {
             // One backwards scan supplies the remaining-exponent test for
@@ -565,7 +671,7 @@ impl Plan {
             let mut controls = Vec::new();
             for &bit in self.exponent.iter().rev() {
                 let active = circuit.and(higher.not(), bit.not()).not();
-                controls.push(if matches!(self.condition, Condition::EveryPass) {
+                controls.push(if matches!(self.enable, Enable::EveryPass) {
                     active
                 } else {
                     circuit.and(higher, bit.not())
@@ -603,4 +709,4 @@ fn latch_test(compare: &Inst, cond: &Operand, old: Operand, shifted: Slot) -> Op
 
 #[cfg(test)]
 #[path = "modular_loop_tests.rs"]
-mod tests;
+pub(super) mod tests;

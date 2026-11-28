@@ -12,10 +12,12 @@ struct Work {
     attempts: usize,
     slot_words: usize,
     replay_gates: usize,
+    fact_visits: usize,
+    exit_reads: usize,
 }
 
 thread_local! {
-    static WORK: Cell<Work> = const { Cell::new(Work { attempts: 0, slot_words: 0, replay_gates: 0 }) };
+    static WORK: Cell<Work> = const { Cell::new(Work { attempts: 0, slot_words: 0, replay_gates: 0, fact_visits: 0, exit_reads: 0 }) };
 }
 
 pub(super) fn record_attempt() {
@@ -31,6 +33,16 @@ pub(super) fn record_slot_words(words: usize) {
 pub(super) fn record_replay_gates(gates: usize) {
     let work = WORK.get();
     WORK.set(Work { replay_gates: work.replay_gates + gates, ..work });
+}
+
+pub(in crate::apply) fn record_fact_visit() {
+    let work = WORK.get();
+    WORK.set(Work { fact_visits: work.fact_visits + 1, ..work });
+}
+
+pub(in crate::apply) fn record_exit_read() {
+    let work = WORK.get();
+    WORK.set(Work { exit_reads: work.exit_reads + 1, ..work });
 }
 
 fn proof_work(source: &str, budget: u64) -> Work {
@@ -185,4 +197,94 @@ fn modular_proof_records_the_definite_loop_entry_once() {
     assert_eq!(work.slot_words, 18);
     assert_eq!(work.attempts, 0);
     assert_eq!(work.replay_gates, 0);
+}
+
+fn block_proof_work(out_bits: usize, budget: u64) -> (bool, Work) {
+    use crate::apply::{
+        bits::{Bit, ZERO},
+        calls::Program,
+        definite::EntryBytes,
+        memory::Memory,
+        modular_values::Entry,
+        modular_work,
+    };
+    use bennett_exec::ApplyMemory;
+
+    let module = load(
+        r#"
+memory 8192
+applied func @f(i64 %p) {
+entry:
+    %x = load i2 %p
+    br loop(i8 1, i8 2, %x)
+loop(i8 %r, i8 %a, i2 %e):
+    %empty = icmp eq i2 %e, 0
+    br %empty, exit(%r), test
+test:
+    %odd = trunc i2 %e to i1
+    br %odd, product, next(%r)
+product:
+    %full = mul i8 %a, %r
+    %updated = urem i8 %full, 5
+    br next(%updated)
+next(i8 %residue):
+    %square = mul i8 %a, %a
+    %a1 = urem i8 %square, 5
+    %e1 = lshr i2 %e, 1
+    br loop(%residue, %a1, %e1)
+exit(i8 %residue_out):
+    %out = add i64 %p, 1
+    store i8 %residue_out, %out
+    ret
+}
+"#,
+    )
+    .expect("valid work-count program");
+    let held = Default::default();
+    let image = [0; 8192];
+    let end = out_bits as u64 + 2;
+    let input = ApplyInput {
+        module: &module,
+        callee: module.function_named("f").expect("applied function"),
+        args: &[Argument::Value(0)],
+        out: 2..end,
+        fault: end..end + 5,
+        budget,
+        entry_fault: None,
+        stack_available: 4096,
+        memory: Some(ApplyMemory::new(&image, &held)),
+        scratch_start: end + 5,
+    };
+    let (mut program, slots) = Program::check(&input, &EntryBytes::default()).expect("copy plan");
+    program.extract_at_return(vec![(1, out_bits)]);
+    let mut memory = Memory::new(&input, true);
+    let mut byte = [ZERO; 8];
+    byte[..2].copy_from_slice(&[Bit::input(0), Bit::input(1)]);
+    memory.seed(vec![(0, byte)], [0, 1]);
+    let mut allowance = modular_work::Work::default();
+    let entry = Entry::capture(&input, &program, &slots, &memory, &[0, 1], &mut allowance).expect("recurrence");
+    WORK.set(Work::default());
+    let accepted = entry.prove(&input, &program, &mut allowance).is_some();
+    (accepted, WORK.get())
+}
+
+#[test]
+fn modular_proof_charges_the_complete_extraction_at_each_return() {
+    let (narrow_ok, narrow) = block_proof_work(8, 100);
+    let (wide_ok, wide) = block_proof_work(129, 100);
+    let (large_budget_ok, large_budget) = block_proof_work(129, u64::MAX);
+    assert!(narrow_ok && wide_ok && large_budget_ok);
+    assert_eq!(narrow.exit_reads, 4);
+    assert_eq!(wide.exit_reads, 4 * 17);
+    assert!(narrow.fact_visits > 0);
+    assert_eq!(narrow.fact_visits, wide.fact_visits);
+    assert_eq!(wide.fact_visits, large_budget.fact_visits);
+    assert_eq!(wide.exit_reads, large_budget.exit_reads);
+}
+
+#[test]
+fn modular_proof_checks_the_allowance_before_reading_a_large_exit() {
+    let (accepted, work) = block_proof_work(1 << 27, u64::MAX);
+    assert!(!accepted);
+    assert_eq!(work.exit_reads, 0);
 }

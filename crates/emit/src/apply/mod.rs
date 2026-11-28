@@ -16,6 +16,8 @@ mod machine;
 mod memory;
 mod modular;
 mod modular_loop;
+mod modular_values;
+mod modular_work;
 mod products;
 mod ranges;
 mod reach;
@@ -288,10 +290,21 @@ fn compile_local(
     let mut circuit = Circuit::new(input.scratch_start);
     let fixed_stores = input.module.data.is_empty() || program.stores_have_definite_addresses();
     let mut memory = Memory::new(&input, fixed_stores);
+    let mut block_inputs = Vec::new();
     if let Some(BlockParts { seed, inputs, extraction, .. }) = block {
-        memory.seed(seed, inputs);
+        memory.seed(seed, inputs.iter().copied());
         program.extract_at_return(extraction);
+        block_inputs = inputs;
     }
+    let mut modular_work = modular_work::Work::default();
+    let values_checkpoint = circuit.checkpoint();
+    let values_entry = if try_modular && input.entry_fault.is_none() && input.budget > 2 {
+        modular_values::Entry::capture(&input, &program, &slots, &memory, &block_inputs, &mut modular_work)
+    } else {
+        None
+    };
+    let initial_memory_counts = memory.counts();
+    let mut try_values = false;
     let mut status = match input.entry_fault {
         Some(fault) => Status::Faulted(fault),
         None => Status::Running(Point::entry(BlockId(0))),
@@ -318,7 +331,7 @@ fn compile_local(
             Status::Running(_) if spent == input.budget => status = Status::Faulted(Fault::Budget),
             Status::Running(point) => {
                 let entry = if try_modular && candidate.is_none() && input.budget - spent > 2 {
-                    modular_loop::Candidate::remember(&program, &slots, point, spent, &circuit)
+                    modular_loop::Candidate::remember(&program, &slots, point, spent, &circuit, &mut modular_work)
                 } else {
                     None
                 };
@@ -367,6 +380,7 @@ fn compile_local(
                     }
                     Step::Switch(..) | Step::Indirect(..) => {
                         let refusal = if matches!(step, Step::Switch(..)) {
+                            try_values = true;
                             controls::Refusal::MultiwayDispatch
                         } else {
                             controls::Refusal::IndirectDispatch
@@ -379,11 +393,12 @@ fn compile_local(
                     Step::Branch(..) => {
                         let remaining = input.budget - spent;
                         if let Some(candidate) = candidate.take()
-                            && let Some((plan, checkpoint)) = candidate.prove(&input, &program, &memory)
+                            && let Some((plan, checkpoint)) =
+                                candidate.prove(&input, &program, &memory, &mut modular_work)
                         {
                             if plan.skipped_empty_exit {
                                 alternative = Some((plan, checkpoint, memory.counts()));
-                            } else {
+                            } else if modular_work.charge(plan.gate_bound(controls.len())).is_some() {
                                 let mut in_place = circuit.suffix(&checkpoint);
                                 let residue = plan.emit(&mut in_place);
                                 if wires.fits(&in_place) {
@@ -396,6 +411,7 @@ fn compile_local(
                                 }
                             }
                         }
+                        try_values = true;
                         let reason = match mode {
                             ApplyMode::Automatic => {
                                 // Preserve the cheaper fixed-charge schedule for covered copied loops.
@@ -483,8 +499,39 @@ fn compile_local(
         }
         Ok((forward, construction, reason, memory.counts()))
     });
-    if let Some((plan, checkpoint, memory_counts)) = alternative {
+    if let Some((plan, checkpoint, memory_counts)) = alternative
+        && modular_work.charge(plan.gate_bound(controls.len())).is_some()
+    {
         let mut proposed = circuit.suffix(&checkpoint);
+        let residue = plan.emit(&mut proposed);
+        let forward = proposed.forward_len();
+        Copies { returned: vec![(ONE, residue)], faulted: Vec::new() }.write(
+            &mut proposed,
+            input.out.clone(),
+            input.fault.clone(),
+            &controls,
+        );
+        if wires.fits(&proposed) {
+            let prefix = circuit.before(&checkpoint);
+            let wins = match &lowered {
+                Ok((original_forward, ..)) => {
+                    choice::cheaper(&proposed, prefix, forward, &circuit, *original_forward, &mut modular_work)
+                }
+                Err(_) => true,
+            };
+            if wins {
+                let forward = prefix.len() + forward;
+                circuit.replace_after(checkpoint, proposed);
+                let construction = Construction::ModularInPlace { passes: plan.passes() };
+                lowered = Ok((forward, construction, MODULAR_REASON, memory_counts));
+            }
+        }
+    }
+    if try_values
+        && let Some(plan) = values_entry.and_then(|entry| entry.prove(&input, &program, &mut modular_work))
+        && modular_work.charge(plan.gate_bound(controls.len())).is_some()
+    {
+        let mut proposed = circuit.suffix(&values_checkpoint);
         let residue = plan.emit(&mut proposed);
         let forward = proposed.forward_len();
         Copies { returned: vec![(ONE, residue)], faulted: Vec::new() }.write(
@@ -494,16 +541,16 @@ fn compile_local(
             &controls,
         );
         if wires.fits(&proposed) {
-            let prefix = circuit.before(&checkpoint);
             let wins = match &lowered {
-                Ok((original_forward, ..)) => choice::cheaper(&proposed, prefix, forward, &circuit, *original_forward),
+                Ok((original_forward, ..)) => {
+                    choice::cheaper_modular(&proposed, forward, &circuit, *original_forward, &mut modular_work)
+                }
                 Err(_) => true,
             };
             if wins {
-                let forward = prefix.len() + forward;
-                circuit.replace_after(checkpoint, proposed);
+                circuit.replace_after(values_checkpoint, proposed);
                 let construction = Construction::ModularInPlace { passes: plan.passes() };
-                lowered = Ok((forward, construction, MODULAR_REASON, memory_counts));
+                lowered = Ok((forward, construction, MODULAR_REASON, initial_memory_counts));
             }
         }
     }

@@ -1,0 +1,39 @@
+memory 65536
+func @oracle(i8 %exponent) -> i8 {
+entry:
+    %zero = icmp eq i8 %exponent, 0
+    %answer = call @region(%zero, %exponent)
+    ret %answer
+}
+func @region(i1 %zero, i8 %input) -> i8 {
+entry:
+    br root
+root:
+    br pretest
+pretest:
+    br %zero, exit(i8 1), preheader
+preheader:
+    %exponent = zext i8 %input to i64
+    br body(i64 1, i64 7, %exponent)
+body(i64 %old, i64 %base, i64 %remaining):
+    %low = and i64 %remaining, 1
+    %even = icmp eq i64 %low, 0
+    br %even, step(%old), update
+update:
+    %product = mul i64 %base, %old
+    %new = urem i64 %product, 15
+    br step(%new)
+step(i64 %residue):
+    %half = lshr i64 %remaining, 1
+    %square = mul i64 %base, %base
+    %next = urem i64 %square, 15
+    %last = icmp ult i64 %remaining, 2
+    br %last, loop_exit, body(%residue, %next, %half)
+loop_exit:
+    %result = trunc i64 %residue to i8
+    br exit(%result)
+exit(i8 %result_out):
+    br return
+return:
+    ret %result_out
+}
