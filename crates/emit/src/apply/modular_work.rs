@@ -13,6 +13,11 @@ impl Default for Work {
 }
 
 impl Work {
+    #[cfg(test)]
+    pub(super) fn with_limit(remaining: usize) -> Self {
+        Self { remaining }
+    }
+
     pub(super) fn charge(&mut self, units: usize) -> Option<()> {
         self.remaining = match self.remaining.checked_sub(units) {
             Some(remaining) => remaining,

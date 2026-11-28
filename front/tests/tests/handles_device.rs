@@ -19,7 +19,7 @@ use bennett_emit::{
     seeded_bits,
 };
 use bennett_exec::{BlockOp, Executor, Options, Outcome, SimulatedDevice, Snapshot};
-use bennett_front_tests::{CLANG_FLAGS, CLANG_O2_FLAGS, clang, out_dir, root};
+use bennett_front_tests::{CLANG_FLAGS, CLANG_O2_FLAGS, clang, front, out_dir, root, write_c};
 use bennett_ir::{Inst, Operand};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -513,6 +513,107 @@ fn shor_for_15_runs_on_the_device() {
     for run in runs {
         check_shor_lines(&run, exponent);
         assert!(shor_distribution_is(&run, exponent), "{:?}\n{exponent:?}", run.before);
+    }
+}
+
+#[test]
+fn modular_cost_agrees_with_and_without_forced_inlining() {
+    let source = write_c(
+        "modular-inline-matrix",
+        r#"
+#include "bq.h"
+
+static __attribute__((INLINE_FORM)) uint64_t powmod(uint64_t a, uint64_t e, uint64_t n) {
+    uint64_t r = INITIAL;
+    while (e) {
+        if (e & 1) r = (r*a) % n;
+        e >>= 1;
+        a = (a*a) % n;
+    }
+    return r;
+}
+
+struct block { uint64_t base, modulus, exponent, residue; };
+
+void modexp(void *bytes) {
+    struct block *block = bytes;
+    block->residue = powmod(block->base, block->exponent, block->modulus);
+}
+
+int main(void) {
+    bq_reg exponent = bq_alloc(8), residue = bq_alloc(8), fault = bq_fault_alloc();
+    for (uint64_t j = 0; j < 8; ++j) bq_gate(BQ_GATE_H, exponent, j, 0, 0);
+    struct block image = {7, 15, 0, 0};
+    bq_field fields[] = {
+        BQ_IN_ALL(exponent, struct block, exponent), BQ_OUT_ALL(residue, struct block, residue)
+    };
+    bq_apply(modexp, 128, fault, &image, sizeof image, fields, 2, 0, 0);
+    return 0;
+}
+"#,
+    );
+    let o1 = [&["-O1"][..], &CLANG_O2_FLAGS[1..]].concat();
+    let front = front();
+    for initial in ["1", "7"] {
+        let mut reference = None;
+        for (level, base_flags) in [("O0", CLANG_FLAGS), ("O1", o1.as_slice()), ("O2", CLANG_O2_FLAGS)] {
+            for form in ["noinline", "always_inline"] {
+                let label = format!("modular-{level}-{form}-{initial}");
+                let inlining = format!("-DINLINE_FORM={form}");
+                let residue = format!("-DINITIAL={initial}");
+                let bitcode = out_dir().join(format!("{label}.bc"));
+                let program = out_dir().join(format!("{label}.bn"));
+                let compiled = Command::new(front.with_file_name("bennett-cc"))
+                    .args(base_flags)
+                    .args([inlining, residue])
+                    .arg("-I")
+                    .arg(root().join("front/include"))
+                    .arg("-o")
+                    .arg(&bitcode)
+                    .arg(&source)
+                    .output()
+                    .expect("compile C");
+                assert!(compiled.status.success(), "{label}: {}", String::from_utf8_lossy(&compiled.stderr));
+                let lowered = Command::new(&front)
+                    .arg(&bitcode)
+                    .args(["--stack-bytes=65536", "--region-budget=128", "-o"])
+                    .arg(&program)
+                    .output()
+                    .expect("lower bitcode");
+                assert!(lowered.status.success(), "{label}: {}", String::from_utf8_lossy(&lowered.stderr));
+                let module = bennett_ir::load(&std::fs::read_to_string(program).expect("device text"))
+                    .expect("valid device program");
+                assert_eq!(module.function_named("powmod").is_some(), form == "noinline", "{label}");
+                let entry = module.function_named("main").expect("main");
+                let start = || Executor::new(&module, entry, &[], Options::default()).expect("starts");
+                let mut direct = start();
+                let mut emitted = start();
+                let expected = direct.run();
+                let mut circuits = Vec::new();
+                let mut compiler = GateCompiler::new(ApplyMode::Automatic, |_: &str, compiled: &CompiledApply| {
+                    circuits.push(cost(compiled));
+                });
+                assert_eq!(expected, Outcome::Returned(Some(0)), "{label}");
+                assert_eq!(emitted.run_emitted(&mut compiler), expected, "{label}");
+                let expected = direct.snapshot().quantum;
+                let actual = emitted.snapshot().quantum;
+                assert_eq!(actual.wires, expected.wires, "{label}");
+                assert_eq!(actual.amplitudes.len(), 256, "{label}");
+                assert_eq!(actual.amplitudes, expected.amplitudes, "{label}");
+                assert!(actual.amplitudes.iter().all(|(values, _)| values[2] == 0), "{label}");
+                assert_eq!(circuits, [(1_552, 16, Construction::ModularInPlace { passes: 8 })], "{label}");
+
+                let mut counter = LowerControls::new(CountingDevice::new(seeded_bits(SEEDS[0])));
+                let mut compiler = GateCompiler::new(ApplyMode::Automatic, |_: &str, _: &CompiledApply| {});
+                let run =
+                    Executor::run_on_with_apply(&module, entry, &[], Some(RUN_BUDGET), &mut counter, &mut compiler)
+                        .expect("counter starts");
+                assert_eq!(run.outcome, Outcome::Returned(Some(0)), "{label}");
+                let counts = counter.inner().counts();
+                assert_eq!(*reference.get_or_insert(counts), counts, "{label}");
+                println!("{label}: {counts:?}");
+            }
+        }
     }
 }
 

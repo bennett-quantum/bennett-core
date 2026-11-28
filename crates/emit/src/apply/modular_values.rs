@@ -41,6 +41,7 @@ impl<'a> Entry<'a> {
             (unique.len() == wires.len()).then(|| wires.iter().copied().map(Bit::input).collect::<Word>())
         };
         let exponent = if block_inputs.is_empty() {
+            work.charge(input.args.len())?;
             let mut registers = input.args.iter().filter_map(|arg| match arg {
                 super::Argument::Register(wires) => Some(wires),
                 super::Argument::Value(_) => None,
@@ -86,13 +87,23 @@ impl<'a> Entry<'a> {
         // Each assignment supplies all the actually taken edges, including
         // entries and returns in different copies. Join the definite facts
         // across assignments and retain only the enable rules they all prove.
-        for value in 0..1 << exponent.len() {
-            let trace = self.trace(input, program, value, &mut addresses, work)?;
+        for value in 0..1usize << exponent.len() {
             let reached = usize::BITS - value.leading_zeros();
             let reached_mask = (1 << reached) - 1;
-            if trace.squares != reached || trace.shifts & reached_mask != reached_mask {
-                return None;
+            let mut replay = |trace: &mut Trace<'_>| {
+                let output = self.trace(input, program, trace, &mut addresses, work)?;
+                trace.finish(output)?;
+                (trace.summary.squares == reached && trace.summary.shifts & reached_mask == reached_mask).then_some(())
+            };
+            let mut trace = Trace::new(exponent, value, input.scratch_start, FirstProduct::Square);
+            if replay(&mut trace).is_none() {
+                if !trace.ambiguous_first_product {
+                    return None;
+                }
+                trace = Trace::new(exponent, value, input.scratch_start, FirstProduct::Update);
+                replay(&mut trace)?;
             }
+            let trace = trace.summary;
             agree(&mut base, trace.base)?;
             agree(&mut modulus, trace.modulus)?;
             agree(&mut initial, trace.initial)?;
@@ -125,15 +136,14 @@ impl<'a> Entry<'a> {
         &self,
         input: &ApplyInput<'_>,
         program: &Program<'_>,
-        value: usize,
+        trace: &mut Trace<'_>,
         addresses: &mut BTreeMap<Point, u128>,
         work: &mut Work,
-    ) -> Option<Summary> {
+    ) -> Option<Word> {
         charge_state(work, &self.slots, &self.memory)?;
         let mut slots = self.slots.clone();
         let mut memory = self.memory.fork_for_exit();
         let mut circuit = Circuit::new(input.scratch_start);
-        let mut trace = Trace::new(&self.exponent, value, input.scratch_start);
         let mut point = Point::entry(BlockId(0));
         let mut seen = BTreeSet::new();
         for _ in 0..input.budget {
@@ -251,8 +261,7 @@ impl<'a> Entry<'a> {
                         let register_work = usize::from(value.is_some()) * 3 * WORD_WORK;
                         work.charge(bytes.checked_add(bits.checked_mul(3)?)?.checked_add(register_work)?)?;
                         let word = value.as_ref().map_or_else(Word::new, read);
-                        let output = program.returned(word, &memory);
-                        return trace.finish(output);
+                        return Some(program.returned(word, &memory));
                     }
                     Terminator::Branch { cond, if_true, if_false } => {
                         work.charge(1)?;
@@ -340,7 +349,7 @@ fn instruction_work(program: &Program<'_>, point: Point, inst: &Inst) -> usize {
 enum Atom {
     Number(u128),
     Factor { stage: u32, value: u128 },
-    Residue,
+    Residue { version: Wire },
 }
 
 #[derive(Clone, Copy)]
@@ -354,6 +363,17 @@ struct Product {
 enum Marker {
     Product(Product),
     Factor { stage: u32, value: u128 },
+}
+
+struct Residue {
+    version: Wire,
+    bits: Word,
+}
+
+#[derive(Clone, Copy)]
+enum FirstProduct {
+    Square,
+    Update,
 }
 
 #[derive(Default)]
@@ -372,20 +392,24 @@ struct Trace<'a> {
     assignment: usize,
     next_marker: Wire,
     markers: BTreeMap<Wire, Marker>,
-    residue: Option<Word>,
+    residue: Option<Residue>,
+    equal_product: FirstProduct,
+    ambiguous_first_product: bool,
     // A stage-zero product can precede the square that identifies its base.
     first_product: Option<(u128, u128)>,
     summary: Summary,
 }
 
 impl<'a> Trace<'a> {
-    fn new(exponent: &'a [Bit], assignment: usize, next_marker: Wire) -> Self {
+    fn new(exponent: &'a [Bit], assignment: usize, next_marker: Wire, equal_product: FirstProduct) -> Self {
         Self {
             exponent,
             assignment,
             next_marker,
             markers: BTreeMap::new(),
             residue: None,
+            equal_product,
+            ambiguous_first_product: false,
             first_product: None,
             summary: Summary::default(),
         }
@@ -431,8 +455,10 @@ impl<'a> Trace<'a> {
     }
 
     fn atom(&self, word: Word) -> Option<Atom> {
-        if self.residue.as_ref().is_some_and(|residue| same_padded(residue, &word)) {
-            return Some(Atom::Residue);
+        if let Some(residue) = &self.residue
+            && same_padded(&residue.bits, &word)
+        {
+            return Some(Atom::Residue { version: residue.version });
         }
         let value = self.number(&word)?;
         if let Some(Marker::Factor { stage, value: original }) = self.marker(&word)
@@ -471,6 +497,20 @@ impl<'a> Trace<'a> {
         Some((start..end).map(Bit::input).collect())
     }
 
+    // Equal definite operands admit both stage-zero roles until one has
+    // been used. The later uses of the two marked results and the return
+    // certify which interpretation works.
+    fn first_square(&mut self) -> bool {
+        if self.summary.squares != 0 {
+            return false;
+        }
+        if self.summary.updates != 0 {
+            return true;
+        }
+        self.ambiguous_first_product = true;
+        matches!(self.equal_product, FirstProduct::Square)
+    }
+
     fn reduce(&mut self, product: Product, modulus: u64, width: Width) -> Option<Word> {
         let n = u128::from(modulus);
         if modulus < 2 || product.width != width || width.mask() < n - 1 {
@@ -478,13 +518,13 @@ impl<'a> Trace<'a> {
         }
         agree(&mut self.summary.modulus, Some(modulus))?;
         let square = match (product.left, product.right) {
-            (Atom::Number(a), Atom::Number(b)) if a == b => Some((0, a)),
+            (Atom::Number(a), Atom::Number(b)) if a == b && self.first_square() => Some((0, a)),
             (Atom::Factor { stage, value }, Atom::Factor { stage: same, value: other })
                 if stage == same && value == other =>
             {
                 Some((stage, value))
             }
-            (Atom::Number(_) | Atom::Factor { .. } | Atom::Residue, _) => None,
+            (Atom::Number(_) | Atom::Factor { .. } | Atom::Residue { .. }, _) => None,
         };
         if let Some((stage, value)) = square {
             if stage != self.summary.squares || stage as usize >= self.exponent.len() {
@@ -505,7 +545,10 @@ impl<'a> Trace<'a> {
         }
 
         let (stage, factor) = match (product.left, product.right) {
-            (Atom::Factor { stage, value }, Atom::Residue) | (Atom::Residue, Atom::Factor { stage, value }) => {
+            (Atom::Factor { stage, value }, Atom::Residue { version })
+            | (Atom::Residue { version }, Atom::Factor { stage, value })
+                if self.residue.as_ref().is_some_and(|residue| residue.version == version) =>
+            {
                 (stage, value)
             }
             (Atom::Factor { stage, value }, Atom::Number(initial))
@@ -519,7 +562,7 @@ impl<'a> Trace<'a> {
                 self.first_product = Some((a, b));
                 (0, a.max(b))
             }
-            (Atom::Number(_) | Atom::Factor { .. } | Atom::Residue, _) => return None,
+            (Atom::Number(_) | Atom::Factor { .. } | Atom::Residue { .. }, _) => return None,
         };
         if stage as usize >= self.exponent.len()
             || self.summary.updates >> stage != 0
@@ -528,20 +571,21 @@ impl<'a> Trace<'a> {
             return None;
         }
         self.summary.updates |= 1 << stage;
-        let probe_end = self.next_marker.checked_add(modular::width(modulus) as Wire)?;
-        let probe = (self.next_marker..probe_end).map(Bit::input).collect::<Word>();
+        let version = self.next_marker;
+        let probe_end = version.checked_add(modular::width(modulus) as Wire)?;
+        let probe = (version..probe_end).map(Bit::input).collect::<Word>();
         self.next_marker = probe_end;
-        self.residue = Some(probe.clone());
+        self.residue = Some(Residue { version, bits: probe.clone() });
         let mut word = probe;
         word.resize(width.bits() as usize, ZERO);
         Some(word)
     }
 
-    fn finish(mut self, output: Word) -> Option<Summary> {
+    fn finish(&mut self, output: Word) -> Option<()> {
         if let Some(residue) = &self.residue {
             // All bits of the return must carry the latest residue, padded
             // only with zeroes. In particular, this checks every block field.
-            if !same_padded(residue, &output) {
+            if !same_padded(&residue.bits, &output) {
                 return None;
             }
         } else {
@@ -562,7 +606,7 @@ impl<'a> Trace<'a> {
             };
             agree(&mut self.summary.initial, Some(initial))?;
         }
-        Some(self.summary)
+        Some(())
     }
 }
 

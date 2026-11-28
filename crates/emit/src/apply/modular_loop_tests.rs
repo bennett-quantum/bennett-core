@@ -288,3 +288,71 @@ fn modular_proof_checks_the_allowance_before_reading_a_large_exit() {
     assert!(!accepted);
     assert_eq!(work.exit_reads, 0);
 }
+
+#[test]
+fn modular_discovery_debits_argument_and_parameter_visits() {
+    use crate::apply::{
+        calls::Program, definite::EntryBytes, memory::Memory, modular_values::Entry, modular_work, symbolic::Point,
+    };
+    use bennett_ir::BlockId;
+
+    let mut params = String::from("i2 %input");
+    let mut args = vec![Argument::Register(0..2)];
+    for index in 0..4096 {
+        write!(params, ", i1 %unused{index}").expect("parameter");
+        args.push(Argument::Value(0));
+    }
+    params.push_str(", i8 %modulus");
+    args.push(Argument::Value(5));
+    let source = format!(
+        r#"memory 8192
+func @unused({params}) -> i8 {{
+entry:
+    ret 0
+}}
+func @loop({params}) -> i8 {{
+entry:
+    %none = icmp eq i2 %input, 0
+    br %none, done(i8 1), body(i8 1, i8 2, %input)
+body(i8 %old, i8 %base, i2 %count):
+    %product = mul i8 %old, %base
+    %next = urem i8 %product, %modulus
+    br latch(%next)
+latch(i8 %residue):
+    %left = lshr i2 %count, 1
+    %square = mul i8 %base, %base
+    %factor = urem i8 %square, %modulus
+    %finished = icmp eq i2 %left, 0
+    br %finished, done(%residue), body(%residue, %factor, %left)
+done(i8 %result):
+    ret %result
+}}
+"#,
+    );
+    let module = load(&source).expect("many scalar parameters");
+    let input = ApplyInput {
+        module: &module,
+        callee: module.function_named("unused").expect("no recurrence"),
+        args: &args,
+        out: 2..10,
+        fault: 10..15,
+        budget: 100,
+        entry_fault: None,
+        stack_available: 4096,
+        memory: None,
+        scratch_start: 15,
+    };
+    let (program, slots) = Program::check(&input, &EntryBytes::default()).expect("copy plan");
+    let memory = Memory::new(&input, true);
+    let mut allowance = modular_work::Work::with_limit(128);
+    assert!(Entry::capture(&input, &program, &slots, &memory, &[], &mut allowance).is_none());
+    let arguments_charged = allowance.charge(1).is_none();
+
+    let input = ApplyInput { callee: module.function_named("loop").expect("recurrence"), ..input };
+    let (program, _) = Program::check(&input, &EntryBytes::default()).expect("copy plan");
+    let entry = Point::entry(BlockId(0));
+    let parameters_charged =
+        super::Shape::recognize(&program, entry, &mut modular_work::Work::with_limit(128)).is_none();
+    assert!(super::Shape::recognize(&program, entry, &mut modular_work::Work::default()).is_some());
+    assert_eq!((arguments_charged, parameters_charged), (true, true), "argument and parameter discovery work");
+}

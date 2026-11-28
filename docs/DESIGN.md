@@ -948,7 +948,12 @@ across the reached routes.
 The proof follows preserved projections of the exponent and checks the exact
 products and squarings. Each stage takes the factor carried by the preceding
 modular square, even when successive factors have the same numerical value.
-The observed updates must occur in stage order, at most once per exponent bit.
+When the first definite product could be either a square or a residue update,
+the proof checks its role against the subsequent uses and the complete return.
+A pending product records the factor stage and the residue version read at
+multiplication. Its reduction can advance only that same residue version. A
+product using the definite initial residue must be reduced before any update.
+The observed updates occur in stage order, at most once per exponent bit.
 For every input the scheduled enable must match an update the program reaches
 and takes. An even update needs a nonzero remaining exponent as well as a clear
 low bit. Every instruction and terminator in a complete return counts against
@@ -962,10 +967,12 @@ The compiler charges a fixed allowance per applied call, independent of its
 step budget, for fact visits, copied slots and byte versions, factor checks,
 return steps, the bytes read and bits built or compared, and the gates built or
 scanned. The new proof compares the completed circuit with the existing
-lowering. It requires no increase in Toffolis or peak scratch and prefers a
-reduction in either. When both tie, it requires fewer one- and two-qubit gates in
-total and no increase in isolated depth. Exhausting the allowance keeps the
-existing lowering.
+lowering. It requires no increase in Toffolis, scratch or peak qubits. The
+interface stays the same, so a reduction in scratch also reduces the peak.
+It prefers a reduction in Toffolis or scratch. When both tie, it requires fewer
+one- and two-qubit gates in total and no increase in isolated depth. The
+allowance also covers a replay with the other role for an ambiguous initial
+product. Exhausting it keeps the existing lowering.
 
 The structural proof also serves wider exponents and exponents already combined
 with constants. It checks the data flow before allocating the residue. The product has one
@@ -994,9 +1001,10 @@ the caller's wire placement. The compiler charges the
 entry and the longest loop route before trying an exit. It requires a successful replay
 of the zero-exponent exit when the original entry comparison can take it.
 When that comparison excludes zero and skipping its exit is needed for the proof, automatic
-emission also tries the prior control construction. Among two fitting circuits, the new
-in-place update must improve a resource count and increase none. The comparison counts each
-native gate kind, isolated depth and peak scratch for the complete compute, copy and reversal.
+emission also tries the prior control construction. For this structural candidate the comparison
+requires an improvement in at least one counted resource, with Toffolis, scratch, peak qubits,
+one- and two-qubit gates and isolated depth all equal or lower. It counts the complete
+compute, copy and reversal. The value proof uses the Toffoli and scratch priorities described above.
 Each exit replay stops at its remaining budget. The replays use the initial residue or fresh
 symbolic residue bits. Inside the loop frame it follows only lossless conversions
 and unconditional transfers, since it has replaced the loop's computation.
@@ -1178,9 +1186,9 @@ Words wider than 128 bits (out fields can be) are compared bit by bit, never as 
 `modexp` of `examples/handles/shor.c`, written as a device program (the block `{base, modulus, exponent,
 residue}`, the fixture's `powmod`), compiles at its measured budget of 100 steps to the register form's
 circuit: 962 one-qubit gates, 3,236 CNOTs, 1,552 Toffolis, 16 scratch wires (37 qubits with its interface).
-With one step less, an input ends at the budget, and the step machine's circuit has 74,162 Toffolis. The same
-function with `powmod` inlined, as clang `-O2` compiles it, takes the step machine at its measured budget (a cost
-debt, "Translating the handle interface", "Their counts"). Tests
+With one step less, an input ends at the budget, and the step machine's circuit has 74,162 Toffolis. With
+`powmod` inlined at clang `-O2`, the value proof gives the same in-place counts at the finishing budget of 99 steps.
+At 98 steps the step machine gives the budget fault for exponent 255. Tests
 (`crates/emit/tests/block_apply.rs`) compare the simulator's direct evaluation with this circuit on the
 executor's gate compiler path, state against state: in the small cases with every value of every in field
 present and out, fault and control qubits in superposition (unequal amplitudes and phases on the fault qubits
@@ -1835,8 +1843,10 @@ modulus, then the carried values through the loop and the store into the output 
 100 steps, seed 2 factors 15 into 3 and 5 on the first attempt and gives the counts above. The register
 form compiled at `-O2` needs 100 steps for every exponent to complete. At that budget its in-place
 circuit is 962 one-qubit gates, 3,236 two-qubit gates and 1,552 Toffolis, with 16 scratch qubits.
-It peaks at 37 qubits in isolation and 47 in the Fourier harness. At budget 96 its budget faults
-still use the step machine.
+It peaks at 37 qubits in isolation and 47 in the Fourier harness. The value proof selects it over
+control gates because Toffolis fall from 3,144 to 1,552 and scratch qubits from 496 to 16.
+CNOTs rise from 518 to 3,236 and isolated depth from 3,194 to 3,695.
+At budget 96 the step machine still handles the budget faults.
 
 **Grover over SQLite on the device** (`front/tests/tests/handles_sqlite.rs`). The example
 (`examples/handles/grover_sqlite.c`) and the pinned SQLite 3.54.1 amalgamation (its SHA-256 checked) are two units

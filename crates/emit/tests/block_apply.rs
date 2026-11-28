@@ -1041,6 +1041,129 @@ fn mod5_outputs(case: &Case<'_>) -> (Measured, Vec<(u64, u64)>) {
 }
 
 #[test]
+fn modular_constructions_agree_with_direct_evaluation_for_every_input() {
+    let even = MOD5_LOOP.replace("br %odd, product, next(%r)", "br %odd, next(%r), product");
+    let controlled = Case {
+        registers: &[3, 4],
+        hadamards: &[(1, 0), (1, 1), (1, 2)],
+        image: &[0, 0],
+        fields: &[(1, 0, 3, 0, IN), (2, 0, 4, 1, OUT)],
+        body: STORE_THEN_CHOOSE,
+        ..mod5(MOD5_LOOP)
+    };
+    let register_shor = load(&format!(
+        "{}\n{}",
+        include_str!("fixtures/shor_powmod_15_inlined.bn"),
+        r#"func @main() -> i64 {
+entry:
+    %exponent = qalloc 8
+    %residue = qalloc 8
+    %fault = qalloc 5
+    h %exponent[0]
+    h %exponent[1]
+    h %exponent[2]
+    h %exponent[3]
+    h %exponent[4]
+    h %exponent[5]
+    h %exponent[6]
+    h %exponent[7]
+    apply @oracle(%exponent) -> %residue, %fault budget 100
+    ret 0
+}"#
+    ))
+    .expect("optimized register oracle");
+    let block_shor = Case { body: MODEXP_INLINED, helpers: "", ..shor(99) };
+    let fixtures = [
+        (mod5(MOD5_LOOP).module(), 4, Construction::ModularInPlace { passes: 2 }),
+        (mod5(&even).module(), 4, Construction::ModularInPlace { passes: 2 }),
+        (controlled.module(), 8, Construction::Controlled { proved_passes: 0 }),
+        (block_shor.module(), 256, Construction::ModularInPlace { passes: 8 }),
+        (register_shor, 256, Construction::ModularInPlace { passes: 8 }),
+    ];
+    for (module, input_count, automatic) in fixtures {
+        let (expected, direct, _) = direct(&module);
+        assert_eq!(expected, Outcome::Returned(Some(0)));
+        assert_eq!(direct.quantum.amplitudes.len(), input_count);
+        for mode in MODES {
+            let (actual, emitted, compiled) = emitted(&module, mode);
+            assert_eq!(actual, expected, "{input_count} inputs, {mode:?}");
+            assert_eq!(emitted.classical, direct.classical);
+            assert_eq!(emitted.quantum.wires, direct.quantum.wires);
+            assert_eq!(emitted.quantum.amplitudes, direct.quantum.amplitudes);
+            let construction = compiled[0].1.construction;
+            match mode {
+                ApplyMode::Automatic => assert_eq!(construction, automatic),
+                ApplyMode::StepMachine => assert!(matches!(construction, Construction::StepMachine { .. })),
+            }
+        }
+    }
+}
+
+#[test]
+fn modular_reduction_rejects_a_stale_residue() {
+    let body = r#"    %exp = load i3 %b
+    %modptr = add i64 %b, 1
+    %modulus = load i8 %modptr
+    %seven = icmp eq i3 %exp, 7
+    br %seven, three, loop(i8 1, i8 2, %exp)
+three:
+    %first = mul i8 1, 2
+    %r1 = urem i8 %first, %modulus
+    %square0 = mul i8 2, 2
+    %a1s = urem i8 %square0, %modulus
+    %square1 = mul i8 %a1s, %a1s
+    %a2s = urem i8 %square1, %modulus
+    %p1 = mul i8 %r1, %a1s
+    %p2 = mul i8 %r1, %a2s
+    %r2 = urem i8 %p1, %modulus
+    %r3 = urem i8 %p2, %modulus
+    %square2 = mul i8 %a2s, %a2s
+    %a3s = urem i8 %square2, %modulus
+    %e1s = lshr i3 %exp, 1
+    %e2s = lshr i3 %e1s, 1
+    %e3s = lshr i3 %e2s, 1
+    br exit(%r3)
+loop(i8 %r, i8 %a, i3 %e):
+    %empty = icmp eq i3 %e, 0
+    br %empty, exit(%r), test
+test:
+    %odd = trunc i3 %e to i1
+    br %odd, product, next(%r)
+product:
+    %full = mul i8 %r, %a
+    %updated = urem i8 %full, %modulus
+    br next(%updated)
+next(i8 %residue):
+    %square = mul i8 %a, %a
+    %a1 = urem i8 %square, %modulus
+    %e1 = lshr i3 %e, 1
+    br loop(%residue, %a1, %e1)
+exit(i8 %out):
+    %outptr = add i64 %b, 2
+    store i8 %out, %outptr
+    ret"#;
+    let case = Case {
+        registers: &[3, 4],
+        hadamards: &[(1, 0), (1, 1), (1, 2)],
+        fields: &[(1, 0, 3, 0, IN), (2, 0, 4, 2, OUT)],
+        image: &[0, 7, 0, 0],
+        budget: 64,
+        ..mod5(body)
+    };
+    let (cost, outputs) = mod5_outputs(&case);
+    assert!(!matches!(cost.construction, Construction::ModularInPlace { .. }));
+    assert_eq!(outputs, [(0, 1), (1, 2), (2, 4), (3, 1), (4, 2), (5, 4), (6, 1), (7, 4)]);
+
+    let chained = body.replace(
+        "    %p2 = mul i8 %r1, %a2s\n    %r2 = urem i8 %p1, %modulus",
+        "    %r2 = urem i8 %p1, %modulus\n    %p2 = mul i8 %r2, %a2s",
+    );
+    let (cost, outputs) = mod5_outputs(&Case { body: &chained, ..case });
+    assert_eq!(cost.construction, Construction::ModularInPlace { passes: 3 });
+    assert_eq!(outputs[7], (7, 2));
+}
+
+#[test]
 fn even_update_requires_a_reached_stage() {
     let body = MOD5_LOOP.replace("br %odd, product, next(%r)", "br %odd, next(%r), product");
     let (cost, outputs) = mod5_outputs(&mod5(&body));

@@ -284,9 +284,12 @@ fn compile_local(
 ) -> Result<CompiledApply, ApplyError> {
     let controls = block.as_ref().map_or_else(Vec::new, |block| block.controls.clone());
     let (mut program, mut slots) = Program::check(&input, entry)?;
-    let has_qubit_inputs = input.args.iter().any(|arg| matches!(arg, Argument::Register(_)))
-        || block.as_ref().is_some_and(|block| !block.inputs.is_empty());
-    let try_modular = mode == ApplyMode::Automatic && !program.has_dynamic_stack() && has_qubit_inputs;
+    let mut modular_work = modular_work::Work::default();
+    let try_modular = mode == ApplyMode::Automatic
+        && !program.has_dynamic_stack()
+        && (block.as_ref().is_some_and(|block| !block.inputs.is_empty())
+            || (modular_work.charge(input.args.len()).is_some()
+                && input.args.iter().any(|arg| matches!(arg, Argument::Register(_)))));
     let mut circuit = Circuit::new(input.scratch_start);
     let fixed_stores = input.module.data.is_empty() || program.stores_have_definite_addresses();
     let mut memory = Memory::new(&input, fixed_stores);
@@ -296,7 +299,6 @@ fn compile_local(
         program.extract_at_return(extraction);
         block_inputs = inputs;
     }
-    let mut modular_work = modular_work::Work::default();
     let values_checkpoint = circuit.checkpoint();
     let values_entry = if try_modular && input.entry_fault.is_none() && input.budget > 2 {
         modular_values::Entry::capture(&input, &program, &slots, &memory, &block_inputs, &mut modular_work)

@@ -99,6 +99,7 @@ impl Product {
                 return None;
             }
             let params = &program.function(child).params;
+            work.charge(params.len().checked_mul(3)?)?;
             let substitute = |operand: Operand| match operand {
                 Operand::Const(_) => Some(operand),
                 Operand::Slot(slot) => {
@@ -463,11 +464,15 @@ impl<'a> Shape<'a> {
             Condition::BitSet(value) | Condition::BitClear(value) if value != *old_exp => return None,
             Condition::BitSet(_) | Condition::BitClear(_) | Condition::EveryPass => {}
         }
-        let captured = |operand| match operand {
-            Operand::Const(_) => true,
-            Operand::Slot(slot) => program.function(entry).params.iter().any(|param| param.slot == slot),
+        let params = &program.function(entry).params;
+        let mut captured = |operand| match operand {
+            Operand::Const(_) => Some(true),
+            Operand::Slot(slot) => {
+                work.charge(params.len())?;
+                Some(params.iter().any(|param| param.slot == slot))
+            }
         };
-        if !captured(update.product.modulus) || !captured(square.modulus) {
+        if !captured(update.product.modulus)? || !captured(square.modulus)? {
             return None;
         }
         let initial = [residue, base, exponent]
