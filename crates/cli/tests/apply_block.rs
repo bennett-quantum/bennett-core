@@ -108,9 +108,11 @@ fn count_outcomes_need_the_counter() {
 const COHERENT: &str = "tests/fixtures/apply-block-coherent.bn";
 
 /// A replay of an OpenQASM file of the writer's statements: qubit declarations in order (qubit `i` of the
-/// whole file is bit `i` of a basis configuration), `reset` of a register on the line after its declaration
-/// (a no-op from zero), comments, and gates x, h, s, t under any number of `ctrl @`. Any other reset sets
-/// qubits that may hold a value, which the writer never emits: the replay refuses the file.
+/// whole file is bit `i` of a basis configuration), `reset` of a register on the line after its declaration,
+/// comments, and gates x, h, s, t under any number of `ctrl @`. A declaration leaves its qubits' state
+/// unspecified: a register the next line does not reset starts at all ones, a definite state other than the
+/// reset's zero, so a missing reset changes the replay. Any other reset sets qubits that may hold a value,
+/// which the writer never emits: the replay refuses the file.
 struct Replay {
     registers: Vec<(String, usize)>,
     state: BTreeMap<u128, Complex64>,
@@ -132,14 +134,17 @@ impl Replay {
         let mut fresh: Option<&str> = None;
         for &line in lines {
             let declared = fresh.take();
-            if line.is_empty() || line.starts_with("//") || line.starts_with("OPENQASM") || line.starts_with("include")
-            {
-                continue;
-            }
             if let Some(register) = line.strip_prefix("reset ") {
                 if declared != Some(register.trim_end_matches(';')) {
                     return Err(format!("a reset of a register that may hold a value: {line}"));
                 }
+                continue;
+            }
+            if let Some(register) = declared {
+                replay.start_unreset(register);
+            }
+            if line.is_empty() || line.starts_with("//") || line.starts_with("OPENQASM") || line.starts_with("include")
+            {
                 continue;
             }
             if let Some(declaration) = line.strip_prefix("qubit[") {
@@ -151,7 +156,18 @@ impl Replay {
             }
             replay.gate(line);
         }
+        if let Some(register) = fresh {
+            replay.start_unreset(register);
+        }
         Ok(replay)
+    }
+
+    /// Sets every qubit of a register just declared and not reset to one: its start, uncounted.
+    fn start_unreset(&mut self, register: &str) {
+        let width = self.registers.iter().find(|(name, _)| name == register).expect("a declared register").1;
+        let mask: u128 = (0..width).map(|index| 1u128 << self.qubit(&format!("{register}[{index}]"))).sum();
+        self.state =
+            std::mem::take(&mut self.state).into_iter().map(|(config, amplitude)| (config ^ mask, amplitude)).collect();
     }
 
     fn qubit(&self, operand: &str) -> usize {
@@ -294,4 +310,17 @@ fn the_openqasm_file_replays_to_the_direct_evaluation() {
     let mut erased = lines.clone();
     erased.push(&reset);
     assert!(Replay::run(&erased).is_err(), "with {reset} appended");
+
+    // Without the reset that prepares a register, the register may start nonzero: the replay starts it at
+    // all ones and no longer gives the state, for every reset of the file, the output's first.
+    let mut resets: Vec<usize> = (0..lines.len()).filter(|&index| lines[index].starts_with("reset ")).collect();
+    assert_eq!(resets.len(), replay.registers.len(), "a reset after every declaration\n{file}");
+    assert!(resets.iter().any(|&index| lines[index] == reset), "{file}");
+    resets.sort_by_key(|&index| lines[index] != reset);
+    for index in resets {
+        let mut unprepared = lines.clone();
+        unprepared.remove(index);
+        let without = Replay::run(&unprepared).expect("the writer's statements");
+        assert!(largest_difference(&without.state, &expected) > 0.1, "without {}", lines[index]);
+    }
 }
