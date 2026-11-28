@@ -5,6 +5,7 @@
 #include "FpClass.h"
 #include "Markers.h"
 #include "Passes.h"
+#include "UnitMark.h"
 
 #include <llvm/ADT/StringSet.h>
 #include <llvm/Analysis/TargetLibraryInfo.h>
@@ -230,6 +231,7 @@ private:
       fail("the floating-point runtime " + path + " was compiled for the data layout `" +
            source->getDataLayoutStr() + "`, the program for `" + module.getDataLayoutStr() + "`");
     }
+    requireMarkedRuntime(module, *source, "the floating-point runtime " + path);
     source->setTargetTriple(module.getTargetTriple());
     for (GlobalValue &value : source->global_values()) {
       if (!value.isDeclaration() && value.hasName()) {

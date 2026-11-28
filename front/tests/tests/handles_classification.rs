@@ -99,9 +99,10 @@ fn a_handle_program_from_the_driver_skips_the_classification() {
     }
 }
 
-/// The mark is read on the input as given, before the front links its runtimes: a floating-point runtime that
-/// carries the mark (here the stock runtime linked with a unit from `bennett-cc`) does not let an input compiled by
-/// clang alone, with no marker and a `double` operation that links the runtime, skip the classification.
+/// The mark is read on the input as given, before the front links its runtimes: a floating-point runtime whose
+/// every function carries the mark (here the stock runtime, compiled through `bennett-cc`, linked with a unit from
+/// `bennett-cc`) does not let an input compiled by clang alone, with no marker and a `double` operation that links
+/// the runtime, skip the classification.
 #[test]
 fn a_marked_runtime_does_not_mark_the_input() {
     let unit = write_c("classified_runtime_unit", "int classified_runtime_unit(void) { return 0; }\n");
@@ -110,7 +111,12 @@ fn a_marked_runtime_does_not_mark_the_input() {
     let link = output(Command::new("llvm-link-18").arg(float_runtime()).arg(&marked_unit).arg("-o").arg(&runtime));
     assert!(link.status.success(), "{}", stderr(&link));
     let text = output(Command::new("llvm-dis-18").arg(&runtime).arg("-o").arg("-"));
-    assert!(String::from_utf8_lossy(&text.stdout).contains("!bennett.cc = "), "the runtime carries the mark");
+    let text = String::from_utf8_lossy(&text.stdout);
+    let definitions: Vec<&str> = text.lines().filter(|line| line.starts_with("define ")).collect();
+    assert!(
+        !definitions.is_empty() && definitions.iter().all(|line| line.contains(" !bennett.cc !")),
+        "every function of the runtime carries the mark"
+    );
     let source = write_c(
         "classified_unmarked_double",
         "double sum(double a, double b) { return a + b; }\n\
@@ -128,7 +134,10 @@ fn a_marked_runtime_does_not_mark_the_input() {
         let result = front_with(&bitcode, &name, &["--float-runtime", &runtime, "--emit-llvm", &emitted_arg]);
         assert!(result.status.success(), "{name}: {}", stderr(&result));
         let lowered = std::fs::read_to_string(&emitted).unwrap_or_else(|e| panic!("{emitted:?}: {e}"));
-        assert!(lowered.contains("!bennett.cc = "), "{name}: the runtime's mark reached the module");
+        assert!(
+            lowered.lines().any(|line| line.starts_with("define ") && line.contains(" !bennett.cc !")),
+            "{name}: a marked function of the runtime reached the module"
+        );
         assert_eq!(stderr(&result), "classification: runs\n", "{name}");
     }
 }

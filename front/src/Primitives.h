@@ -67,10 +67,6 @@ void checkRedirection(const llvm::Module &module, const std::string &note = "");
 // (status 2) otherwise.
 void checkCallShape(const llvm::Module &module);
 
-// The named metadata bennett-cc puts in the bitcode of every unit it compiled (Driver.cpp); llvm-link keeps it in a
-// program linked from such units.
-constexpr const char *driverMark = "bennett.cc";
-
 // Whether the module calls or takes the address of one of the seven interface functions.
 bool usesHandleInterface(const llvm::Module &module);
 

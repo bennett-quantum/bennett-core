@@ -13,8 +13,8 @@
 // 2. The unit is checked against the baseline (UnitCheck.h, rules 2 to 4); calls through a pointer lose their
 //    claims (Claims.h, rule 5); the reference array is deleted.
 // 3. clang optimises that module with the same options (`-x ir`), so the passes are those clang chooses for them.
-//    The result is checked for redirection and call shape (Primitives.h, rule 6) and written with the driver's mark,
-//    as bitcode, or as LLVM text when the output's name ends in `.ll`.
+//    The result is checked for redirection and call shape (Primitives.h, rule 6), every function it defines gets the
+//    driver's mark (UnitMark.h), and it is written as bitcode, or as LLVM text when the output's name ends in `.ll`.
 // A refused unit writes no output and stops with status 2; a unit clang refuses stops with clang's status. clang is
 // $CLANG if set (a bare name is looked up on PATH), else the clang 18 the build found. Temporary files are removed
 // on every exit.
@@ -24,13 +24,13 @@
 #include "Diagnostic.h"
 #include "Primitives.h"
 #include "UnitCheck.h"
+#include "UnitMark.h"
 
 #include <llvm/ADT/SmallString.h>
 #include <llvm/ADT/StringRef.h>
 #include <llvm/Bitcode/BitcodeWriter.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/LLVMContext.h>
-#include <llvm/IR/Metadata.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/IRReader/IRReader.h>
@@ -356,8 +356,7 @@ int main(int argc, char **argv) {
   bennett::checkRedirection(*result);
   bennett::checkCallShape(*result);
   checkShapesKept(*result, before);
-  result->getOrInsertNamedMetadata(bennett::driverMark)
-      ->addOperand(MDNode::get(resultContext, MDString::get(resultContext, "passed the declaration check of bennett-cc")));
+  bennett::markDefinitions(*result);
   write(*result, *output, StringRef(*output).ends_with(".ll"));
   return 0;
 }

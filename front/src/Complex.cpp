@@ -1,6 +1,7 @@
 #include "Complex.h"
 
 #include "Diagnostic.h"
+#include "UnitMark.h"
 
 #include <llvm/ADT/StringSet.h>
 #include <llvm/IR/Function.h>
@@ -54,6 +55,7 @@ bool linkComplexHelpers(Module &module, const std::string &path) {
     fail("the complex-arithmetic runtime " + path + " was compiled for the data layout `" +
          source->getDataLayoutStr() + "`, the program for `" + module.getDataLayoutStr() + "`");
   }
+  requireMarkedRuntime(module, *source, "the complex-arithmetic runtime " + path);
   source->setTargetTriple(module.getTargetTriple());
   for (Function *function : needed) {
     const Function *defined = source->getFunction(function->getName());

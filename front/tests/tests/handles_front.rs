@@ -594,7 +594,7 @@ fn the_front_checks_redirection_and_shape_on_every_module() {
             "unmarked",
             "declare i64 @bq_alloc(i64)\ndefine i32 @main() {\n  %r = call i64 @bq_alloc(i64 1)\n  ret i32 7\n}\n"
                 .to_string(),
-            "the program uses the handle interface (@bq_alloc) in bitcode that did not come from bennett-cc",
+            "the program uses the handle interface (@bq_alloc), and its function @main lacks bennett-cc's mark",
         ),
     ];
     for (case, text, expected) in cases {

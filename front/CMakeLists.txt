@@ -48,6 +48,7 @@ add_executable(bennett-front
   src/HandleCalls.cpp
   src/RelativeLoads.cpp
   src/Reductions.cpp
+  src/UnitMark.cpp
 )
 # A new LLVM attribute or metadata kind stops the build until Claims.cpp classifies it (docs/DESIGN.md, "The
 # declaration check").
@@ -64,7 +65,8 @@ endif()
 
 # The default floating-point runtime, `float-runtime.bc` next to bennett-front: Berkeley SoftFloat 3e
 # (rt/softfloat, vendored unmodified) under the compiler runtime-call names of rt/softfloat/libgcc.c,
-# compiled to bitcode by clang 18 and linked into one file. The SoftFloat files are those its own
+# compiled to bitcode by bennett-cc (below), so that every function it defines carries the mark of the
+# declaration check (src/UnitMark.h), and linked into one file. The SoftFloat files are those its own
 # Linux-x86_64-GCC Makefile lists, with its options, except softfloat_raiseFlags.c: libgcc.c has its own.
 # clang is $CLANG if set, as for the tests, else the one next to LLVM's tools, else on the path.
 if(DEFINED ENV{CLANG})
@@ -89,6 +91,7 @@ add_executable(bennett-cc
   src/Claims.cpp
   src/Primitives.cpp
   src/Diagnostic.cpp
+  src/UnitMark.cpp
 )
 target_include_directories(bennett-cc SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 target_compile_definitions(bennett-cc PRIVATE ${LLVM_DEFINITIONS} BENNETT_CLANG="${BENNETT_CLANG}"
@@ -108,7 +111,6 @@ file(READ "${softfloat_build}/Makefile" softfloat_makefile)
 string(REGEX MATCHALL "\n  [A-Za-z0-9_]+\\$\\(OBJ\\)" softfloat_objects "${softfloat_makefile}")
 set(softfloat_flags
   -O2 -fno-vectorize -fno-slp-vectorize -ffreestanding -fno-builtin -Werror-implicit-function-declaration
-  -emit-llvm -c
   -DSOFTFLOAT_FAST_INT64 -DSOFTFLOAT_ROUND_ODD -DINLINE_LEVEL=5 -DSOFTFLOAT_FAST_DIV32TO16
   -DSOFTFLOAT_FAST_DIV64TO32
   -I "${softfloat_build}" -I "${softfloat_source}/8086-SSE" -I "${softfloat_source}/include")
@@ -126,14 +128,14 @@ foreach(line IN LISTS softfloat_objects)
   endif()
   set(bitcode "${CMAKE_CURRENT_BINARY_DIR}/softfloat/${name}.bc")
   add_custom_command(OUTPUT "${bitcode}"
-    COMMAND "${BENNETT_CLANG}" ${softfloat_flags} "${file}" -o "${bitcode}"
-    DEPENDS "${file}" VERBATIM)
+    COMMAND bennett-cc ${softfloat_flags} -o "${bitcode}" "${file}"
+    DEPENDS "${file}" bennett-cc VERBATIM)
   list(APPEND softfloat_bitcode "${bitcode}")
 endforeach()
 set(interface_bitcode "${CMAKE_CURRENT_BINARY_DIR}/softfloat/libgcc.bc")
 add_custom_command(OUTPUT "${interface_bitcode}"
-  COMMAND "${BENNETT_CLANG}" ${softfloat_flags} "${softfloat}/libgcc.c" -o "${interface_bitcode}"
-  DEPENDS "${softfloat}/libgcc.c" VERBATIM)
+  COMMAND bennett-cc ${softfloat_flags} -o "${interface_bitcode}" "${softfloat}/libgcc.c"
+  DEPENDS "${softfloat}/libgcc.c" bennett-cc VERBATIM)
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/float-runtime.bc"
   COMMAND "${BENNETT_LLVM_LINK}" "${interface_bitcode}" ${softfloat_bitcode}
           -o "${CMAKE_CURRENT_BINARY_DIR}/float-runtime.bc"
@@ -141,23 +143,23 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/float-runtime.bc"
 add_custom_target(float-runtime ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/float-runtime.bc")
 
 # The complex multiply and divide helpers, `complex-runtime.bc` next to bennett-front: GCC 13.3.0's own
-# sources (rt/libgcc, vendored unmodified), compiled to bitcode with floating-point operations intact
-# (the front links them into the program before lowering its floating point) and linked into one file.
+# sources (rt/libgcc, vendored unmodified), compiled to bitcode by bennett-cc, as the floating-point runtime,
+# with floating-point operations intact (the front links them into the program before lowering its floating
+# point) and linked into one file.
 set(libgcc "${CMAKE_CURRENT_SOURCE_DIR}/../rt/libgcc")
 set(libgcc_source "${libgcc}/gcc-13.3.0")
 file(GLOB_RECURSE libgcc_headers CONFIGURE_DEPENDS "${libgcc}/*.h")
 set(complex_flags
   -O2 -fno-vectorize -fno-slp-vectorize -ffreestanding -fno-builtin -Werror-implicit-function-declaration
-  -ffp-contract=off -emit-llvm -c
+  -ffp-contract=off
   -I "${libgcc}/config" -I "${libgcc_source}/gcc" -I "${libgcc_source}/include")
 set(complex_bitcode)
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/complex")
 foreach(name mulsc3 divsc3 muldc3 divdc3 mulxc3 divxc3)
   set(bitcode "${CMAKE_CURRENT_BINARY_DIR}/complex/${name}.bc")
   add_custom_command(OUTPUT "${bitcode}"
-    COMMAND "${BENNETT_CLANG}" ${complex_flags} -DL_${name}
-            "${libgcc_source}/libgcc/libgcc2.c" -o "${bitcode}"
-    DEPENDS "${libgcc_source}/libgcc/libgcc2.c" ${libgcc_headers}
+    COMMAND bennett-cc ${complex_flags} -DL_${name} -o "${bitcode}" "${libgcc_source}/libgcc/libgcc2.c"
+    DEPENDS "${libgcc_source}/libgcc/libgcc2.c" ${libgcc_headers} bennett-cc
     VERBATIM)
   list(APPEND complex_bitcode "${bitcode}")
 endforeach()

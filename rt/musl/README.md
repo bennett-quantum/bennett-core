@@ -36,10 +36,10 @@ cargo run -p bennett -- run program.bn --entry __bennett_entry --budget 10000000
 ```
 
 `link.py` compiles every unit, the program's and the device's own, with `bennett-cc` (`--driver`, by default the
-one beside `--front`), and refuses by name any module it would link, archive members included, that lacks
-`bennett-cc`'s mark (`!bennett.cc`), so that a member compiled otherwise and supplied through `--libdir` is not
-linked unchecked; the mark is per module (`docs/DESIGN.md`, "The mark is per module"), so a member merged from a
-checked and an unchecked unit is linked. The program's unit is C, preprocessed C (`.i`) or LLVM IR (`.ll`, `.bc`),
+one beside `--front`), and refuses by name any module it would link, archive members included, that defines a
+function without `bennett-cc`'s mark (`!bennett.cc`, on every function of a unit the driver checked), naming the
+function, so that a member compiled otherwise, or merged beforehand from such a unit, and supplied through
+`--libdir` is not linked unchecked. The program's unit is C, preprocessed C (`.i`) or LLVM IR (`.ll`, `.bc`),
 by the name it resolves to. A `.i` that holds the declarations file (preprocessed from a unit that includes `bq.h`,
 or with `-include bq-prefix.h`) is compiled as it is, as clang compiles one; any other `.i` is compiled as C, so
 that `bennett-cc` includes the declarations file ahead of it, and its text is preprocessed a second time. That

@@ -8,9 +8,10 @@ compiled with it by build.py. A unit that uses the handle interface includes bq.
 The program's unit is C (.c), preprocessed C (.i), or LLVM IR (.ll, .bc), by the name it resolves to. A .i that
 holds the declarations file (preprocessed from a unit that includes bq.h, or with `-include bq-prefix.h`) is compiled
 as it is, as clang compiles one; any other .i is compiled as C, so that bennett-cc includes the declarations file
-ahead of it (rt/musl/README.md says what a second preprocessing changes). Every module linked, archive members
-included, must carry bennett-cc's mark (`!bennett.cc`); one without it is refused by name, so that a member compiled
-by another compiler and supplied through --libdir is not linked unchecked."""
+ahead of it (rt/musl/README.md says what a second preprocessing changes). Every function defined in a module linked,
+archive members included, must carry bennett-cc's mark (`!bennett.cc`, on the function); a module with one that lacks
+it is refused by name, so that a member compiled by another compiler, or merged beforehand from such a unit, and
+supplied through --libdir is not linked unchecked."""
 import argparse
 import json
 import os
@@ -26,8 +27,10 @@ ROOT = HERE.parents[1]
 # The files link.py writes beside its output's temporary folder, or in the --keep folder.
 INTERMEDIATES = ["program.bc", "runtime.bc", "start.bc", "vfs.bc", "devices.bc", "models.bc", "inputs.c", "inputs.bc",
                  "linked.bc", "linked.ll"]
-# The named metadata bennett-cc adds to every unit that passed its declaration check (front/src/Primitives.h).
-MARK = re.compile(r"^!bennett\.cc = ", re.M)
+# A function definition in LLVM text, and the metadata bennett-cc attaches to every function it defines in a unit
+# that passed its declaration check (front/src/UnitMark.h).
+DEFINITION = re.compile(r'^define [^\n]*?(@(?:"[^"]*"|[^\s("]+))\(', re.M)
+MARK = " !bennett.cc !"
 
 
 def run(args, **kwargs):
@@ -35,12 +38,16 @@ def run(args, **kwargs):
 
 
 def unmarked(modules):
-    """The modules among `modules` (bitcode files) that lack bennett-cc's mark."""
+    """(module, function) for each module among `modules` (bitcode files) that defines a function without
+    bennett-cc's mark, naming the first such function."""
     def lacks(module):
         text = run(["llvm-dis-18", module, "-o", "-"], capture_output=True, text=True).stdout
-        return None if MARK.search(text) else module
+        for line in text.splitlines():
+            if line.startswith("define ") and MARK not in line:
+                return module, DEFINITION.match(line)[1]
+        return None
     with ThreadPoolExecutor() as pool:
-        return [module for module in pool.map(lacks, modules) if module is not None]
+        return [found for found in pool.map(lacks, modules) if found is not None]
 
 
 def main_parameters(ir):
@@ -196,9 +203,11 @@ def main():
                        capture_output=True, text=True).stdout.splitlines()
         refused = unmarked([module for module in [*inputs, *selected] if module not in marked])
         if refused:
-            raise SystemExit(f"{refused[0]} lacks bennett-cc's mark (!bennett.cc): it was not compiled by "
-                             "bennett-cc, so it has not passed the declaration check; rebuild the library with "
-                             "rt/musl/build.py, or compile the member with bennett-cc")
+            module, function = refused[0]
+            raise SystemExit(f"{module} lacks bennett-cc's mark (!bennett.cc) on its function {function}: that "
+                             "function was not compiled by bennett-cc, or was merged in from a unit that was not, so "
+                             "it has not passed the declaration check; rebuild the library with rt/musl/build.py, or "
+                             "compile each of the member's units with bennett-cc")
         marked.update([*inputs, *selected])
         run(["llvm-link-18", *inputs, *selected, "-o", scratch / "linked.bc"])
         run(["llvm-dis-18", scratch / "linked.bc", "-o", scratch / "linked.ll"])

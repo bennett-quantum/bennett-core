@@ -1689,19 +1689,31 @@ The driver `bennett-cc [clang options] -o OUTPUT UNIT` (`front/src/Driver.cpp`) 
    plain clang's up to value names on three of `examples/handles` under six option sets), and the result is
    checked again, for redirection by kind and shape only: each call of a primitive's declaration has its type and
    calling convention, and the declaration keeps its type, linkage and convention. Whatever the optimiser added is
-   trusted. The output carries the named metadata `!bennett.cc`, which `llvm-link` keeps, and is bitcode or, for
-   an output named `*.ll`, LLVM text. A refused unit writes nothing and stops with status 2 (an earlier output of
-   that name is removed); a unit clang refuses stops with clang's status; no temporary file is left.
+   trusted. Every function the output defines carries the driver's mark, the function metadata `!bennett.cc`
+   (`front/src/UnitMark.h`), and the output is bitcode or, for an output named `*.ll`, LLVM text. The mark is per
+   function because `llvm-link` keeps each function's metadata with the function: in a linked program, a function
+   has the mark exactly when it came from a unit the driver checked (or, written by hand in LLVM text, claims it).
+   A refused unit writes nothing and stops with status 2 (an earlier output of that name is removed); a unit clang
+   refuses stops with clang's status; no temporary file is left.
 7. **LLVM IR and the front.** A `.ll` or `.bc` unit that LLVM's reader cannot parse, stops on or crashes on, or that
    its verifier rejects, is refused by name with status 2, as `bennett-front` refuses it. A valid one gets rules 2
    to 6 without the array (the global named after a
    primitive, if any, is entry `k`). `bennett-front` (`front/src/HandleProgram.h`) first removes the claims of
    every call through a pointer in every module (rule 5, sound for all), checks redirection and shape (rule 6),
-   and refuses by name a module that uses one of the seven interface functions without the mark ("compile each
-   unit with bennett-cc"). In a marked module a primitive whose address the program takes gets a callable device
-   address entry, `primitive func @<name>.address`, with the primitive's signature and operation. A call through
-   `void (*)(char)` to the output primitive issues `effect` with its byte at the call step. A module without the
-   mark keeps the old layer's
+   and refuses by name a module that uses one of the seven interface functions and defines a function without the
+   mark, naming that function ("lacks bennett-cc's mark ... compile each unit with bennett-cc, then link"). That
+   covers every way an unchecked unit reaches the link: a link by hand, a bitcode archive's member, a module merged
+   beforehand from a checked unit and an unchecked one (`front/tests/tests/unit_mark.rs`, with the `pure`
+   `bq_alloc` witness that the driver refuses and that a mark per module let through). A named metadata node
+   `!bennett.cc` for the whole module is no evidence: `llvm-link` keeps it if any one unit had it. The front's
+   floating-point and complex runtimes, which it links after this check, are compiled through `bennett-cc` when
+   the front is built (`front/CMakeLists.txt`), so each of their functions carries the mark; a runtime given with
+   `--float-runtime` or `--complex-runtime` that defines a function without it is refused by name in a program
+   that uses the interface. No runtime function is exempt. A program that does not use the interface is not held
+   to the mark: the marker path (`docs/MARKERS.md`) is compiled by clang. In a module whose every defined function
+   has the mark, a primitive whose address the program takes gets a callable device address entry,
+   `primitive func @<name>.address`, with the primitive's signature and operation. A call through `void (*)(char)`
+   to the output primitive issues `effect` with its byte at the call step. Any other module keeps the old layer's
    behaviour for the effect primitives (the frozen checks of `front/src/Markers.cpp`).
 
 What clang 18 does with a rename after the array, pinned by tests: `#pragma redefine_extname`, `#pragma weak` and a
@@ -1767,7 +1779,7 @@ library with that type (`free`) is an apply target like any other. The device ch
 primitive. The last available private step can issue any of these faults.
 
 The rest of the pipeline is the one every C program takes, less the classification of "What LLVM's passes may not
-change": an input with the mark of `bennett-cc`, read on the input as given before the front links its own
+change": an input whose every function carries the mark of `bennett-cc`, read on the input as given before the front links its own
 runtimes, that uses no marker function and has no local variable with the qubit variables' metadata has none of
 the classification's sources of a dependence on a qubit, so `bennett-front` skips it
 (`refuseQubitArgumentsLoweredAway` and `classify`) and runs only the SROA it starts with
@@ -3239,17 +3251,10 @@ The handle interface's front end ("The declaration check" above; the old layer s
   check. Route: none needed beyond the device's.
 - **A program that uses both interfaces is refused by name.** Cheap to reverse: one test in
   `front/src/HandleProgram.cpp`.
-- **The mark is per module.** A program linked from a marked unit and a unit clang compiled alone carries the mark,
-  so `bennett-front` does not see that the second unit skipped the check. `rt/musl/build.py` and `link.py` compile
-  every unit they link with `bennett-cc`, musl's members, the device's own runtime files and the program's units
-  (runtime items R1 and R2 of `docs/HANDLES.md`), and `link.py` refuses by name every module it would link, archive
-  members of another `--libdir` included, that lacks the mark. The mark proves only that some unit merged into the
-  module passed the check: a member that was itself linked from a checked unit and an unchecked one carries the mark
-  and is linked, its unchecked functions too (measured: a function compiled by plain clang, merged into a marked
-  member, ran). So the program has no unchecked unit when every module it links was compiled by `bennett-cc` from
-  one unit, as `build.py` and `link.py` compile them; a unit compiled by clang alone and linked by hand, or merged
-  into a marked module, still goes unseen. Route: a mark on every function of a checked unit, required of every
-  function in a program that uses the interface.
+- **The mark says where a function was compiled, not that nobody forged it.** LLVM text written by hand can attach
+  `!bennett.cc` to a function. The mark guards against a unit that skipped the driver by accident (a link by hand,
+  an archive, a premerged module), not against IR made to pass. Route, if needed: `bennett-front` takes the program's
+  units itself and runs the driver's check on each before it links them.
 - **`-fsanitize=undefined` can refuse a conforming unit.** With `-fsanitize=unreachable`, clang 18 removes
   `noreturn` from a primitive's declaration where it emits a call of it, so a unit that does not call every
   noreturn primitive the baseline calls differs from the baseline (rule 3) and is refused by name. The device has no

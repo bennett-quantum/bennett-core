@@ -150,7 +150,8 @@ global took a primitive's name and that every call of a primitive's declaration 
 what the optimiser added is trusted. So is a claim the program makes about its own function: a GNU `const`
 function that applies a gate is a false claim, undefined in C as natively, and the compiler may delete its call
 with the gate inside, as natively. `bennett-front` makes the same check on every module it reads and refuses a
-module that uses the interface without the driver's mark. This is the only compile-time refusal specific to
+module that uses the interface and defines a function without the driver's mark, which the driver puts on every
+function of a unit it checked. This is the only compile-time refusal specific to
 primitives. It looks at declarations and calls alone and asks nothing about what depends on what. Refusals of
 ordinary C that the compiler's lowering makes still apply, as for any program. `docs/DESIGN.md`, "The declaration
 check", states each rule with the measured behaviour of clang 18 it rests on.

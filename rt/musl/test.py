@@ -412,6 +412,34 @@ def unchecked_member(args):
     assert linked.returncode != 0 and not program.exists(), (linked.stdout, linked.stderr)
     assert f"{member} lacks bennett-cc's mark" in linked.stderr, linked.stderr
     print("unchecked member: refused by name", flush=True)
+
+
+def premerged_member(args):
+    """The mark is per function: a member merged beforehand by llvm-link from a unit bennett-cc compiled
+    (tests/units/checked-seed.c) and one plain clang compiled (plain-member.c) keeps the mark on the checked unit's
+    function only, and link.py refuses it by name, naming the member and the unmarked function, with no program
+    written."""
+    units = HERE / "tests/units"
+    lib = args.out / "premerged-lib"
+    lib.mkdir(parents=True, exist_ok=True)
+    seed, plain, member = lib / "checked-seed.bc", lib / "plain-member.bc", lib / "premerged-member.bc"
+    driver = args.front.with_name("bennett-cc")
+    assert run([driver, "-O0", "-o", seed, units / "checked-seed.c"]).returncode == 0
+    assert run(["clang-18", "-O0", "-emit-llvm", "-c", units / "plain-member.c", "-o", plain]).returncode == 0
+    assert run(["llvm-link-18", seed, plain, "-o", member]).returncode == 0
+    for name in ("cflags.json", "sysroot"):
+        (lib / name).unlink(missing_ok=True)
+        (lib / name).symlink_to(args.libdir.resolve() / name)
+    (lib / "members.txt").write_text((args.libdir / "members.txt").read_text() + f"{member}\n")
+    (lib / "index.tsv").unlink(missing_ok=True)
+    program = args.out / "premerged.bn"
+    program.unlink(missing_ok=True)
+    linked = run(["python3", HERE / "link.py", units / "plain-caller.c", "--libdir", lib, "--front", args.front,
+                  "-o", program])
+    assert linked.returncode != 0 and not program.exists(), (linked.stdout, linked.stderr)
+    assert f"{member} lacks bennett-cc's mark (!bennett.cc) on its function @plain_member" in linked.stderr, \
+        linked.stderr
+    print("premerged member: refused by name", flush=True)
 def definitions(text, name):
     """The definitions of the global @name in a module's LLVM text (a declaration is `external global`)."""
     return [line for line in text.splitlines()
@@ -578,6 +606,7 @@ def main():
     efault_cases(args)
     unit_kinds(args)
     unchecked_member(args)
+    premerged_member(args)
     merged_definitions(args)
     main_selection(args)
     print(f"library tests: {time.monotonic() - started:.2f}s", flush=True)

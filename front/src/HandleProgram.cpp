@@ -6,6 +6,7 @@
 #include "Markers.h"
 #include "Primitives.h"
 #include "Taint.h"
+#include "UnitMark.h"
 
 #include <llvm/IR/Function.h>
 #include <llvm/IR/IRBuilder.h>
@@ -100,13 +101,9 @@ void checkHandleProgram(Module &module) {
   removePointerCallClaims(module);
   checkRedirection(module);
   checkCallShape(module);
-  bool marked = markedByDriver(module);
   const Function *handle = firstInterfaceFunction(module);
-  if (handle && !marked) {
-    misuse("the program uses the handle interface (@" + handle->getName().str() +
-               ") in bitcode that did not come from bennett-cc; compile each unit with bennett-cc, which checks its "
-               "declarations (docs/HANDLES.md, section 4)",
-           firstUse(*handle));
+  if (handle) {
+    requireMarks(module, *handle);
   }
   if (handle) {
     for (const Function &function : module) {
@@ -124,7 +121,7 @@ void checkHandleProgram(Module &module) {
     function.removeFnAttr(primitiveAddress);
   }
   markApplyTargets(module);
-  if (marked) {
+  if (wholeMarked(module)) {
     giveAddresses(module);
   }
 }
@@ -133,9 +130,7 @@ bool isPrimitiveAddress(const Function &function) {
   return function.hasFnAttribute(primitiveAddress);
 }
 
-bool markedByDriver(const Module &module) {
-  return module.getNamedMetadata(driverMark) != nullptr;
-}
+bool markedByDriver(const Module &module) { return wholeMarked(module); }
 
 bool runsQubitClassification(const Module &module, bool inputMarked) {
   if (!inputMarked) {
