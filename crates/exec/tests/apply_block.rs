@@ -443,7 +443,7 @@ fn emitted_execution_refuses_block_apply_at_the_instruction() {
     assert_eq!(
         outcome,
         Outcome::Stopped(RunError::Device(
-            "apply to a block is evaluated by the simulator only: it is not compiled to gates yet"
+            "apply to a block is evaluated by the simulator only: this gate compiler does not compile it"
         ))
     );
     assert_eq!(executor.stats().steps, 9, "all steps before the apply ran");
