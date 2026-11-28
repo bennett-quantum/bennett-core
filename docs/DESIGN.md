@@ -2733,13 +2733,14 @@ starting below address 16 is `EFAULT` with nothing transferred, and any other by
 the end of device memory stops the run there with the named fault `out_of_bounds` (natively `EFAULT`; the runtime
 does not know the memory size). A structure copy does both stages; a data buffer's first byte is checked only
 where bytes move (none at the end of a file, for a directory or `/dev/null`), and one call transfers at most
-Linux's `MAX_RW_COUNT` bytes, capped after a position plus the whole count beyond `LONG_MAX` is refused
-(`EINVAL`). Each call checks in Linux's order around these copies (`rt/musl/README.md`,
-"Structures in system calls", has the list); `readv` and `writev` copy their array element by element, checking
-each length as it is copied, then every element's range before any transfer, as Linux's import of a vector does,
-and keep the copies in their own frame, sized for the count. Route for the named stop: the memory size given to
-the program. A path string is copied in the same way before the call looks at it, byte by byte up to its NUL
-and at most `PATH_MAX` bytes (`ENAMETOOLONG` beyond, as Linux's `getname`).
+Linux's `MAX_RW_COUNT` bytes. A position plus a count beyond `LONG_MAX` is `EINVAL`, as in Linux's
+`rw_verify_area`: `read`, `write`, `pread` and `pwrite` check the whole count before they cap it; `readv` and
+`writev` cap each length first and check the file's position plus the capped total. Each call checks in Linux's
+order around these copies (`rt/musl/README.md`, "Structures in system calls", has the list); `readv` and `writev`
+copy their array element by element, checking each length as it is copied, then every element's range before any
+transfer, as Linux's import of a vector does, and keep the copies in their own frame, sized for the count. Route
+for the named stop: the memory size given to the program. A path string is copied in the same way before the call
+looks at it, byte by byte up to its NUL and at most `PATH_MAX` bytes (`ENAMETOOLONG` beyond, as Linux's `getname`).
 
 The maintainer's 2026-11-16 decision fixes the inputs: unsigned 64-bit clock start (nanoseconds), and
 an exact seeded entropy byte image. Reading the clock returns `(start + reads_so_far + slept) mod 2^64` and

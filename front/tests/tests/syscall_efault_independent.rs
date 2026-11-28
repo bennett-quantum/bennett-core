@@ -504,3 +504,13 @@ fn rename_checks_in_linux_order() {
 fn scalar_arguments_are_taken_as_their_declared_types() {
     assert_agrees("wide-args", "agree", true);
 }
+
+/// `vector-capped-total`: `readv` and `writev` check the file's position plus the capped total, as Linux's
+/// `rw_verify_area` after `import_iovec`: two elements of `MAX_RW_COUNT` bytes at `LONG_MAX - MAX_RW_COUNT` end at
+/// `LONG_MAX` and read nothing at the end of the file; one byte further is `EINVAL`. The file is on tmpfs natively,
+/// whose largest file is `LONG_MAX` bytes as the device's. Agreed on the device already; it pins the documented
+/// rule.
+#[test]
+fn vectors_check_the_position_plus_the_capped_total() {
+    assert_agrees("efault-iov", "vector-capped-total", false);
+}

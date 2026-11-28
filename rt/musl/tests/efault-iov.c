@@ -32,6 +32,22 @@ static void report(const char *label, long ret, int err)
     printf("%s: ret=%ld errno=%d\n", label, ret, err);
 }
 
+/* A file on a file system whose largest file is LONG_MAX bytes (Linux's MAX_LFS_FILESIZE): tmpfs natively
+ * (/dev/shm), the device's own file model, which has no /dev/shm. */
+static int limit_file(int flags)
+{
+    char name[64];
+    snprintf(name, sizeof name, "/dev/shm/efault-iov-limit.%d", (int)getpid());
+    int f = open(name, O_CREAT | O_RDWR | O_TRUNC | flags, 0644);
+    if (f < 0) {
+        snprintf(name, sizeof name, "efault_iov.limit");
+        f = open(name, O_CREAT | O_RDWR | O_TRUNC | flags, 0644);
+    }
+    if (f < 0) _exit(96);
+    unlink(name);
+    return f;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) return 2;
@@ -309,6 +325,23 @@ int main(int argc, char **argv)
         errno = 0; r = syscall(SYS_pwrite64, ro, area, 2, LONG_MAX - 1); report("ro-pwrite-over", r, errno);
         errno = 0; r = syscall(SYS_pwrite64, rw, wrap8, 8, LONG_MAX - 1); report("wrap-pwrite-over", r, errno);
         errno = 0; r = syscall(SYS_pread64, rw, area, 2, -1l); report("negative-pread-over", r, errno);
+        return 0;
+    }
+    if (!strcmp(c, "vector-capped-total")) {
+        /* readv and writev check the file's position plus the capped total (Linux's rw_verify_area after
+         * import_iovec): two elements of MAX_RW_COUNT bytes each at LONG_MAX - MAX_RW_COUNT end at LONG_MAX. */
+        int f = limit_file(0);
+        static char area[16]; /* static: natively far below the top, where a stack buffer may not be */
+        long cap = 0x7ffff000l;
+        struct iovec two[2] = { { area, cap }, { area, cap } }, one = { area, cap + 1 };
+        errno = 0; r = lseek(f, LONG_MAX - cap, SEEK_SET); report("seek-to-cap", r == LONG_MAX - cap, errno);
+        errno = 0; r = syscall(SYS_readv, f, two, 2); report("readv-two-to-max", r, errno);
+        errno = 0; r = syscall(SYS_readv, f, &one, 1); report("readv-one-to-max", r, errno);
+        errno = 0; r = lseek(f, 0, SEEK_CUR); report("position-unchanged", r == LONG_MAX - cap, errno);
+        errno = 0; r = lseek(f, LONG_MAX - cap + 1, SEEK_SET); report("seek-past-cap", r == LONG_MAX - cap + 1, errno);
+        errno = 0; r = syscall(SYS_readv, f, two, 2); report("readv-two-over", r, errno);
+        errno = 0; r = syscall(SYS_writev, f, two, 2); report("writev-two-over", r, errno);
+        errno = 0; r = syscall(SYS_readv, f, &one, 1); report("readv-one-over", r, errno);
         return 0;
     }
     if (!strcmp(c, "getcwd-low8")) {
