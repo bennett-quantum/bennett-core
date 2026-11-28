@@ -5,6 +5,7 @@
 
 #include <llvm/ADT/SmallPtrSet.h>
 #include <llvm/Analysis/AliasAnalysis.h>
+#include <llvm/CodeGen/ExpandReductions.h>
 #include <llvm/IR/InstIterator.h>
 #include <llvm/IR/Instructions.h>
 #include <llvm/IR/Module.h>
@@ -388,6 +389,7 @@ void scalariseSealed(Module &module) {
   options.ScalarizeLoadStore = true;
   options.ScalarizeVariableInsertExtract = true;
   FunctionPassManager passes;
+  passes.addPass(ExpandReductionsPass()); // a reduction is not split by the Scalarizer (Passes.h)
   passes.addPass(ScalarizerPass(options));
   passes.addPass(InstCombinePass());
   passes.addPass(DCEPass());

@@ -1349,7 +1349,18 @@ and utilities where they exist (`Abi.h`, `Normalise.h`):
   fields side by side, so code under a condition on a qubit can call such a function. **Other aggregate and vector
   results, and vector parameters**, go through memory: a result address, or the address of a copy.
   **Vector values** are split into their elements by LLVM's Scalarizer; a bitcast between a vector and an
-  integer goes through memory first.
+  integer goes through memory first. A **vector reduction** (`llvm.vector.reduce.add` and the others), which
+  clang `-O2`'s loop vectoriser writes for a loop that accumulates (a checksum: a `<4 x i32>` accumulator started
+  by `insertelement`, ended by `llvm.vector.reduce.add`), is first expanded by LLVM's own ExpandReductions into
+  shuffles and element-wise operations, which the Scalarizer then splits; before that, such input was refused at
+  the `insertelement`. The expansion is the first pass of the Scalarizer's run (`front/src/Passes.h`,
+  `scalariseSealed`), in `front/src/Passes.cpp`, the one module that runs LLVM's passes, under the same seal of the
+  classified instructions. By then no floating-point value is left, so each reduction is one over integers, whose
+  result does not depend on the order of the elements. Tests (`front/tests/tests/vector_reductions.rs`): seven
+  reductions (add, xor, and, or, mul, smax, umin; the input is checked to carry each) over run-time trip counts at
+  `-O0` and at clang's default `-O2`, equal to native. Measured with the same pass run just before the Scalarizer's
+  run: Grover over SQLite with the amalgamation at clang's default `-O2` links (457 s wall, 674 MiB peak resident
+  memory) and prints the native result with seed 1.
 - **Computed goto** numbers the blocks whose address is taken and makes each `indirectbr` a `switch`, as
   LLVM's IndirectBrExpand does. **Empty inline assembly** (an optimisation barrier) is removed, its outputs
   set as the operand constraints say; any other assembly is refused.
@@ -2831,7 +2842,7 @@ musl's hexadecimal formatting path is a low-priority debt (`front/tests/tests/pr
 `rt/musl/test-devices.py` is separate from the fast suites. It compares determined file results with
 native from the same byte image, clock conversion/wrap and tape consumption with an independent
 native C arithmetic oracle, and runs each device fixture forward and back against the executor's entry
-snapshot. Runtime-specific tests are compiled without vectorization, as the front's C input requires.
+snapshot. Runtime-specific tests are compiled without vectorization.
 
 ## Floating point (decided 2026-11-15)
 

@@ -43,6 +43,15 @@ void removeDeadGlobals(llvm::Module &module);
 // One round of the Scalarizer (vector loads, stores and variable element indices included), InstCombine and
 // dead-code elimination over every function, with the classified instructions sealed. Classified vector loads
 // and stores must have been split before (Classify.h): sealed, the Scalarizer cannot split them.
+//
+// Before the Scalarizer, LLVM's ExpandReductions rewrites every vector reduction (`llvm.vector.reduce.add` and
+// the others) into the vector operations it stands for: a power-of-two vector by a ladder of shuffles and
+// element-wise operations, any other in element order. clang's loop vectoriser writes them for loops that
+// accumulate (a checksum: a `<4 x i32>` accumulator, started by `insertelement` and ended by
+// `llvm.vector.reduce.add`), and the Scalarizer cannot split a reduction, so the accumulator would stay a vector
+// the writer cannot express. Without a target machine the cost model asks to expand every reduction
+// (TargetTransformInfo::shouldExpandReduction). By then no floating-point value is left (SoftFloat.h), so each
+// reduction is one over integers, whose result does not depend on the order of the elements.
 void scalariseSealed(llvm::Module &module);
 
 // InstCombine and EarlyCSE on one function, sealed: LLVM's simplifier, used to prove small identities.
