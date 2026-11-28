@@ -269,8 +269,10 @@ register after an `apply`, say) can follow another execution than the circuit's,
 `--count-outcomes simulated` counts alongside a simulation instead (`bennett_emit::CountingAlongside` over
 `SimulatedDevice`): the simulation carries out every counted command and gives each measurement its sampled
 outcome, as the OpenQASM writer's simulated outcomes do, with the same configuration limit
-(`--max-configurations`, by default 2^20; beyond it the run is refused by name, naming `--count-outcomes
-synthetic`).
+(`--max-configurations`, by default 2^20; beyond it, or below the initial state's one configuration, the run is
+refused by name, naming `--count-outcomes synthetic`). A command is counted once the simulation has carried it out,
+gate by gate inside a block, so a run the simulation stops (an allocation it cannot store, say) is counted up to
+where it stopped.
 The library counter also accepts a fixed sequence or a source that always gives zero.
 The counter and the lowering wrapper keep the live wires as runs, one entry per allocation however
 wide, and a layer only for the wires a gate has acted on; a block's summary keeps its scratch the same
@@ -1779,17 +1781,19 @@ The budgets measured on the device, at `-O0` and `-O2`: `negate` 17 and 17 steps
 
 **Their counts.** The result builds also run on the counter with every `apply` compiled by the gate emitter. Each
 program measures its fault register after every `apply` (`bq_faults_check`); with the counter's default synthetic
-bits that measurement reads a nonzero code and the program ends there (status 4, after 1 to 10 gates at seed 0),
-so the test counts alongside a simulation (`--count-outcomes simulated`, `CountingAlongside`), whose outcomes are
-the state's: each program runs to its end with the output checks of the simulator's runs. Measured, the same at
-`-O0` and `-O2` with every seed but where named:
+bits that measurement can read a nonzero code, and then the program ends there, after its first `apply` and
+before any result (at seed 0 each program ends at its first check, returning 4, after 8 gates for the thesis
+program, 575 for Grover and 5,758 for Shor at `-O0`; whether and where the synthetic bits stop a program depends on
+the seed), so the test counts alongside a simulation (`--count-outcomes simulated`, `CountingAlongside`), whose outcomes are
+the state's: each program runs to its end with the output checks of the simulator's runs, and the test asserts
+the counts below. Measured, the same at `-O0` and `-O2` with every seed but where named:
 
 | Program | Each `apply`'s circuit | Whole run |
 |---|---|---|
 | Thesis program (`negate`, 8 shots) | definite, 0 Toffolis, 1 scratch qubit | 40 one-qubit, 24 two-qubit, 0 Toffolis, peak 8 qubits |
 | Grover over a C predicate (`is_marked`, 12 iterations) | definite, 156 Toffolis, 175 scratch qubits | 682 one-qubit, 4,680 two-qubit, 2,016 Toffolis, peak 189 qubits |
 | Shor for 15, `-O0` (`modexp`, 1 to 3 attempts) | in place, 1,552 Toffolis, 16 scratch qubits | per attempt 978 one-qubit, 3,276 two-qubit, 1,552 Toffolis; peak 33 qubits |
-| Shor for 15, `-O2` | step machine (94 ticks), 72,900 Toffolis, 6,203 scratch qubits | not measured |
+| Shor for 15, `-O2` | step machine (94 ticks), 72,900 Toffolis, 6,203 scratch qubits (the first `apply`'s circuit) | not measured |
 
 At `-O0` Shor's `modexp` is the register form's circuit exactly (1,552 Toffolis; the register-form harness peaks at
 47 qubits, this program at 33). At `-O2` clang inlines `powmod` into `modexp`: the loop is then the applied

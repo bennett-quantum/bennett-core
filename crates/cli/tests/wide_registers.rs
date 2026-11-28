@@ -70,19 +70,39 @@ const WIDEST: &str = "tests/fixtures/widest-register.bn";
 /// of a register of 2^32 - 1 qubits (the counter and the writer kept one before), above what the run needs.
 const ADDRESS_SPACE: &str = "201326592";
 
-/// Runs `bennett run` under the address-space limit; fails by name when `prlimit` cannot be started,
-/// rather than running the widest register without the limit.
+/// Runs `bennett run` under the address-space limit and requires it to succeed.
 fn bennett_limited(args: &[&str]) -> String {
-    let output = Command::new("prlimit")
+    let output = bennett_limited_output(args);
+    assert!(output.status.success(), "{:?}\n{}", output.status, String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).expect("a text report")
+}
+
+/// Runs `bennett run` under the address-space limit, whatever its status; fails by name when `prlimit`
+/// cannot be started, rather than running the widest register without the limit.
+fn bennett_limited_output(args: &[&str]) -> std::process::Output {
+    Command::new("prlimit")
         .args([format!("--as={ADDRESS_SPACE}"), "--core=0".into(), "--".into()])
         .arg(env!("CARGO_BIN_EXE_bennett"))
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .arg("run")
         .args(args)
         .output()
-        .unwrap_or_else(|error| panic!("the widest-register tests need prlimit (util-linux) for their limit: {error}"));
-    assert!(output.status.success(), "{:?}\n{}", output.status, String::from_utf8_lossy(&output.stderr));
-    String::from_utf8(output.stdout).expect("a text report")
+        .unwrap_or_else(|error| panic!("the widest-register tests need prlimit (util-linux) for their limit: {error}"))
+}
+
+/// The counter alongside a simulation counts only what the simulation carried out: the simulation cannot
+/// store the register of 2^32 - 1 qubits under the limit, the run stops at its first step, and the counts
+/// are those of no command at all.
+#[test]
+fn the_counter_alongside_a_simulation_counts_no_refused_allocation() {
+    let output = bennett_limited_output(&["--device", "count", "--count-outcomes", "simulated", WIDEST]);
+    let report = String::from_utf8(output.stdout).expect("a text report");
+    assert_eq!(output.status.code(), Some(2), "{report}");
+    assert!(report.starts_with("stopped: the simulator cannot store 4294967295 more qubits"), "{report}");
+    assert!(
+        report.contains("one-qubit gates: 0\ntwo-qubit gates: 0\nToffoli gates: 0\npeak qubits: 0\ndepth: 0\n"),
+        "{report}"
+    );
 }
 
 /// A register of 2^32 - 1 qubits that uses three of them. One-qubit gates: `x` and `h`; two-qubit: the

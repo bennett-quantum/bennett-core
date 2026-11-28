@@ -81,6 +81,7 @@ dependencies = [
  "bennett-exec",
  "bennett-ir",
  "clap",
+ "num-complex",
  "rangemap",
  "tempfile",
  "thiserror",

@@ -55,8 +55,7 @@ fn run_count(module: &ValidModule, entry: FuncId, values: &[u64], args: &RunArgs
             Ok(report_count(module, entry, &run, &source, device.inner().counts(), device.inner().outcomes()))
         }
         CountOutcomes::Simulated => {
-            let limit = args.max_configurations.unwrap_or(QASM_SIMULATION_CONFIGURATIONS);
-            let simulation = SimulatedDevice::new(args.seed, Some(limit));
+            let simulation = outcome_simulation(args).map_err(|limit| CliError::CountSimulationLimit { limit })?;
             let mut device = LowerControls::new(CountingAlongside::new(simulation));
             let run = Executor::run_on_with_apply(module, entry, values, args.budget, &mut device, &mut compiler)?;
             // Only the simulation stops at the configuration limit: refuse rather than report partial counts.
@@ -107,12 +106,7 @@ fn run_qasm(
     }
     let outcomes = match args.qasm_outcomes.unwrap_or(QasmOutcomes::Simulated) {
         QasmOutcomes::Simulated => {
-            let limit = args.max_configurations.unwrap_or(QASM_SIMULATION_CONFIGURATIONS);
-            let simulation = SimulatedDevice::new(args.seed, Some(limit));
-            // A gate is checked against the limit as it acts; the initial state, before any, is checked here.
-            if simulation.configurations() > limit {
-                return Err(CliError::QasmSimulationLimit { limit });
-            }
+            let simulation = outcome_simulation(args).map_err(|limit| CliError::QasmSimulationLimit { limit })?;
             Outcomes::Simulated(Box::new(simulation))
         }
         QasmOutcomes::Synthetic => Outcomes::Synthetic(Box::new(seeded_bits(args.seed))),
@@ -150,6 +144,15 @@ fn run_qasm(
         QasmOutcomes::Synthetic => println!("measurement source: synthetic bits (seed {})", args.seed),
     }
     Ok(ExitCode::from(status))
+}
+
+/// The simulation that gives the counter's or the OpenQASM writer's measurement outcomes, under
+/// `--max-configurations`; the limit is refused (`Err(limit)`) when even the initial state, one basis
+/// configuration, exceeds it. A gate is checked against the limit as it acts.
+fn outcome_simulation(args: &RunArgs) -> Result<SimulatedDevice, usize> {
+    let limit = args.max_configurations.unwrap_or(QASM_SIMULATION_CONFIGURATIONS);
+    let simulation = SimulatedDevice::new(args.seed, Some(limit));
+    if simulation.configurations() > limit { Err(limit) } else { Ok(simulation) }
 }
 
 /// The gate compiler, giving `report` one line for each `apply` it compiles, as it compiles it.

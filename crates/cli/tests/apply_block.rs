@@ -1,9 +1,15 @@
 //! An apply to a block through the CLI (`fixtures/apply-block.bn`): the simulator gives `(x + 1) mod 4`
 //! for `x = 2`, with a step report under `--stats`; the counting device, the OpenQASM writer and
 //! `--apply-circuit auto` run the gate emitter's circuit for it and give the same result. A program that reads
-//! its fault register goes on with the counter's simulated outcomes, where synthetic bits stop it.
+//! its fault register goes on with the counter's simulated outcomes, where synthetic bits stop it. On a
+//! superposed input (`fixtures/apply-block-coherent.bn`) the OpenQASM file, replayed, gives the simulator's
+//! state, amplitude for amplitude, and its gates are the counter's.
 
+use std::collections::BTreeMap;
 use std::process::Command;
+
+use bennett_exec::{Executor, Options, Outcome};
+use num_complex::Complex64;
 
 const FIXTURE: &str = "tests/fixtures/apply-block.bn";
 
@@ -69,9 +75,208 @@ fn synthetic_bits_stop_a_program_that_reads_its_fault_register() {
     assert!(text.contains("result: 9\n"), "{text}");
 }
 
+/// The initial state is one basis configuration, so a limit of zero is refused before the run, by the
+/// counter's simulation as by the OpenQASM writer's, even for a program without a gate
+/// (`fixtures/startup.bn` returns 3).
+#[test]
+fn a_zero_configuration_limit_is_refused_before_the_run() {
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("zero-{}.qasm", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let target = path.to_str().expect("a UTF-8 path");
+    for (device, args) in [
+        ("count", vec!["--device", "count", "--count-outcomes", "simulated"]),
+        ("qasm", vec!["--device", "qasm", "--qasm-output", target]),
+    ] {
+        let mut args = args.clone();
+        args.extend(["tests/fixtures/startup.bn", "--max-configurations", "0"]);
+        let output = bennett(&args);
+        let text = text(&output);
+        assert_eq!(output.status.code(), Some(2), "{device}: {text}");
+        assert!(text.contains("would hold more than 0 basis configurations"), "{device}: {text}");
+        assert!(!text.contains("result:"), "{device}: {text}");
+        assert!(!path.exists(), "{device}");
+    }
+}
+
 #[test]
 fn count_outcomes_need_the_counter() {
     let output = bennett(&["--count-outcomes", "simulated", FIXTURE, "--arg", "0"]);
     assert!(!output.status.success());
     assert!(text(&output).contains("--count-outcomes requires --device count"), "{}", text(&output));
+}
+
+const COHERENT: &str = "tests/fixtures/apply-block-coherent.bn";
+
+/// A replay of an OpenQASM file of the writer's statements: qubit declarations in order (qubit `i` of the
+/// whole file is bit `i` of a basis configuration), `reset` of a fresh register (a no-op from zero),
+/// comments, and gates x, h, s, t under any number of `ctrl @`.
+struct Replay {
+    registers: Vec<(String, usize)>,
+    state: BTreeMap<u128, Complex64>,
+    gates: [u64; 3],
+    peak: usize,
+    depth: BTreeMap<usize, u64>,
+}
+
+impl Replay {
+    fn run(lines: &[&str]) -> Self {
+        let mut replay = Self {
+            registers: Vec::new(),
+            state: BTreeMap::from([(0, Complex64::new(1.0, 0.0))]),
+            gates: [0; 3],
+            peak: 0,
+            depth: BTreeMap::new(),
+        };
+        for &line in lines {
+            if line.is_empty() || line.starts_with("//") || line.starts_with("OPENQASM") || line.starts_with("include")
+            {
+                continue;
+            }
+            if line.starts_with("reset ") {
+                continue;
+            }
+            if let Some(declaration) = line.strip_prefix("qubit[") {
+                let (width, name) = declaration.trim_end_matches(';').split_once("] ").expect("a declaration");
+                replay.registers.push((name.to_owned(), width.parse().expect("a width")));
+                replay.peak = replay.registers.iter().map(|(_, width)| width).sum();
+                continue;
+            }
+            replay.gate(line);
+        }
+        replay
+    }
+
+    fn qubit(&self, operand: &str) -> usize {
+        let (name, index) = operand.trim_end_matches(']').split_once('[').expect("an operand");
+        let index: usize = index.parse().expect("an index");
+        let mut offset = 0;
+        for (register, width) in &self.registers {
+            if register == name {
+                assert!(index < *width, "{operand}");
+                return offset + index;
+            }
+            offset += width;
+        }
+        panic!("undeclared register in {operand}")
+    }
+
+    fn gate(&mut self, line: &str) {
+        let mut rest = line.trim_end_matches(';');
+        let mut controls = 0;
+        while let Some(inner) = rest.strip_prefix("ctrl @ ") {
+            controls += 1;
+            rest = inner;
+        }
+        let (name, operands) = rest.split_once(' ').expect("a gate and its operands");
+        let qubits: Vec<usize> = operands.split(", ").map(|operand| self.qubit(operand)).collect();
+        assert_eq!(qubits.len(), controls + 1, "{line}");
+        let (&target, controls) = qubits.split_last().expect("a target");
+        self.gates[controls.len()] += 1;
+        let layer = 1 + qubits.iter().map(|qubit| self.depth.get(qubit).copied().unwrap_or(0)).max().expect("a qubit");
+        self.depth.extend(qubits.iter().map(|&qubit| (qubit, layer)));
+        let mask: u128 = controls.iter().map(|&qubit| 1u128 << qubit).sum();
+        let bit = 1u128 << target;
+        let half = Complex64::new(std::f64::consts::FRAC_1_SQRT_2, 0.0);
+        let mut next: BTreeMap<u128, Complex64> = BTreeMap::new();
+        for (&config, &amplitude) in &self.state {
+            let mut add = |config: u128, amplitude: Complex64| *next.entry(config).or_default() += amplitude;
+            if config & mask != mask {
+                add(config, amplitude);
+                continue;
+            }
+            let one = config & bit != 0;
+            match name {
+                "x" => add(config ^ bit, amplitude),
+                "h" => {
+                    add(config & !bit, amplitude * half);
+                    add(config | bit, amplitude * if one { -half } else { half });
+                }
+                "s" if one => add(config, amplitude * Complex64::i()),
+                "t" if one => add(config, amplitude * Complex64::from_polar(1.0, std::f64::consts::FRAC_PI_4)),
+                "s" | "t" => add(config, amplitude),
+                _ => panic!("a gate the replay does not know: {line}"),
+            }
+        }
+        next.retain(|_, amplitude| amplitude.norm() > 1e-12);
+        self.state = next;
+    }
+}
+
+/// The simulator's direct evaluation of the coherent fixture, as amplitudes over the file's qubits: the
+/// registers x, o and the fault register are the file's first three, in allocation order; every other
+/// qubit of the file (the circuit's scratch) is zero.
+fn direct_evaluation() -> BTreeMap<u128, Complex64> {
+    let source =
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(COHERENT)).expect("the fixture");
+    let module = bennett_ir::load(&source).expect("a valid device program");
+    let entry = module.function_named("main").expect("main");
+    let mut simulator = Executor::new(&module, entry, &[], Options::default()).expect("starts");
+    assert_eq!(simulator.run(), Outcome::Returned(Some(0)));
+    let quantum = simulator.snapshot().quantum;
+    let widths: Vec<u64> = quantum.wires.iter().map(|(wires, _)| wires.end - wires.start).collect();
+    assert_eq!(widths, [2, 2, 5], "x, o and the fault register");
+    let mut expected = BTreeMap::new();
+    for (config, amplitude) in &quantum.amplitudes {
+        let mut key = 0u128;
+        let mut offset = 0;
+        for (wires, bit) in &quantum.wires {
+            for wire in 0..wires.end - wires.start {
+                let global = bit + wire;
+                let value = config[(global / 64) as usize] >> (global % 64) & 1;
+                key |= u128::from(value) << (offset + wire);
+            }
+            offset += wires.end - wires.start;
+        }
+        expected.insert(key, *amplitude);
+    }
+    expected
+}
+
+fn largest_difference(left: &BTreeMap<u128, Complex64>, right: &BTreeMap<u128, Complex64>) -> f64 {
+    let zero = Complex64::new(0.0, 0.0);
+    left.keys()
+        .chain(right.keys())
+        .map(|key| (left.get(key).unwrap_or(&zero) - right.get(key).unwrap_or(&zero)).norm())
+        .fold(0.0, f64::max)
+}
+
+/// The OpenQASM file of an apply to a block on a superposed input, replayed, gives the simulator's state:
+/// four configurations of amplitude 1/2 with distinct phases, o = (x + 1) mod 4, faults and scratch zero.
+/// Its gate counts, peak and depth are the counter's for the same run. Without the first gate that writes
+/// the output register, the replay no longer gives that state.
+#[test]
+fn the_openqasm_file_replays_to_the_direct_evaluation() {
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("coherent-{}.qasm", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let target = path.to_str().expect("a UTF-8 path");
+    let output = bennett(&["--device", "qasm", "--qasm-output", target, COHERENT]);
+    assert!(output.status.success(), "{}", text(&output));
+    let file = std::fs::read_to_string(&path).expect("the OpenQASM file");
+    std::fs::remove_file(&path).expect("remove the OpenQASM file");
+    let lines: Vec<&str> = file.lines().collect();
+
+    let expected = direct_evaluation();
+    assert_eq!(expected.len(), 4, "{expected:?}");
+    let replay = Replay::run(&lines);
+    assert_eq!(replay.registers.iter().map(|(_, width)| *width).take(3).collect::<Vec<_>>(), [2, 2, 5]);
+    assert!(largest_difference(&replay.state, &expected) < 1e-12, "{:?}\n{expected:?}", replay.state);
+    assert_eq!(replay.gates, [8, 8, 2], "{file}");
+
+    let counted = bennett(&["--device", "count", "--count-outcomes", "simulated", COHERENT]);
+    let counted = text(&counted);
+    let depth = replay.depth.values().max().expect("gates");
+    let [one, two, toffoli] = replay.gates;
+    let report = format!(
+        "one-qubit gates: {one}\ntwo-qubit gates: {two}\nToffoli gates: {toffoli}\npeak qubits: {}\ndepth: {depth}\n",
+        replay.peak
+    );
+    assert!(counted.contains(&report), "{report}\n{counted}");
+
+    let output_register = &replay.registers[1].0;
+    let writes_output =
+        |line: &&str| line.rsplit(", ").next().is_some_and(|target| target.starts_with(&format!("{output_register}[")));
+    let first = lines.iter().position(|line| !line.starts_with("qubit[") && writes_output(line)).expect("a gate on o");
+    let mut mutated = lines.clone();
+    mutated.remove(first);
+    assert!(largest_difference(&Replay::run(&mutated).state, &expected) > 0.1, "without {}", lines[first]);
 }

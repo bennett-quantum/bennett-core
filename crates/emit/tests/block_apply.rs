@@ -463,8 +463,9 @@ fn fields_wider_than_64_qubits_and_partial_bytes() {
     let mut image = vec![0u8; 56];
     image[16..25].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8, 0x81]);
     // Every one of the 72 input positions on its own, with a qubit of the small out field and a fault qubit in
-    // superposition. The wide out field starts at 0: on the configuration where the input qubit is 1, its out
-    // qubit must turn to 1 (an out qubit in an equal superposition would hide a missing flip).
+    // superposition. The wide out field starts at 0, so its matching out qubit ends as the input qubit XOR
+    // the image's bit there: the two configurations of the input qubit give out qubits of opposite values,
+    // and a missing flip shows on one of them (an out qubit in an equal superposition would hide it).
     for bit in 0..72 {
         let hadamards = [(1, bit), (3, bit % 3), (4, bit % 5)];
         let case = Case {

@@ -79,6 +79,12 @@ struct Counted {
     applies: Vec<(usize, u64, Construction)>,
 }
 
+/// A whole counted run's one-qubit, two-qubit and Toffoli gates and its peak of live qubits.
+fn totals(counted: &Counted) -> (u128, u128, u128, u64) {
+    let c = &counted.counts;
+    (c.one_qubit, c.two_qubit, c.toffoli, c.peak_qubits)
+}
+
 /// A compiled `apply`'s Toffolis, scratch wires and construction.
 fn cost(compiled: &CompiledApply) -> (usize, u64, Construction) {
     let ops = compiled.block.ops();
@@ -386,6 +392,10 @@ fn the_thesis_program_runs_on_the_device() {
         assert_eq!(lines.len(), 8, "{counted:?}");
         assert!(lines.iter().all(|line| correlated(line)), "{counted:?}");
         assert_eq!(counted.applies.len(), 8, "{counted:?}");
+        // Measured: negate is a definite circuit of no Toffoli and one scratch qubit; the whole run 40
+        // one-qubit and 24 two-qubit gates, at most 8 qubits live.
+        assert!(counted.applies.iter().all(|&(toffolis, scratch, _)| (toffolis, scratch) == (0, 1)), "{counted:?}");
+        assert_eq!(totals(counted), (40, 24, 0, 8), "{counted:?}");
     }
     for run in runs {
         assert_eq!(run.outcome, Outcome::Returned(Some(0)), "{run:?}");
@@ -418,6 +428,10 @@ fn grover_over_a_c_predicate_runs_on_the_device() {
         assert_eq!(counted.outcome, Outcome::Returned(Some(0)), "{counted:?}");
         assert_eq!(results(&counted.console), expected, "{counted:?}");
         assert_eq!(counted.applies.len(), 12, "{counted:?}");
+        // Measured: is_marked is 156 Toffolis on 175 scratch qubits; the whole run 682 one-qubit, 4,680
+        // two-qubit and 2,016 Toffoli gates, at most 189 qubits live.
+        assert!(counted.applies.iter().all(|&(toffolis, scratch, _)| (toffolis, scratch) == (156, 175)), "{counted:?}");
+        assert_eq!(totals(counted), (682, 4_680, 2_016, 189), "{counted:?}");
     }
     for run in runs {
         assert_eq!(run.outcome, Outcome::Returned(Some(0)), "{run:?}");
@@ -488,9 +502,14 @@ fn shor_for_15_runs_on_the_device() {
             counted.applies.iter().all(|&(toffolis, scratch, _)| (toffolis, scratch) == (1_552, 16)),
             "{counted:?}"
         );
+        // Measured: each attempt 978 one-qubit, 3,276 two-qubit and 1,552 Toffoli gates; at most 33 qubits
+        // live (the 8-, 4- and 5-qubit registers and the 16 scratch qubits).
+        let n = attempts as u128;
+        assert_eq!(totals(counted), (978 * n, 3_276 * n, 1_552 * n, 33), "{counted:?}");
     }
+    // -O2: the first modexp's circuit only, the step machine at its measured budget (a cost debt).
     let [first] = first else { panic!("one circuit count at -O2: {first:?}") };
-    assert!(matches!(first.applies.first(), Some((_, _, Construction::StepMachine { .. }))), "{first:?}");
+    assert!(matches!(first.applies.first(), Some((72_900, 6_203, Construction::StepMachine { .. }))), "{first:?}");
     for run in runs {
         check_shor_lines(&run, exponent);
         assert!(shor_distribution_is(&run, exponent), "{:?}\n{exponent:?}", run.before);

@@ -383,15 +383,17 @@ impl<D: Device> CountingAlongside<D> {
     }
 }
 
+/// Every command is counted only once the device has carried it out, so a run that stops is counted up to
+/// where it stopped: a failed allocation adds no qubits, and a block that stops counts the gates before.
 impl<D: Device> Device for CountingAlongside<D> {
     fn allocate(&mut self, wires: Range<Wire>) -> Result<(), RunError> {
-        self.counter.allocate(wires.clone())?;
-        self.device.allocate(wires)
+        self.device.allocate(wires.clone())?;
+        self.counter.allocate(wires)
     }
 
     fn gate(&mut self, gate: GateOp<&[Wire]>) -> Result<(), RunError> {
-        self.counter.gate(gate)?;
-        self.device.gate(gate)
+        self.device.gate(gate)?;
+        self.counter.gate(gate)
     }
 
     fn measure(&mut self, wire: Wire) -> Result<bool, RunError> {
@@ -410,19 +412,17 @@ impl<D: Device> Device for CountingAlongside<D> {
     }
 
     fn discard(&mut self, wires: Range<Wire>) -> Result<(), RunError> {
-        self.counter.discard(wires.clone())?;
-        self.device.discard(wires)
+        self.device.discard(wires.clone())?;
+        self.counter.discard(wires)
     }
 
     fn release_zero(&mut self, wires: Range<Wire>) -> Result<(), RunError> {
-        self.counter.release_zero(wires.clone())?;
-        self.device.release_zero(wires)
+        self.device.release_zero(wires.clone())?;
+        self.counter.release_zero(wires)
     }
 
-    fn repeat(&mut self, block: &GateBlock, times: u64) -> Result<(), RunError> {
-        self.counter.repeat(block, times)?;
-        self.device.repeat(block, times)
-    }
+    // A block is not repeated as one command: the simulation carries it out command by command anyway,
+    // and each is counted once it has been carried out (the trait's default).
 }
 
 #[cfg(test)]
@@ -450,6 +450,34 @@ mod tests {
         assert_eq!(alongside.outcomes(), [true, false]);
         assert_eq!(alongside.counts(), plain.counts());
         assert_eq!(alongside.counts().one_qubit, 3);
+    }
+
+    /// A block that stops counts only the gates the simulation carried out: X on a zero qubit keeps one
+    /// basis configuration, the H after it would make two and stops at a limit of one, and the last X is
+    /// never reached.
+    #[test]
+    fn a_stopped_block_counts_the_gates_carried_out() {
+        let gate = |kind| GateOp { kind: Gate::Fixed(kind), target: 0, controls: vec![] };
+        let mut alongside = CountingAlongside::new(bennett_exec::SimulatedDevice::new(0, Some(1)));
+        alongside.allocate(0..1).expect("one qubit");
+        let block = GateBlock::new("x, h, x", [FixedGate::X, FixedGate::H, FixedGate::X].map(gate));
+        assert_eq!(alongside.call(&block), Err(RunError::ConfigurationLimit { limit: 1 }));
+        let counts = alongside.counts();
+        assert_eq!((counts.one_qubit, counts.depth, counts.peak_qubits), (1, 1, 1));
+        assert_eq!(alongside.measure(0), Ok(true));
+    }
+
+    /// An allocation the simulation refuses adds no qubits: two live qubits and 2^32 - 1 more exceed the
+    /// simulator's qubit count, which it refuses before reserving any storage.
+    #[test]
+    fn a_refused_allocation_is_not_counted() {
+        let mut alongside = CountingAlongside::new(bennett_exec::SimulatedDevice::new(0, None));
+        alongside.allocate(0..2).expect("two qubits");
+        let more = 2..2 + Wire::from(u32::MAX);
+        assert!(matches!(alongside.allocate(more), Err(RunError::QubitCount { live: 2, .. })));
+        assert_eq!(alongside.counts().peak_qubits, 2);
+        alongside.release_zero(0..2).expect("released");
+        assert_eq!(alongside.counts().zero_released_qubits, 2);
     }
 
     #[test]
