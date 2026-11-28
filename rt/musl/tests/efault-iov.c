@@ -33,21 +33,39 @@ static void report(const char *label, long ret, int err)
     printf("%s: ret=%ld errno=%d\n", label, ret, err);
 }
 
-/* A file on a file system whose largest file is LONG_MAX bytes (Linux's MAX_LFS_FILESIZE): tmpfs natively
- * (/dev/shm), the device's own file model, which has no /dev/shm. */
-static int limit_file(int flags)
+/* A file on a file system whose largest file is LONG_MAX bytes (Linux's MAX_LFS_FILESIZE). Natively (built with
+ * -DNATIVE) that is tmpfs at /dev/shm, checked by its magic: other file systems have smaller limits (ext4's is
+ * 16 TiB with 4 KiB blocks), so without tmpfs the case prints a skip line and exits with SKIP_STATUS, which the
+ * harnesses count, instead of printing another file system's answers. On the device it is the file model's own
+ * regular file. */
+#define SKIP_STATUS 77
+#ifdef NATIVE
+#include <sys/vfs.h>
+#define TMPFS_MAGIC 0x01021994
+static int limit_file(const char *c, int flags)
 {
     char name[64];
+    struct statfs fs;
     snprintf(name, sizeof name, "/dev/shm/efault-iov-limit.%d", (int)getpid());
     int f = open(name, O_CREAT | O_RDWR | O_TRUNC | flags, 0644);
-    if (f < 0) {
-        snprintf(name, sizeof name, "efault_iov.limit");
-        f = open(name, O_CREAT | O_RDWR | O_TRUNC | flags, 0644);
+    if (f >= 0) unlink(name);
+    if (f < 0 || fstatfs(f, &fs) != 0 || fs.f_type != TMPFS_MAGIC) {
+        printf("skip: %s needs tmpfs at /dev/shm\n", c);
+        fflush(stdout);
+        _exit(SKIP_STATUS);
     }
-    if (f < 0) _exit(96);
-    unlink(name);
     return f;
 }
+#else
+static int limit_file(const char *c, int flags)
+{
+    (void)c;
+    int f = open("efault_iov.limit", O_CREAT | O_RDWR | O_TRUNC | flags, 0644);
+    if (f < 0) _exit(96);
+    unlink("efault_iov.limit");
+    return f;
+}
+#endif
 
 int main(int argc, char **argv)
 {
@@ -331,7 +349,7 @@ int main(int argc, char **argv)
     if (!strcmp(c, "vector-capped-total")) {
         /* readv and writev check the file's position plus the capped total (Linux's rw_verify_area after
          * import_iovec): two elements of MAX_RW_COUNT bytes each at LONG_MAX - MAX_RW_COUNT end at LONG_MAX. */
-        int f = limit_file(0);
+        int f = limit_file(c, 0);
         static char area[16]; /* static: natively far below the top, where a stack buffer may not be */
         long cap = 0x7ffff000l;
         struct iovec two[2] = { { area, cap }, { area, cap } }, one = { area, cap + 1 };
@@ -346,12 +364,13 @@ int main(int argc, char **argv)
         return 0;
     }
     if (!strcmp(c, "append-at-limit")) {
-        /* An appending write is shortened at the file system's largest size, LONG_MAX, and is EFBIG there
-         * (Linux's generic_write_check_limits); its position is the size, and the call's own position has passed
-         * rw_verify_area before. */
-        int f = limit_file(O_APPEND);
+        /* Linux's order for an appending write: the call's own position (the file's, or pwrite's offset) plus
+         * the count beyond LONG_MAX is EINVAL (rw_verify_area); a count of zero writes nothing and returns 0;
+         * then the position is the size, and a write that would pass the file system's largest size, LONG_MAX,
+         * is shortened there and EFBIG at it (generic_write_check_limits). */
+        int f = limit_file(c, O_APPEND);
         char got[8] = { 0 };
-        struct iovec v = { "uvwxyz", 6 };
+        struct iovec v = { "uvwxyz", 6 }, none = { "x", 0 };
         struct stat st;
         errno = 0; r = ftruncate(f, LONG_MAX - 4); report("truncate-near-limit", r, errno);
         errno = 0; r = syscall(SYS_write, f, "abcdefgh", 8l); report("append-shortened", r, errno);
@@ -360,10 +379,14 @@ int main(int argc, char **argv)
         errno = 0; r = syscall(SYS_pread64, f, got, 4l, LONG_MAX - 4); report("pread-tail", r, errno);
         printf("tail=%.4s\n", got);
         errno = 0; r = syscall(SYS_write, f, "x", 1l); report("append-past-own-position", r, errno);
+        errno = 0; r = syscall(SYS_write, f, "x", 0l); report("append-nothing-past-own-position", r, errno);
+        errno = 0; r = syscall(SYS_pwrite64, f, "x", 1l, LONG_MAX); report("pwrite-append-past-offset", r, errno);
+        errno = 0; r = syscall(SYS_pwrite64, f, "x", 1l, 0l); report("pwrite-append-at-limit", r, errno);
         errno = 0; r = lseek(f, 0, SEEK_SET); report("seek-start", r, errno);
         errno = 0; r = syscall(SYS_write, f, "x", 1l); report("append-at-limit", r, errno);
         errno = 0; r = syscall(SYS_writev, f, &v, 1l); report("appendv-at-limit", r, errno);
         errno = 0; r = syscall(SYS_write, f, "x", 0l); report("append-nothing-at-limit", r, errno);
+        errno = 0; r = syscall(SYS_writev, f, &none, 1l); report("appendv-nothing-at-limit", r, errno);
         errno = 0; r = ftruncate(f, LONG_MAX - 2); report("truncate-below-limit", r, errno);
         errno = 0; r = syscall(SYS_writev, f, &v, 1l); report("appendv-shortened", r, errno);
         errno = 0; r = fstat(f, &st); report("size-is-limit-again", r == 0 && st.st_size == LONG_MAX, errno);

@@ -226,6 +226,9 @@ EFAULT_CASES_AGREE = [
     ("efault-path", "rename-order", False),
 ]
 # Agreeing cases run on the device with a small stack (--stack-bytes): each call's copies live in its own frame.
+# A native case that needs a file system the host lacks (tmpfs at /dev/shm for the cases near LONG_MAX) prints a
+# skip line and exits with this status; it is counted and reported, never compared.
+SKIP_STATUS = 77
 EFAULT_SMALL_STACK = [("efault-stack", "small-stack")]
 SMALL_STACK_BYTES = 8192
 EFAULT_NAMED_STOP = [
@@ -268,7 +271,7 @@ def efault_cases(args):
     for suite in EFAULT_AGREE:
         source = HERE / "tests" / f"{suite}.c"
         native = args.out / f"{suite}.native"
-        built = run(["clang-18", "-O0", source, "-o", native])
+        built = run(["clang-18", "-O0", "-DNATIVE", source, "-o", native])
         assert built.returncode == 0, built.stderr
         natives[suite] = native
         probe = args.out / f"{suite}-probe.bn"
@@ -283,6 +286,8 @@ def efault_cases(args):
         with tempfile.TemporaryDirectory(dir=args.out) as directory:
             reference = subprocess.run([str(natives[suite]), case], cwd=directory, capture_output=True,
                                        stdin=subprocess.DEVNULL)
+        if reference.returncode == SKIP_STATUS:
+            return reference.stdout, None
         assert reference.returncode == 0, (suite, case, reference)
         program = args.out / f"{suite}-{case}.bn"
         dev_args = [case, memory_sizes[suite]] if pass_edge else [case]
@@ -308,8 +313,13 @@ def efault_cases(args):
         assert result.returncode == 1 and "fault: out_of_bounds (code 3)" in result.stdout, (suite, case, result)
         print(f"efault {case}: named stop (out_of_bounds)", flush=True)
 
+    skipped = []
     for suite, case, pass_edge in EFAULT_CASES_AGREE:
         output, result = run_pair(suite, case, pass_edge)
+        if result is None:
+            skipped.append(case)
+            print(f"efault {case}: SKIPPED ({output.decode().strip()})", flush=True)
+            continue
         assert result.returncode == 0 and "result: 0\n" in result.stdout, (suite, case, result)
         console = next((line.removeprefix("console: ") for line in result.stdout.splitlines()
                         if line.startswith("console: ")), "")
@@ -327,6 +337,7 @@ def efault_cases(args):
                         if line.startswith("console: ")), "")
         assert console == escaped(output), (suite, case, console, output)
         print(f"efault {suite} {case}: passed ({SMALL_STACK_BYTES}-byte stack)", flush=True)
+    print(f"efault cases skipped: {len(skipped)}{': ' + ', '.join(skipped) if skipped else ''}", flush=True)
 
 
 def unit_kinds(args):

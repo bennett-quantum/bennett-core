@@ -206,10 +206,16 @@ renames, and once removed they name nothing (relative names then give `ENOENT`; 
 and `..` there, a recorded debt). `O_ACCMODE` opens for neither reading nor writing, directories accept
 `fsync`, and `SEEK_DATA`/`SEEK_HOLE` report the model's unwritten 4096-byte pages as holes, as ext4 and tmpfs
 with 4 KiB blocks do. A file's largest size is `LONG_MAX` bytes, tmpfs's (Linux's `MAX_LFS_FILESIZE`; ext4's
-is smaller, so natively the limit depends on the file system): `truncate`, `ftruncate` and `lseek` reach it, an
-appending write that would pass it is shortened there and one at it is `EFBIG`, as Linux's
-`generic_write_check_limits` (any other write that would pass it is `EINVAL` before, "Structures in system
-calls"). A vector with a bad element after a good one transfers the good part, except on the
+is smaller, so natively the limit depends on the file system): `truncate`, `ftruncate` and `lseek` reach it, and
+any write may reach it. A write is checked in Linux's order: first the call's own position (the descriptor's,
+or the offset of `pwrite`) plus the count beyond `LONG_MAX` is `EINVAL` (`rw_verify_area`, "Structures in system
+calls"), even when the write appends; then a count of zero, or a vector whose capped total is zero, writes nothing
+and returns 0; only then does an appending write take the file's size as its position, and one that would pass
+the largest size is shortened there, and one starting at it is `EFBIG` (`generic_write_checks` and
+`generic_write_check_limits`). Only an appending write can cross the limit, since every other position passed the
+first check. The native side of the tests near `LONG_MAX` (`efault-iov.c`, `limit_file`) uses tmpfs at
+`/dev/shm` and checks its magic number; without it the case prints a skip line, `test.py` reports it as skipped
+and counts it, and the Rust test fails naming the missing file system. A vector with a bad element after a good one transfers the good part, except on the
 console, which is checked whole ("Structures in system calls"). A directory descriptor of the `*at` calls is
 an `int` ("Arguments"), so `AT_FDCWD` passed with its upper 32 bits clear is still the working directory. The
 CPU-time clocks of the caller (`clock_getcpuclockid`, `pthread_getcpuclockid`) share the clock's counter.

@@ -58,8 +58,14 @@ fn native_exe(suite: &str) -> PathBuf {
     let workspace = root().canonicalize().expect("workspace");
     let source = workspace.join("rt/musl/tests").join(format!("{suite}.c"));
     let exe = out_dir().join(format!("{suite}.native"));
-    let status =
-        Command::new(clang()).arg("-O0").arg(&source).arg("-o").arg(&exe).output().expect("clang native build");
+    let status = Command::new(clang())
+        .arg("-O0")
+        .arg("-DNATIVE")
+        .arg(&source)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .expect("clang native build");
     assert!(status.status.success(), "native build {suite}: {}", String::from_utf8_lossy(&status.stderr));
     guard.insert(suite.to_owned(), exe.clone());
     exe
@@ -71,6 +77,14 @@ fn run_native(suite: &str, case: &str) -> String {
     let cwd = out_dir().join(format!("efault-cwd-{suite}-{case}"));
     std::fs::create_dir_all(&cwd).expect("create native cwd");
     let output = Command::new(&exe).arg(case).current_dir(&cwd).output().expect("native run");
+    // A case near LONG_MAX needs tmpfs at /dev/shm natively (`limit_file` in efault-iov.c); without it the
+    // fixture prints a skip line and exits with this status. A Rust test cannot skip, so it fails by name.
+    assert_ne!(
+        output.status.code(),
+        Some(77),
+        "native {suite} {case} needs tmpfs at /dev/shm: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
     assert_eq!(
         output.status.code(),
         Some(0),
@@ -516,8 +530,10 @@ fn vectors_check_the_position_plus_the_capped_total() {
 }
 
 /// Witness of the file-size limit: an appending write past `LONG_MAX`, the device's largest file size as tmpfs's,
-/// is shortened there and `EFBIG` at it (Linux's `generic_write_check_limits`). Device before: `EFBIG` for the
-/// write that Linux shortens to 4 bytes, and the rows after it differed from there on.
+/// is shortened there and `EFBIG` if it starts there (Linux's `generic_write_check_limits`), after the call's own
+/// position plus count is checked (`EINVAL`) and a count of zero has returned 0. Device before: `EFBIG` for the
+/// write that Linux shortens to 4 bytes, and the rows after it differed from there on. Natively it needs tmpfs at
+/// `/dev/shm`.
 #[test]
 fn appending_writes_stop_at_the_largest_file_size() {
     assert_agrees("efault-iov", "append-at-limit", false);

@@ -249,9 +249,10 @@ long __bennett_rt_vfs_io(struct bennett_file *f,void *buffer,uint64_t n,int writ
     struct bennett_inode *i=f->inode;
     uint64_t pos=positional?offset:f->pos;
     if(writing && (f->flags&O_APPEND)) pos=i->size;
-    /* The caller refused a position plus count beyond LONG_MAX (EINVAL, rw_verify_area), so only an appending
-     * write, whose position is the size, can reach the file system's largest size: it is shortened there and
-     * EFBIG at it, as Linux's generic_write_check_limits. */
+    /* The caller refused the call's own position plus count beyond LONG_MAX (EINVAL, rw_verify_area), and a
+     * count of zero returned 0 above, as Linux's generic_write_checks. Any write may reach the file system's
+     * largest size; only an appending write, whose position is the size, can cross it: it is shortened there,
+     * and EFBIG if it starts there (generic_write_check_limits). */
     if(writing) {
         if(pos>=BENNETT_FILE_SIZE_MAX) return -EFBIG;
         if(n>BENNETT_FILE_SIZE_MAX-pos) n=BENNETT_FILE_SIZE_MAX-pos;

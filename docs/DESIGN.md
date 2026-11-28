@@ -2716,8 +2716,10 @@ arguments to `bennett run` without relinking needs the separate image loader bel
 the device; they never call host files, host time or a host random generator. There is no executor
 special case: namespace entries, inodes, sparse 4096-byte pages, open descriptions, shared offsets,
 descriptor flags, cwd, umask, the clock's read count and entropy's byte position are ordinary memory.
-A file's largest size is `LONG_MAX` bytes, as on tmpfs: an appending write is shortened there and `EFBIG` at
-it. Stores and allocator changes are journalled by the existing machine. Un-running a read restores its
+A file's largest size is `LONG_MAX` bytes, as on tmpfs, and any write may reach it. As in Linux, a write's own
+position (the descriptor's, or `pwrite`'s offset) plus its count beyond `LONG_MAX` is `EINVAL` first, even when the
+write appends; a count of zero then returns 0; only after that does an appending write start at the file's size,
+where it is shortened at the limit and `EFBIG` if it starts there. Stores and allocator changes are journalled by the existing machine. Un-running a read restores its
 buffer and consumption position; un-running a write restores file bytes, length and offset.
 
 A system call takes its scalar arguments as Linux does, each converted to the type the call declares before
