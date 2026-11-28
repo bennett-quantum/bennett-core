@@ -312,7 +312,7 @@ long __bennett_rt_vfs_meta(long nr,long a,long b,long c,long d,long e) {
     }
     if(nr==SYS_fcntl) {
         struct descriptor *fd=descriptor(a); if(!fd || !fd->file) return -EBADF;
-        c=(int)c; /* the commands below take their argument as an int, as in Linux's do_fcntl */
+        c=(int)c; /* the argument is an unsigned long; each command below narrows it to an int (do_fcntl's argi) */
         if(b==F_DUPFD || b==F_DUPFD_CLOEXEC) return __bennett_rt_vfs_dup(a,c,0,b==F_DUPFD_CLOEXEC);
         if(b==F_GETFD) return fd->cloexec?FD_CLOEXEC:0;
         if(b==F_SETFD) { fd->cloexec=!!(c&FD_CLOEXEC); return 0; }

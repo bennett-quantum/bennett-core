@@ -91,8 +91,9 @@ touches memory it may not, and one that does would fault natively where the devi
 file-backed and shared mappings trap. This is a bounded allocation backend, not a host virtual-memory
 implementation.
 
-Signals are the ones a program sends itself (`raise`, `kill` or `tkill` of process and thread 1); there are
-no asynchronous signals. They are delivered as the kernel delivers them, before the system call that raises
+Signals are the ones a program sends itself (`raise`, `kill` or `tkill` of process and thread 1; as in Linux,
+`tkill` and `tgkill` answer `EINVAL` for an id of zero or less and `ESRCH` for another); there are no
+asynchronous signals. They are delivered as the kernel delivers them, before the system call that raises
 or unblocks them returns: dispositions, the signal mask, the pending set (`sigpending`) and installed
 handlers, with `SA_SIGINFO` (a `siginfo_t` with the signal number and `SI_TKILL`; the context is zero),
 `SA_RESETHAND`, `SA_NODEFER` and the handler's mask. A default action terminates with status 128 plus the
@@ -113,8 +114,9 @@ advice, `umask`'s mask and the exit status. An `unsigned int` keeps its low 32 b
 `whence`, the commands of `fcntl` and `ioctl`, `getrandom`'s flags, and the descriptor and count of `readv` and
 `writev` (declared `unsigned long`, passed on as `unsigned int`). A mode keeps its low 16 bits. A pointer, a
 size, a length or an offset is whole. `arguments.h` has each implemented call's types, from the kernel's
-`include/linux/syscalls.h`; the runtime converts all six arguments at its one entry, `__bennett_syscall`. As
-Linux's `do_fcntl`, the implemented `fcntl` commands take their argument as an `int`.
+`include/linux/syscalls.h`; the runtime converts all six arguments at its one entry, `__bennett_syscall`.
+`fcntl`'s argument is an `unsigned long`; each implemented command narrows it to an `int`, as Linux's `do_fcntl`
+does.
 
 ### Structures in system calls
 

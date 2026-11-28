@@ -263,10 +263,13 @@ long __bennett_syscall(long number, long a1, long a2, long a3, long a4, long a5,
     case SYS_kill:
         if (a1 != 1 && a1 != 0) __builtin_trap(); /* the only process */
         return send_self(a2);
+    /* As Linux: an id of zero or less is EINVAL before any thread is looked up, one of no thread ESRCH. */
     case SYS_tkill:
+        if (a1 <= 0) return -EINVAL;
         if (a1 != 1) return -ESRCH;
         return send_self(a2);
     case SYS_tgkill:
+        if (a1 <= 0 || a2 <= 0) return -EINVAL;
         if (a1 != 1 || a2 != 1) return -ESRCH;
         return send_self(a3);
     case SYS_exit:

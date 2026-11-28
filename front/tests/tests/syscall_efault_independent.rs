@@ -498,7 +498,8 @@ fn rename_checks_in_linux_order() {
 /// descriptor, a vector count, a clock id, a signal number, `how`, a flag, a mode or a command with its upper 32
 /// bits set acts as its low bits (`rt/musl/arguments.h`). Device before: `EBADF` or `EINVAL` for every wide
 /// descriptor, count, clock id, `how` and access mode it reached, then the named stop `unreachable` at
-/// `newfstatat`, whose flags it refused.
+/// `newfstatat`, whose flags it refused. Review witness: `tkill` and `tgkill` with an id of zero or less answered
+/// `ESRCH` where Linux answers `EINVAL` (7 rows).
 #[test]
 fn scalar_arguments_are_taken_as_their_declared_types() {
     assert_agrees("wide-args", "agree", true);

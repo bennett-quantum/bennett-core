@@ -132,6 +132,16 @@ int main(int argc, char **argv)
     printf("unblocked delivered=%d old=%lx\n", delivered, old);
     errno = 0; r = syscall(SYS_tkill, HIGH | gettid(), HIGH | SIGUSR1); report("tkill", r, errno);
     errno = 0; r = syscall(SYS_tgkill, HIGH | getpid(), HIGH | gettid(), HIGH | SIGUSR1); report("tgkill", r, errno);
+    /* An id of zero or less is EINVAL before any thread is looked up; an id of no thread is ESRCH. */
+    errno = 0; r = syscall(SYS_tkill, 0l, SIGUSR1); report("tkill-0", r, errno);
+    errno = 0; r = syscall(SYS_tkill, HIGH | 0xffffffffl, SIGUSR1); report("tkill-negative", r, errno);
+    errno = 0; r = syscall(SYS_tkill, HIGH, 999l); report("tkill-0-bad-signal", r, errno);
+    errno = 0; r = syscall(SYS_tkill, 0x7fffffffl, SIGUSR1); report("tkill-absent", r, errno);
+    errno = 0; r = syscall(SYS_tgkill, 0l, gettid(), SIGUSR1); report("tgkill-tgid-0", r, errno);
+    errno = 0; r = syscall(SYS_tgkill, getpid(), HIGH, SIGUSR1); report("tgkill-tid-0", r, errno);
+    errno = 0; r = syscall(SYS_tgkill, HIGH | 0xffffffffl, gettid(), SIGUSR1); report("tgkill-tgid-negative", r, errno);
+    errno = 0; r = syscall(SYS_tgkill, getpid(), HIGH | 0x80000000l, SIGUSR1); report("tgkill-tid-negative", r, errno);
+    errno = 0; r = syscall(SYS_tgkill, 0x7fffffffl, gettid(), SIGUSR1); report("tgkill-absent", r, errno);
     errno = 0; r = syscall(SYS_kill, HIGH | getpid(), HIGH); report("kill-0", r, errno);
     printf("delivered=%d\n", delivered);
     unsigned long stored[4] = { 0 };
