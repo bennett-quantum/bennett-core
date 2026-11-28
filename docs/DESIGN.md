@@ -2663,7 +2663,7 @@ every quantum step faults `quantum_in_region` before any stop could arise, so no
 
 | What | Where | Why no program can read it |
 |---|---|---|
-| Amplitudes of magnitude at most `f64::EPSILON` are dropped after a gate (one unit of rounding, what cancellation leaves) | `quantum.rs`, `NEGLIGIBLE_AMPLITUDE` | A dropped configuration is never an outcome, and no instruction reads amplitudes. Each dropped amplitude is at most `f64::EPSILON` (weight about 5e-32), but the simulator does not sum what it drops: over many configurations and gates the losses add up with the other `f64` rounding, unbounded by that figure. The state is approximate in `f64` throughout (the tests compare amplitudes and weights with hand-worked values to tolerances from 1e-9 to 1e-20, most at 1e-12): evidence, not proof |
+| Amplitudes of magnitude at most `f64::EPSILON` are dropped after a gate (one unit of rounding, what cancellation leaves) | `quantum.rs`, `NEGLIGIBLE_AMPLITUDE` | A dropped configuration is never an outcome, and no instruction reads amplitudes. Each dropped amplitude is at most `f64::EPSILON` (weight about 5e-32); over many configurations and gates the losses add up with the other `f64` rounding, unbounded by that figure. The simulator counts what it drops (`Dropped`: the configurations of nonzero amplitude dropped and their summed weight, over the whole run, reversal included, in `Stats::dropped` and `bennett run --stats`; a configuration cancelled to exactly zero is not counted), and each step report says what it had dropped before its `apply` (below): a budget measured on the simulator covers the configurations it kept. The state is approximate in `f64` throughout (the tests compare amplitudes and weights with hand-worked values to tolerances from 1e-9 to 1e-20, most at 1e-12): evidence, not proof |
 | The limit on stored basis configurations | `Options::max_configurations`, `RunError::ConfigurationLimit` | A stop: the run ends with no result, the state as before the gate |
 | At most 2^32 - 1 qubits held at once, what the counts in `Stats` hold | `RunError::QubitCount` | A stop before the allocation, the applied circuit, or the first of a gate's memory bytes to become qubits (all its new bytes are counted at once), the state as before the step; a device is not limited so |
 | The host's memory for stored qubits | `RunError::QubitStorage` | A stop: an allocation whose columns (or the record of a release) the host cannot hold ends the run with no result, the state as before the step; on another host or a device the same program runs on. Other growth of the stored state is not a named stop ("Not yet") |
@@ -2683,7 +2683,12 @@ applied function, the value of its budget operand (the ceiling the measuring run
 inputs it evaluated (for the register form, the basis configurations of nonzero amplitude at the `apply`; for
 `apply` to a block, the distinct values of its in fields among them where every control is 1, "`apply` to a
 block"), the largest step count
-of an input that returned or faulted, and how many inputs the budget ended. The counts are the executor's
+of an input that returned or faulted, how many inputs the budget ended, and what the simulator had dropped in
+the run when the `apply` read its inputs (`ApplyReport::dropped`, the count and weight of the table above;
+`bennett run --stats` adds it to the line when it is not zero). The inputs are those of the configurations
+the simulator kept: after `Ry(2^-54)` from 0 the ideal state has two configurations, the simulator keeps one,
+and the report shows one input and one dropped configuration of weight about 2^-110
+(`crates/exec/tests/apply_report.rs`, `crates/cli/tests/apply_report.rs`). The counts are the executor's
 own accounting of each input's run, read where the run ends: a run that returned counts its steps; a run
 that faulted counts the faulting step too, since it needs that step of budget to fault (an entry frame that
 does not fit faults before any step, with 0); a run the budget ended, having taken every step the ceiling

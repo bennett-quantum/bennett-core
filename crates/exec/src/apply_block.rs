@@ -103,7 +103,13 @@ impl Executor<'_> {
             }
         }
         if let Some(position) = position.filter(|_| self.keep_apply_reports) {
-            self.apply_reports.push(ApplyReport::new(position, checked.callee, checked.budget, &runs));
+            self.apply_reports.push(ApplyReport::new(
+                position,
+                checked.callee,
+                checked.budget,
+                &runs,
+                self.quantum.dropped,
+            ));
         }
 
         let mut faulting = 0.0;

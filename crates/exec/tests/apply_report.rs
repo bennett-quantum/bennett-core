@@ -7,7 +7,7 @@
 mod common;
 
 use bennett_emit::{ApplyInput, ApplyMode, compile_apply_with};
-use bennett_exec::{ApplyReport, Executor, Options, Outcome};
+use bennett_exec::{ApplyReport, Dropped, Executor, Options, Outcome};
 use bennett_ir::{Fault, ValidModule};
 use common::{bounded, executor, run};
 
@@ -79,6 +79,7 @@ fn each_apply_reports_its_inputs_and_their_largest_step_count() {
         inputs: 8,
         largest: Some(largest),
         at_budget,
+        dropped: Dropped::default(),
     };
     assert_eq!(
         executor.apply_reports(),
@@ -200,4 +201,78 @@ fn reversing_a_run_adds_no_report() {
     assert_eq!(before.len(), 2);
     while executor.step_back().expect("reversible") {}
     assert_eq!(executor.apply_reports(), before);
+}
+
+/// The bits of the angle 2^-54: `Ry` by it leaves an amplitude of about 2^-55 on 1, below `f64::EPSILON`.
+const TINY_ANGLE_BITS: u64 = 0x3c90_0000_0000_0000;
+
+/// A rotation by 0.5 leaves both amplitudes far above `f64::EPSILON`.
+const HALF_ANGLE_BITS: u64 = 0x3fe0_0000_0000_0000;
+
+/// One qubit rotated by `Ry(angle)` from 0, then an `apply` to a block whose one in field is that qubit.
+fn rotated_block_apply(angle_bits: u64) -> String {
+    format!(
+        "memory 1024
+data 64 = i64 1, i64 0, i64 1, i64 0, i64 1
+applied func @visit(i64 %p) {{
+entry:
+    ret
+}}
+func @main() -> i64 {{
+entry:
+    %q = qalloc i64 1
+    %e = qalloc i64 5
+    rotate(10, {angle_bits}) %q[0] ctrl list(0,0)
+    apply 1 budget 10, fault %e, image(0,1), fields(64,1), ctrl list(0,0)
+    %v = measure i64 %e[0,5]
+    ret %v
+}}"
+    )
+}
+
+/// The same rotation, then an `apply` of the register form to the qubit.
+fn rotated_register_apply(angle_bits: u64) -> String {
+    format!(
+        "memory 256
+func @same(i1 %x) -> i1 {{
+entry:
+    ret %x
+}}
+func @main() -> i5 {{
+entry:
+    %x = qalloc 1
+    rotate(10, {angle_bits}) %x
+    %o = qalloc 1
+    %f = qalloc 5
+    apply @same(%x) -> %o, %f budget 10
+    %m = measure %f
+    ret %m
+}}"
+    )
+}
+
+/// A measured budget covers the configurations the simulator kept, and the report says what it dropped.
+/// After `Ry(2^-54)` the ideal state has two configurations, the second of weight sin(2^-55)^2, about
+/// 2^-110; the simulator drops the second (its amplitude is at most `f64::EPSILON`), so the `apply` evaluates
+/// one input, and its report and the run's counts show one dropped configuration of that weight. After
+/// `Ry(0.5)` nothing is dropped and both inputs are evaluated.
+#[test]
+fn the_report_says_what_the_simulator_dropped_before_the_apply() {
+    let tiny_weight = (2f64.powi(-55)).sin().powi(2);
+    for (form, program) in [("block", rotated_block_apply as fn(u64) -> String), ("register", rotated_register_apply)] {
+        let module = common::load(&program(TINY_ANGLE_BITS));
+        let (outcome, executor) = reported(&module, &[], bounded());
+        assert_eq!(outcome, Outcome::Returned(Some(0)), "{form}");
+        let [report] = executor.apply_reports() else { panic!("{form}: one report") };
+        assert_eq!((report.inputs, report.at_budget), (1, 0), "{form}: {report:?}");
+        assert_eq!(report.dropped.configurations, 1, "{form}: {report:?}");
+        assert!((report.dropped.weight - tiny_weight).abs() <= tiny_weight * 1e-12, "{form}: {report:?}");
+        assert_eq!(executor.stats().dropped, report.dropped, "{form}: the run's count");
+
+        let module = common::load(&program(HALF_ANGLE_BITS));
+        let (_, executor) = reported(&module, &[], bounded());
+        let [report] = executor.apply_reports() else { panic!("{form}: one report") };
+        assert_eq!((report.inputs, report.dropped), (2, Dropped::default()), "{form}: {report:?}");
+        assert_eq!(executor.stats().dropped, Dropped::default(), "{form}");
+    }
 }

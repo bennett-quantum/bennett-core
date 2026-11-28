@@ -50,7 +50,7 @@ pub use measure::{
     SitePos, SourceKind, WordClass, WordInstance, WordRole, WordWitness, classify, classify_with_chains,
     classify_with_recompute,
 };
-pub use quantum::RegisterState;
+pub use quantum::{Dropped, RegisterState};
 pub use region::RegionCost;
 pub use simulated_device::SimulatedDevice;
 pub use snapshot::{ClassicalSnapshot, QuantumSnapshot, Snapshot};

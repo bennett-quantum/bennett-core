@@ -58,8 +58,21 @@ fn gather(value: u64, mask: u64) -> u64 {
 /// An amplitude no larger than this is treated as zero and dropped, by the simulator: amplitudes of a
 /// normalised state are at most 1, so this is one unit of rounding, what cancellation leaves behind. A
 /// dropped configuration has a weight of at most its square (about 5e-32), so it can never be a measurement's
-/// outcome; nothing else of the program reads amplitudes.
+/// outcome; nothing else of the program reads amplitudes. What it drops is counted ([`Dropped`]).
 const NEGLIGIBLE_AMPLITUDE: f64 = f64::EPSILON;
+
+/// What the simulator has dropped from the stored state so far: the configurations whose nonzero amplitude
+/// was at most `NEGLIGIBLE_AMPLITUDE` after a gate, and their total weight (squared amplitude). A report of
+/// the simulator, read by no instruction (`docs/DESIGN.md`, "The simulator's own stops and reports").
+/// A configuration whose amplitude cancelled to exactly zero is not counted: nothing of it was stored.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Dropped {
+    /// The configurations dropped, one for each drop: a configuration dropped again after a later gate
+    /// recreated it is counted again.
+    pub configurations: u64,
+    /// Their weight, summed.
+    pub weight: f64,
+}
 
 /// The state of one register id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -100,6 +113,8 @@ pub(crate) struct QuantumState {
     peak_configurations: usize,
     pub(crate) nonzero_releases: u64,
     pub(crate) nonzero_release_weight: f64,
+    /// What the simulator dropped after gates, over the whole run: never decreased, reversal included.
+    pub(crate) dropped: Dropped,
     /// The memory bytes that hold qubits ("cells", `docs/DESIGN.md`, "Qubits in memory"): byte address to
     /// the column of the 8-qubit register that holds the byte's value. Part of the register table.
     cells: BTreeMap<u64, usize>,
@@ -143,6 +158,7 @@ impl QuantumState {
             peak_configurations: 0,
             nonzero_releases: 0,
             nonzero_release_weight: 0.0,
+            dropped: Dropped::default(),
             cells: BTreeMap::new(),
             leftovers: Vec::new(),
             stores_columns: false,
@@ -515,10 +531,20 @@ impl QuantumState {
             accumulate(&mut next, zero, matrix[0][column] * amplitude);
             accumulate(&mut next, one, matrix[1][column] * amplitude);
         }
-        next.retain(|_, amplitude| amplitude.norm() > NEGLIGIBLE_AMPLITUDE);
+        let mut dropped = Dropped::default();
+        next.retain(|_, amplitude| {
+            let kept = amplitude.norm() > NEGLIGIBLE_AMPLITUDE;
+            if !kept && amplitude.norm_sqr() > 0.0 {
+                dropped.configurations += 1;
+                dropped.weight += amplitude.norm_sqr();
+            }
+            kept
+        });
         if let Some(limit) = limit.filter(|&limit| next.len() > limit) {
             return Err(RunError::ConfigurationLimit { limit });
         }
+        self.dropped.configurations += dropped.configurations;
+        self.dropped.weight += dropped.weight;
         self.replace_amplitudes(next);
         Ok(())
     }

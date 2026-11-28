@@ -6,6 +6,8 @@
 
 use bennett_ir::FuncId;
 
+use crate::quantum::Dropped;
+
 /// How one input's run of an applied function ended, in steps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RunSteps {
@@ -18,7 +20,7 @@ pub(crate) enum RunSteps {
 }
 
 /// One executed `apply`, evaluated directly on each of its inputs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ApplyReport {
     /// Its position among the `apply` instructions the run executed, from 1, whether evaluated directly or
     /// compiled to gates; an `apply` undone and executed again keeps its position.
@@ -35,18 +37,23 @@ pub struct ApplyReport {
     pub largest: Option<u64>,
     /// The inputs the budget ended: they have no count.
     pub at_budget: u64,
+    /// What the simulator had dropped in this run when the `apply` read its inputs (`Dropped`): the
+    /// inputs are those of the configurations it kept. With nothing dropped, no configuration of nonzero
+    /// amplitude was left out by the simulator's dropping.
+    pub dropped: Dropped,
 }
 
 impl ApplyReport {
-    /// The report of the `position`-th `apply`, from the way each input's run ended.
-    pub(crate) fn new(position: u64, callee: FuncId, budget: u64, runs: &[RunSteps]) -> Self {
+    /// The report of the `position`-th `apply`, from the way each input's run ended and what the simulator
+    /// had dropped before it.
+    pub(crate) fn new(position: u64, callee: FuncId, budget: u64, runs: &[RunSteps], dropped: Dropped) -> Self {
         let finished = |run: &RunSteps| match *run {
             RunSteps::Finished(steps) => Some(steps),
             RunSteps::Exhausted => None,
         };
         let largest = runs.iter().filter_map(finished).max();
         let at_budget = runs.iter().filter(|run| finished(run).is_none()).count() as u64;
-        ApplyReport { position, callee, budget, inputs: runs.len() as u64, largest, at_budget }
+        ApplyReport { position, callee, budget, inputs: runs.len() as u64, largest, at_budget, dropped }
     }
 }
 
@@ -57,11 +64,19 @@ mod tests {
     #[test]
     fn the_largest_count_leaves_out_inputs_the_budget_ended() {
         let runs = [RunSteps::Finished(7), RunSteps::Finished(9), RunSteps::Exhausted, RunSteps::Finished(3)];
-        let report = ApplyReport::new(2, FuncId(1), 20, &runs);
-        let expected =
-            ApplyReport { position: 2, callee: FuncId(1), budget: 20, inputs: 4, largest: Some(9), at_budget: 1 };
+        let dropped = Dropped { configurations: 1, weight: 1e-33 };
+        let report = ApplyReport::new(2, FuncId(1), 20, &runs, dropped);
+        let expected = ApplyReport {
+            position: 2,
+            callee: FuncId(1),
+            budget: 20,
+            inputs: 4,
+            largest: Some(9),
+            at_budget: 1,
+            dropped,
+        };
         assert_eq!(report, expected);
-        let all = ApplyReport::new(1, FuncId(0), 5, &[RunSteps::Exhausted]);
+        let all = ApplyReport::new(1, FuncId(0), 5, &[RunSteps::Exhausted], Dropped::default());
         assert_eq!((all.largest, all.at_budget), (None, 1));
     }
 }

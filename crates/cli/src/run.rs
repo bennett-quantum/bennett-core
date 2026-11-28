@@ -177,8 +177,18 @@ fn run_simulator(module: &ValidModule, entry: FuncId, values: &[u64], args: &Run
 fn report_applies(module: &ValidModule, reports: &[ApplyReport]) {
     for report in reports {
         let largest = report.largest.map_or_else(|| "none".to_owned(), |steps| steps.to_string());
+        // The inputs are those of the configurations the simulator kept: say what it had dropped.
+        let dropped = &report.dropped;
+        let dropped = if dropped.configurations == 0 {
+            String::new()
+        } else {
+            format!(
+                "; the simulator had dropped {} configurations of weight {:e} before it",
+                dropped.configurations, dropped.weight
+            )
+        };
         println!(
-            "  apply {} @{} budget {}: {} inputs, largest step count {largest}, {} at the budget",
+            "  apply {} @{} budget {}: {} inputs, largest step count {largest}, {} at the budget{dropped}",
             report.position,
             module.function(report.callee).name,
             report.budget,
@@ -350,4 +360,8 @@ fn report_stats(stats: &Stats, forward: Timed, reverse: Option<Timed>) {
         stats.live_qubits, stats.peak_live_qubits, stats.leftover_qubits, stats.memory_qubit_bytes
     );
     println!("  basis configurations: {} now, {} peak", stats.configurations, stats.peak_configurations);
+    println!(
+        "  dropped by the simulator: {} configurations of amplitude at most f64::EPSILON, weight {:e} in all",
+        stats.dropped.configurations, stats.dropped.weight
+    );
 }

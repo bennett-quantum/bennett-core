@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use bennett_exec::ApplyReport;
+use bennett_exec::{ApplyReport, Dropped};
 use bennett_ir::{BlockApply, CONTROL_ENTRY_BYTES, FIELD_ENTRY_BYTES, FIELD_IN, FIELD_OUT, Fault, FuncId};
 
 use super::{AppliedContext, Basis, Device, Finish};
@@ -176,6 +176,8 @@ impl Device<'_> {
                 inputs: outputs.len() as u64,
                 largest,
                 at_budget,
+                // The reference drops nothing; `dropped` is not compared.
+                dropped: Dropped::default(),
             },
             true,
         ));

@@ -13,7 +13,7 @@ use crate::handles::{self, Handles};
 use crate::journal::{Journal, Undo};
 use crate::measure::Collector;
 use crate::memory::Memory;
-use crate::quantum::QuantumState;
+use crate::quantum::{Dropped, QuantumState};
 use crate::region::RegionCost;
 use crate::snapshot::{ClassicalSnapshot, QuantumSnapshot, Snapshot};
 
@@ -217,6 +217,10 @@ pub struct Stats {
     /// The weight (summed squared amplitude) of the configurations where the released register was not zero,
     /// summed over those executions.
     pub nonzero_release_weight: f64,
+    /// What the simulator dropped after gates in the whole run, reversal included: configurations whose
+    /// nonzero amplitude was at most `f64::EPSILON`, and their weight (`docs/DESIGN.md`, "The simulator's
+    /// own stops and reports"). A report of the simulator, which no program can read.
+    pub dropped: Dropped,
     /// Peak allocated qubits, including scratch for simulated applied circuits.
     pub peak_live_qubits: u32,
     /// Basis configurations with nonzero amplitude now.
@@ -553,6 +557,7 @@ impl<'m> Executor<'m> {
             leftover_qubits: counted(self.quantum.leftover_qubits()),
             nonzero_releases: self.quantum.nonzero_releases,
             nonzero_release_weight: self.quantum.nonzero_release_weight,
+            dropped: self.quantum.dropped,
             peak_live_qubits: counted(self.quantum.peak_qubits()),
             configurations: self.quantum.configurations(),
             peak_configurations: self.quantum.peak_configurations(),

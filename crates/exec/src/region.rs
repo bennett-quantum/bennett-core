@@ -97,7 +97,7 @@ impl<'m> Executor<'m> {
         }
         if let Some(position) = position.filter(|_| self.keep_apply_reports) {
             let steps: Vec<RunSteps> = runs.iter().map(|&(_, steps)| steps).collect();
-            self.apply_reports.push(ApplyReport::new(position, callee, budget, &steps));
+            self.apply_reports.push(ApplyReport::new(position, callee, budget, &steps, self.quantum.dropped));
         }
         let outcomes: Vec<Outcome> = runs.into_iter().map(|(outcome, _)| outcome).collect();
         let faulting: Vec<(&Config, f64, Fault)> = original

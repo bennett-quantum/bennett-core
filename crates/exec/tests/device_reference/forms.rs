@@ -6,7 +6,7 @@
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, FRAC_PI_4, PI};
 use std::fmt::Write as _;
 
-use bennett_exec::{ApplyReport, Executor, Options, Outcome, ReverseError};
+use bennett_exec::{ApplyReport, Dropped, Executor, Options, Outcome, ReverseError};
 use bennett_ir::Fault;
 use num_complex::Complex64 as C;
 
@@ -556,7 +556,15 @@ entry:
     assert_density(&strict.reference.quantum.density, &expected, "strict block apply");
     assert_eq!(
         strict.apply_reports,
-        [ApplyReport { position: 1, callee: mixed_id, budget: 12, inputs: 4, largest: Some(9), at_budget: 1 }]
+        [ApplyReport {
+            position: 1,
+            callee: mixed_id,
+            budget: 12,
+            inputs: 4,
+            largest: Some(9),
+            at_budget: 1,
+            dropped: Dropped::default()
+        }]
     );
 
     // 2. Full undo and partial-undo-and-redo across apply + caller overwrites of image/fields/controls.
@@ -731,7 +739,15 @@ entry:
         assert_eq!(res.reference.finish, Some(Finish::Returned(Some(u128::from(Fault::OutOfMemory.code())))));
         assert_eq!(
             res.apply_reports,
-            [ApplyReport { position: 1, callee: noop_id, budget, inputs: 1, largest: Some(0), at_budget: 0 }]
+            [ApplyReport {
+                position: 1,
+                callee: noop_id,
+                budget,
+                inputs: 1,
+                largest: Some(0),
+                at_budget: 0,
+                dropped: Dropped::default()
+            }]
         );
     }
 
@@ -761,7 +777,15 @@ entry:
     assert_eq!(res_q.reference.finish, Some(Finish::Returned(None)));
     assert_eq!(
         res_q.apply_reports,
-        [ApplyReport { position: 1, callee: noop_q, budget: 10, inputs: 1, largest: Some(0), at_budget: 0 }]
+        [ApplyReport {
+            position: 1,
+            callee: noop_q,
+            budget: 10,
+            inputs: 1,
+            largest: Some(0),
+            at_budget: 0,
+            dropped: Dropped::default()
+        }]
     );
     assert_density(
         &res_q.reference.quantum.density,
@@ -796,7 +820,15 @@ entry:
         assert_eq!(res.reference.finish, Some(Finish::Returned(Some(u128::from(Fault::StackOverflow.code())))));
         assert_eq!(
             res.apply_reports,
-            [ApplyReport { position: 1, callee: noop_so, budget, inputs: 1, largest: Some(0), at_budget: 0 }]
+            [ApplyReport {
+                position: 1,
+                callee: noop_so,
+                budget,
+                inputs: 1,
+                largest: Some(0),
+                at_budget: 0,
+                dropped: Dropped::default()
+            }]
         );
     }
 
@@ -822,7 +854,15 @@ entry:
     assert_eq!(res_zb.reference.finish, Some(Finish::Returned(Some(u128::from(Fault::Budget.code())))));
     assert_eq!(
         res_zb.apply_reports,
-        [ApplyReport { position: 1, callee: noop_zb, budget: 0, inputs: 1, largest: None, at_budget: 1 }]
+        [ApplyReport {
+            position: 1,
+            callee: noop_zb,
+            budget: 0,
+            inputs: 1,
+            largest: None,
+            at_budget: 1,
+            dropped: Dropped::default()
+        }]
     );
 }
 
@@ -983,7 +1023,15 @@ entry:
         assert_eq!(res.reference.finish, Some(Finish::Returned(Some(u128::from(expected_fault.code())))), "{body}");
         assert_eq!(
             res.apply_reports,
-            [ApplyReport { position: 1, callee: inner_id, budget: 1, inputs: 1, largest: Some(1), at_budget: 0 }],
+            [ApplyReport {
+                position: 1,
+                callee: inner_id,
+                budget: 1,
+                inputs: 1,
+                largest: Some(1),
+                at_budget: 0,
+                dropped: Dropped::default()
+            }],
             "{body}"
         );
     }
@@ -1073,16 +1121,41 @@ entry:
     assert_eq!(
         &measured.apply_reports[..4],
         &[
-            ApplyReport { position: 1, callee: cnt_id, budget: 100, inputs: 0, largest: None, at_budget: 0 },
-            ApplyReport { position: 2, callee: reg_id, budget: 100, inputs: 4, largest: Some(3), at_budget: 0 },
-            ApplyReport { position: 3, callee: exp_id, budget: 100, inputs: 4, largest: Some(4), at_budget: 0 },
+            ApplyReport {
+                position: 1,
+                callee: cnt_id,
+                budget: 100,
+                inputs: 0,
+                largest: None,
+                at_budget: 0,
+                dropped: Dropped::default()
+            },
+            ApplyReport {
+                position: 2,
+                callee: reg_id,
+                budget: 100,
+                inputs: 4,
+                largest: Some(3),
+                at_budget: 0,
+                dropped: Dropped::default()
+            },
+            ApplyReport {
+                position: 3,
+                callee: exp_id,
+                budget: 100,
+                inputs: 4,
+                largest: Some(4),
+                at_budget: 0,
+                dropped: Dropped::default()
+            },
             ApplyReport {
                 position: 4,
                 callee: cnt_id,
                 budget: 100,
                 inputs: 4,
                 largest: Some(cnt_largest),
-                at_budget: 0
+                at_budget: 0,
+                dropped: Dropped::default()
             },
         ]
     );

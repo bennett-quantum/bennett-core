@@ -11,7 +11,7 @@ mod quantum;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use bennett_exec::ApplyReport;
+use bennett_exec::{ApplyReport, Dropped};
 use bennett_ir::{
     BlockId, CastOp, Controls, Fault, FuncId, Gate, GateKind, Inst, MeasureSource, Operand, Qubit, Qubits, Slot,
     Target, Terminator, Type, ValidModule, gate_code, rotation_code,
@@ -581,7 +581,16 @@ impl<'m> Device<'m> {
         }
         self.apply_count += 1;
         self.apply_reports.push((
-            ApplyReport { position: self.apply_count, callee, budget, inputs, largest, at_budget },
+            // The reference keeps exact amplitudes and drops nothing; `dropped` is not compared.
+            ApplyReport {
+                position: self.apply_count,
+                callee,
+                budget,
+                inputs,
+                largest,
+                at_budget,
+                dropped: Dropped::default(),
+            },
             !self.has_mixed_release,
         ));
         self.quantum.permute(|mut basis| {
