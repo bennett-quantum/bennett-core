@@ -96,7 +96,7 @@ void checkHandleProgram(Module &module) {
   removePointerCallClaims(module);
   checkRedirection(module);
   checkCallShape(module);
-  bool marked = module.getNamedMetadata(driverMark) != nullptr;
+  bool marked = markedByDriver(module);
   const Function *handle = firstInterfaceFunction(module);
   if (handle && !marked) {
     misuse("the program uses the handle interface (@" + handle->getName().str() +
@@ -122,8 +122,12 @@ void checkHandleProgram(Module &module) {
   }
 }
 
-bool runsQubitClassification(const Module &module) {
-  if (!module.getNamedMetadata(driverMark)) {
+bool markedByDriver(const Module &module) {
+  return module.getNamedMetadata(driverMark) != nullptr;
+}
+
+bool runsQubitClassification(const Module &module, bool inputMarked) {
+  if (!inputMarked) {
     return true;
   }
   for (const Function &function : module) {

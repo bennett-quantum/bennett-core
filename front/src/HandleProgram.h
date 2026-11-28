@@ -23,13 +23,19 @@ namespace bennett {
 //   layer's behaviour for the effect primitives (docs/MARKERS.md).
 void checkHandleProgram(llvm::Module &module);
 
+// Whether `module` carries the mark of bennett-cc. bennett-front reads it on the input as given, before it links any
+// runtime of its own (the floating-point and complex helpers): a runtime that carries the mark would otherwise lend
+// it to an input that lacks it.
+bool markedByDriver(const llvm::Module &module);
+
 // Whether the old layer's classification (Classify.h: refuseQubitArgumentsLoweredAway and classify) runs on `module`.
-// It does not for a module with the mark of bennett-cc that uses no marker function (docs/MARKERS.md) and has no
-// local variable with the qubit variables' metadata (Taint.h): those are the classification's only sources of a
-// dependence on a qubit, so it would find none and classify no instruction. bennett-front then runs only the SROA the
-// classification starts with (Passes.h, promoteLocals) and the rest of the pipeline as for every C program. The
-// check against mixing the two interfaces (checkHandleProgram) is unchanged and runs first. Measured on Grover over
-// SQLite: the classification's alias analysis took most of the front's time on the linked amalgamation.
-bool runsQubitClassification(const llvm::Module &module);
+// It does not when the input carried the mark of bennett-cc (`inputMarked`, markedByDriver on the input before any
+// runtime was linked) and `module` uses no marker function (docs/MARKERS.md) and has no local variable with the
+// qubit variables' metadata (Taint.h): those are the classification's only sources of a dependence on a qubit, so it
+// would find none and classify no instruction. bennett-front then runs only the SROA the classification starts with
+// (Passes.h, promoteLocals) and the rest of the pipeline as for every C program. The check against mixing the two
+// interfaces (checkHandleProgram) is unchanged and runs first. Measured on Grover over SQLite (docs/DESIGN.md,
+// "Translating the handle interface"): the front took 382 s with the classification and 63 s without.
+bool runsQubitClassification(const llvm::Module &module, bool inputMarked);
 
 } // namespace bennett

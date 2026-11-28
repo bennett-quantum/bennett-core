@@ -51,6 +51,10 @@ cl::opt<bool> taintAll("taint-all",
                        cl::desc("Treat every value that can run coherently as if it depended on a qubit (a check: "
                                 "results must not change)"),
                        cl::cat(category));
+cl::opt<bool> reportClassification(
+    "report-classification",
+    cl::desc("Say on standard error whether the old layer's classification runs on this module (for tests)"),
+    cl::cat(category));
 cl::opt<std::string> emitLLVM("emit-llvm", cl::desc("Also write the LLVM IR as lowered, for inspection"),
                               cl::cat(category));
 cl::opt<std::string> floatRuntime("float-runtime",
@@ -141,6 +145,8 @@ int main(int argc, char **argv) {
 
   LLVMContext context;
   std::unique_ptr<Module> module = readInput(context, argv[0]);
+  // On the input as given, before any runtime of the front's own is linked (HandleProgram.h).
+  bool inputMarked = bennett::markedByDriver(*module);
   bennett::checkHandleProgram(*module); // the handle interface's declaration check (docs/HANDLES.md, section 4)
   bennett::checkMarkers(*module);
   bennett::lowerStartup(*module, entryName);
@@ -152,7 +158,10 @@ int main(int argc, char **argv) {
       *module, floatRuntime.empty() ? besideFront(argv[0], "float-runtime.bc") : floatRuntime);
   verify(*module, "after lowering floating-point operations");
   // A module of the handle interface skips the old layer's classification (HandleProgram.h).
-  bool classifies = bennett::runsQubitClassification(*module);
+  bool classifies = bennett::runsQubitClassification(*module, inputMarked);
+  if (reportClassification) {
+    errs() << "classification: " << (classifies ? "runs" : "skipped") << "\n";
+  }
   if (classifies) {
     bennett::refuseQubitArgumentsLoweredAway(*module, taintAll);
   }
