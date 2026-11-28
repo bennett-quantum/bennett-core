@@ -5,10 +5,13 @@
 #include "HandleCalls.h"
 #include "Markers.h"
 #include "Primitives.h"
+#include "Taint.h"
 
 #include <llvm/IR/Function.h>
 #include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/InstIterator.h>
 #include <llvm/IR/InstrTypes.h>
+#include <llvm/IR/Instructions.h>
 #include <llvm/IR/Module.h>
 
 #include <optional>
@@ -117,6 +120,23 @@ void checkHandleProgram(Module &module) {
   if (marked) {
     giveAddresses(module);
   }
+}
+
+bool runsQubitClassification(const Module &module) {
+  if (!module.getNamedMetadata(driverMark)) {
+    return true;
+  }
+  for (const Function &function : module) {
+    if (!function.use_empty() && markerOf(&function)) {
+      return true;
+    }
+    for (const Instruction &inst : instructions(function)) {
+      if (isa<AllocaInst>(inst) && inst.getMetadata(qubitMetadata)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 } // namespace bennett

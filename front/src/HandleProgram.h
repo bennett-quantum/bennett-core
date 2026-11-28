@@ -23,4 +23,13 @@ namespace bennett {
 //   layer's behaviour for the effect primitives (docs/MARKERS.md).
 void checkHandleProgram(llvm::Module &module);
 
+// Whether the old layer's classification (Classify.h: refuseQubitArgumentsLoweredAway and classify) runs on `module`.
+// It does not for a module with the mark of bennett-cc that uses no marker function (docs/MARKERS.md) and has no
+// local variable with the qubit variables' metadata (Taint.h): those are the classification's only sources of a
+// dependence on a qubit, so it would find none and classify no instruction. bennett-front then runs only the SROA the
+// classification starts with (Passes.h, promoteLocals) and the rest of the pipeline as for every C program. The
+// check against mixing the two interfaces (checkHandleProgram) is unchanged and runs first. Measured on Grover over
+// SQLite: the classification's alias analysis took most of the front's time on the linked amalgamation.
+bool runsQubitClassification(const llvm::Module &module);
+
 } // namespace bennett

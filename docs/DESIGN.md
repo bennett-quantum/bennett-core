@@ -1651,8 +1651,18 @@ library with that type (`free`) is an apply target like any other. The device ch
 `quantum_in_region` (8) at it before any check of the call (D14); the two named stops give their own codes, 24 and
 19, as ordinary code does; output and exit give 7 and 13.
 
-The rest of the pipeline is the one every C program takes. The old layer's analyses find no marker call in such a
-program and leave it to the ordinary writer.
+The rest of the pipeline is the one every C program takes, less the classification of "What LLVM's passes may not
+change": a module with the mark of `bennett-cc` that uses no marker function and has no local variable with the
+qubit variables' metadata has none of the classification's sources of a dependence on a qubit, so `bennett-front`
+skips it (`refuseQubitArgumentsLoweredAway` and `classify`) and runs only the SROA it starts with
+(`front/src/HandleProgram.h`, `runsQubitClassification`). Every other module, a marker program through
+`bennett-cc` included, is classified as before; the check against mixing the two interfaces runs first, on the
+module as read. Measured on Grover over SQLite (the example linked with the amalgamation and musl at `-O0`, 5.8 MiB of
+bitcode): the front took 382 s and 375 MiB with the classification, whose alias analysis took most of it, and 63 s
+and 236 MiB without; the two device programs differ only where the optimiser kept one more 4-byte constant. The old
+layer's later analyses find no marker call in such a program and leave it to the ordinary writer. Tests:
+`front/tests/tests/handles_classification.rs` (a marker program from `bennett-cc` is still classified; a program
+linked from a marker unit and a handle unit is refused by name).
 
 Tests (`front/tests/tests/handles_translate.rs`): one C program of 86 cases through `bennett-cc` and
 `bennett-front` four ways, at `-O0` and `-O2`, with the operands of the calls under test written as constants and

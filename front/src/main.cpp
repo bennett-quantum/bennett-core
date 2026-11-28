@@ -151,7 +151,11 @@ int main(int argc, char **argv) {
   bool softFloat = bennett::lowerFloatOperations(
       *module, floatRuntime.empty() ? besideFront(argv[0], "float-runtime.bc") : floatRuntime);
   verify(*module, "after lowering floating-point operations");
-  bennett::refuseQubitArgumentsLoweredAway(*module, taintAll);
+  // A module of the handle interface skips the old layer's classification (HandleProgram.h).
+  bool classifies = bennett::runsQubitClassification(*module);
+  if (classifies) {
+    bennett::refuseQubitArgumentsLoweredAway(*module, taintAll);
+  }
   bennett::lowerMismatchedCalls(*module);
   verify(*module, "after lowering calls through another prototype");
   bennett::lowerVariadics(*module);
@@ -164,7 +168,11 @@ int main(int argc, char **argv) {
   bennett::lowerParameterAttributes(*module);
   // The instructions the language's own rules depend on are decided before the optimiser and sealed for it
   // (Classify.h, Passes.h).
-  bennett::classify(*module, taintAll);
+  if (classifies) {
+    bennett::classify(*module, taintAll);
+  } else {
+    bennett::promoteLocals(*module);
+  }
   verify(*module, "after classifying");
   bennett::optimiseSealed(*module);
   verify(*module, "after the optimiser");
