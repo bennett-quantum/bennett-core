@@ -96,9 +96,10 @@ impl BlockField {
 }
 
 /// The resolved operands of one `apply` to a block whose checks passed (`docs/HANDLES.md`, 6.2 and 6.3): for
-/// each value of the *in* fields' qubits, the device copies `image` to `base`, writes the *in* fields into
+/// each value of the *in* fields' qubits, the device copies the image to `base`, writes the *in* fields into
 /// their bytes and runs `callee(base)` for `budget` steps; after a return it XORs the *out* fields' bytes into
 /// their qubits, after a fault its code into `fault`, on the basis configurations where every control is 1.
+/// `memory` already holds the image at `base`, as every input's private memory starts.
 #[derive(Clone, Debug)]
 pub struct BlockApplyInput<'a> {
     /// The validated module containing the function.
@@ -107,8 +108,8 @@ pub struct BlockApplyInput<'a> {
     pub callee: FuncId,
     /// The block's address, fixed for every input by the device's placement rule.
     pub base: u64,
-    /// The block's initial bytes, placed at `base`.
-    pub image: &'a [u8],
+    /// The block's size in bytes, from `base`.
+    pub size: u64,
     /// The *in* fields, in list order.
     pub ins: &'a [BlockField],
     /// The *out* fields, in list order.
@@ -123,7 +124,8 @@ pub struct BlockApplyInput<'a> {
     pub entry_fault: Option<Fault>,
     /// Stack bytes available below the applied entry frame, if it fit.
     pub stack_available: u64,
-    /// The caller's memory at the call; the block's bytes in it are replaced by the image.
+    /// The memory each input's run starts from: the caller's memory at the call with the image at `base`
+    /// (the *in* fields' bytes are the emitter's to fill).
     pub memory: ApplyMemory<'a>,
     /// First free wire above all wires live on the device.
     pub scratch_start: Wire,
@@ -282,8 +284,16 @@ impl AppliedCircuit {
         Ok(())
     }
 
-    /// Returns the total input weight whose fault code was XORed into the destination.
-    pub(crate) fn simulate(&self, state: &mut QuantumState, fault: usize) -> Result<Option<f64>, RunError> {
+    /// Returns the total input weight whose fault code was XORed into the destination: the weight of the
+    /// configurations on which one of the `fault` wires (the five qubits of the code) changed.
+    pub(crate) fn simulate(&self, state: &mut QuantumState, fault: Range<Wire>) -> Result<Option<f64>, RunError> {
+        let fault = fault
+            .map(|wire| {
+                self.interface
+                    .binary_search(&wire)
+                    .map_err(|_| RunError::Device("apply fault wire outside its interface"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         state.admit(self.scratch as u64)?;
         let bindings = self
             .interface
@@ -308,6 +318,7 @@ impl AppliedCircuit {
                     *word |= u64::from(qubit.is_set(config)) << lane;
                 }
             }
+            let before: Vec<u64> = fault.iter().map(|&index| wires[index]).collect();
             // A native flip permutes definite inputs, so each bit in the word follows one input.
             for flip in &self.flips {
                 wires[flip.target] ^= wires[flip.controls[0]] & wires[flip.controls[1]];
@@ -315,12 +326,12 @@ impl AppliedCircuit {
             if wires[bindings.len()..one].iter().any(|&word| word != 0) {
                 return Err(RunError::Device("apply circuit left nonzero scratch"));
             }
+            let changed = fault.iter().zip(&before).fold(0, |lanes, (&index, &old)| lanes | (wires[index] ^ old));
             for (lane, (config, amplitude)) in batch.iter_mut().enumerate() {
-                let old_fault = config[fault];
                 for (&word, &qubit) in wires.iter().zip(&bindings) {
                     qubit.assign(config, word >> lane & 1 != 0);
                 }
-                if config[fault] != old_fault {
+                if changed >> lane & 1 != 0 {
                     *fault_weight.get_or_insert(0.0) += amplitude.norm_sqr();
                 }
             }

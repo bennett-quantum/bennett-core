@@ -9,7 +9,7 @@ use bennett_ir::{
 use super::ApplyError;
 use super::arithmetic;
 use super::bits::{Bit, Circuit, Word, ZERO, constant};
-use super::definite::{CallProofs, CallResult, CallSite, Constants};
+use super::definite::{CallProofs, CallResult, CallSite, Constants, EntryBytes};
 use super::division;
 use super::switches::Edges;
 
@@ -146,10 +146,11 @@ impl<'a> Frame<'a> {
         callee: FuncId,
         input: impl Iterator<Item = Option<Word>>,
         proofs: &mut CallProofs<'a>,
+        entry: &EntryBytes<'_>,
     ) -> Result<Self, ApplyError> {
         let mut frame = Self::for_analysis(module, callee);
         frame.check_instructions()?;
-        frame.constants = Constants::for_emission(&frame, input, proofs);
+        frame.constants = Constants::for_emission(&frame, input, proofs, entry);
         Ok(frame)
     }
 

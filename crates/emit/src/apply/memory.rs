@@ -114,13 +114,12 @@ impl<'a> Memory<'a> {
         }
     }
 
-    /// Starts the private memory with `bytes` from `address` (an apply's block: its image with the *in*
-    /// fields' qubits in their bytes) in place of the memory at the call, and proves addresses over the
-    /// `inputs` wires those bytes hold.
-    pub(super) fn seed(&mut self, address: u64, bytes: Vec<Byte>, inputs: impl IntoIterator<Item = Wire>) {
-        for (offset, byte) in bytes.into_iter().enumerate() {
+    /// Starts the private memory with `bytes` at their addresses (an apply's *in* fields with their qubits)
+    /// in place of the memory at entry, and proves addresses over the `inputs` wires those bytes hold.
+    pub(super) fn seed(&mut self, bytes: Vec<(u64, Byte)>, inputs: impl IntoIterator<Item = Wire>) {
+        for (address, byte) in bytes {
             self.current_bits += symbolic_bits(&byte);
-            if let Some(old) = self.bytes.insert(address + offset as u64, byte) {
+            if let Some(old) = self.bytes.insert(address, byte) {
                 self.current_bits -= symbolic_bits(&old);
             }
         }
@@ -128,14 +127,15 @@ impl<'a> Memory<'a> {
         self.proof = self.base.and_then(|_| AddressProof::new(inputs));
     }
 
-    /// The current bits of each field `(address, bits)` of seeded bytes, in order: the fields' values as
-    /// the private memory holds them now.
+    /// The current bits of each field `(address, bits)`, in order: the fields' values as the private memory
+    /// holds them now. A byte no store reached is the memory's at entry, which holds no qubit in a block.
     pub(super) fn extract(&self, fields: &[(u64, usize)]) -> Word {
         let mut word = Word::new();
         for &(address, bits) in fields {
-            for bit in 0..bits {
-                let byte = self.bytes.get(&(address + (bit / 8) as u64)).expect("an extracted byte is seeded");
-                word.push(byte[bit % 8]);
+            for start in (0..bits).step_by(8) {
+                let at = address + (start / 8) as u64;
+                let initial = self.base.and_then(|base| base.read(at, Width::BYTE).ok()).map_or(0, |bytes| bytes[0]);
+                word.extend(self.byte(at, initial).into_iter().take(bits - start));
             }
         }
         word

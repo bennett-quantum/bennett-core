@@ -16,11 +16,17 @@ const X: Gate = Gate::Fixed(FixedGate::X);
 
 pub(super) type Word = Vec<Bit>;
 
+/// The word of `width` bits holding `value`, 0 above bit 127.
 pub(super) fn constant(value: u128, width: usize) -> Word {
-    (0..width).map(|bit| Bit::Constant(value >> bit & 1 != 0)).collect()
+    (0..width).map(|bit| Bit::Constant(bit < u128::BITS as usize && value >> bit & 1 != 0)).collect()
 }
 
+/// The value of a word whose bits are all constants and which fits 128 bits (an apply to a block's out
+/// fields can be wider: such a word has no value here).
 pub(super) fn definite(word: &[Bit]) -> Option<u128> {
+    if word.len() > u128::BITS as usize {
+        return None;
+    }
     word.iter().enumerate().try_fold(0, |value, (index, bit)| bit.literal().map(|set| value | u128::from(set) << index))
 }
 

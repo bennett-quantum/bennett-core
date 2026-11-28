@@ -1115,28 +1115,40 @@ the measurements.
 
 **`apply` to a block** (`compile_block_apply`, `crates/emit/src/apply/block.rs`) is compiled by the same
 constructions, with one budget for the whole applied function. The device resolves the instruction's operands
-after its checks (`bennett_exec::BlockApplyInput`): the block's base, the image, each field's qubits and the
+after its checks (`bennett_exec::BlockApplyInput`): the block's base and size, each field's qubits and the
 address of its first byte, the control qubits, the five low fault qubits, and a placement or setup failure as
-the result on every input. The applied function's one argument is the base, a definite value. Its private
-memory starts with the image's bytes at the base and each *in* field's qubits in its bytes, least
-significant first, the unused high bits 0; setup and extraction take no steps. A return of the applied
-function gives the *out* fields' bits as the private memory holds them at that return, whichever
-construction reaches it, and the copy XORs them into the *out* fields' qubits, which the wire layout places
-first, in list order; a fault code goes into the fault qubits. Each copy is enabled where every control is 1:
-the controls' AND is computed into fresh wires inside the copy and cleared there, so an `apply` without
-controls gets the gates of the register form and the compute and undo halves never depend on the controls.
-In fields take part in the address proofs as argument registers do. Shor for 15's `modexp` of
-`examples/handles/shor.c`, written as a device program (the block `{base, modulus, exponent, residue}`, the
-fixture's `powmod`), compiles at its measured budget of 100 steps to the register form's circuit: 962
-one-qubit gates, 3,236 CNOTs, 1,552 Toffolis, 16 scratch wires (37 qubits with its interface). With one
-step less, an input ends at the budget, and the step machine's circuit has 74,162 Toffolis. Tests
+the result on every input; while it compiles, its memory holds the image in the block, as every input's run
+starts (the bytes are put back after). The applied function's one argument is the base, a definite value. Its
+private memory is that memory with each *in* field's qubits in its bytes, least significant first, the unused
+high bits 0: only those bytes become symbolic, so an image costs the emitter host memory only where an
+instruction reaches it. Setup and extraction take no steps. A return of the applied function gives the *out*
+fields' bits as the private memory holds them at that return, whichever construction reaches it, and the copy
+XORs them into the *out* fields' qubits, which the wire layout places first, in list order; a fault code goes
+into the fault qubits. Each copy is enabled where every control is 1: the controls' AND is computed into fresh
+wires inside the copy and cleared there, so an `apply` without controls gets the gates of the register form and
+the compute and undo halves never depend on the controls. A result known before any step (a failed placement
+or setup, then a budget of 0) is copied under the controls without planning the function. In fields take part
+in the address proofs as argument registers do. A load in the applied function's entry block before any store
+or call (the block not entered again) reads the memory at entry, so the call planner's constants take the
+image's bytes outside the in fields: a function pointer in the image, as the library's scalar forms pass the
+function they apply (`bq_w1` in `front/include/bq.h`), is one call, not a copy of every function of its type.
+Words wider than 128 bits (out fields can be) are compared bit by bit, never as integers. Shor for 15's
+`modexp` of `examples/handles/shor.c`, written as a device program (the block `{base, modulus, exponent,
+residue}`, the fixture's `powmod`), compiles at its measured budget of 100 steps to the register form's
+circuit: 962 one-qubit gates, 3,236 CNOTs, 1,552 Toffolis, 16 scratch wires (37 qubits with its interface).
+With one step less, an input ends at the budget, and the step machine's circuit has 74,162 Toffolis. Tests
 (`crates/emit/tests/block_apply.rs`) compare the simulator's direct evaluation with this circuit on the
-executor's gate compiler path, state against state with every input present: control gates, the step machine
-and private memory, budgets one below, at and one above the measured steps, the codes 8 and 19 to 24 and the
-faults of ordinary code on some inputs, placement and setup failures, fields over 64 qubits, partial bytes,
-shared *in* qubits, controls, and the checks of 6.2. A varying address inside the block is refused by name,
-as for any memory outside declared data ("a proved address bound within a declared memory region"): a cost
-and coverage debt.
+executor's gate compiler path, state against state: in the small cases with every value of every in field
+present and out, fault and control qubits in superposition (unequal amplitudes and phases on the fault qubits
+in one), and the 72-qubit field one input position at a time, each of the 72. They cover control gates, the
+step machine and private memory, budgets one below, at and one above the measured steps, the exact fault code
+of each input (8, 19 to 24 and the faults of ordinary code), placement, setup and zero-budget results, fields
+over 64 and over 128 qubits, partial bytes, shared *in* qubits, an out field in the fault register's sixth
+qubit (a result, not a fault), controls, the checks of 6.2 and the compiler's own interface checks (an
+unmarked function, a control at the last wire), a function pointer in the image beside a recursive function of
+its type, and a 512 KiB image under a 192 MiB address-space limit. A varying address inside the block is
+refused by name, as for any memory outside declared data ("a proved address bound within a declared memory
+region"): a cost and coverage debt.
 
 The counting and OpenQASM devices use the compiler for each `apply` they reach. Pass
 `--apply-circuit auto` to run the same gates on the simulator, or `--apply-circuit step-machine`

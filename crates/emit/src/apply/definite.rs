@@ -2,7 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use bennett_exec::Wire;
+use std::ops::Range;
+
+use bennett_exec::{ApplyMemory, Wire};
 use bennett_ir::{BinOp, BlockId, FuncId, Inst, Operand, Signature, Slot, Terminator, ValidModule, Width};
 
 use super::bits::{Bit, Circuit, Word, ZERO, constant, definite};
@@ -15,6 +17,41 @@ use super::{arithmetic, division, ranges};
 mod results;
 use results::ReturnWord;
 pub(super) use results::{CallProofs, CallResult};
+
+/// What the applied function's private memory holds at its entry that the analysis may read as constants: an
+/// apply to a block's bytes outside its *in* fields, the image the device placed (none for the register form).
+#[derive(Clone, Default)]
+pub(super) struct EntryBytes<'a> {
+    memory: Option<ApplyMemory<'a>>,
+    block: Range<u64>,
+    /// The *in* fields' bytes, which hold qubits.
+    fields: Vec<Range<u64>>,
+}
+
+impl<'a> EntryBytes<'a> {
+    pub(super) fn new(memory: ApplyMemory<'a>, block: Range<u64>, fields: Vec<Range<u64>>) -> Self {
+        Self { memory: Some(memory), block, fields }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.memory.is_none()
+    }
+
+    /// The constant a load of `width` at `address` reads, if every byte it reads is a constant byte of the block.
+    fn word(&self, address: u64, width: Width) -> Option<Word> {
+        let memory = self.memory?;
+        let end = address.checked_add(width.bytes())?;
+        if address < self.block.start
+            || end > self.block.end
+            || self.fields.iter().any(|f| f.start < end && address < f.end)
+        {
+            return None;
+        }
+        let bytes = memory.read(address, width).ok()?;
+        let value = bytes.iter().rev().fold(0u128, |value, &byte| value << 8 | u128::from(byte));
+        Some(constant(value, width.bits() as usize))
+    }
+}
 
 fn fold_inst(
     inst: &Inst,
@@ -265,10 +302,13 @@ impl<'a> Constants<'a> {
         &self.switches[block.index()]
     }
 
+    /// The constants of `frame` with its `inputs`; `entry` is what its memory holds at entry (the applied
+    /// function's only; empty for a copied call).
     pub(super) fn for_emission(
         frame: &Frame<'a>,
         inputs: impl Iterator<Item = Option<Word>>,
         proofs: &mut CallProofs<'a>,
+        entry: &EntryBytes<'_>,
     ) -> Self {
         let function = frame.module.function(frame.callee);
         let (inputs, _) = normalize_arguments(frame, inputs);
@@ -293,7 +333,7 @@ impl<'a> Constants<'a> {
         // Emit a proved stopping copy with the same argument facts that
         // let its caller omit the continuation.
         let mut plan = if needs_analysis || proofs.stops_with_arguments(frame.callee, &inputs) {
-            Self::solve(frame, &inputs, |target, args| proofs.call(frame.module, target, args))
+            Self::solve(frame, &inputs, entry, |target, args| proofs.call(frame.module, target, args))
         } else {
             Self::with_arguments(frame, &inputs)
         };
@@ -327,7 +367,7 @@ impl<'a> Constants<'a> {
         call_result: impl FnMut(FuncId, &[Option<Word>]) -> CallResult,
     ) -> Self {
         let (inputs, _) = normalize_arguments(frame, inputs);
-        Self::solve(frame, &inputs, call_result)
+        Self::solve(frame, &inputs, &EntryBytes::default(), call_result)
     }
 
     fn with_arguments(frame: &Frame<'a>, inputs: &[Vec<Identity>]) -> Self {
@@ -351,9 +391,17 @@ impl<'a> Constants<'a> {
     fn solve(
         frame: &Frame<'a>,
         inputs: &[Vec<Identity>],
+        entry: &EntryBytes<'_>,
         mut call_result: impl FnMut(FuncId, &[Option<Word>]) -> CallResult,
     ) -> Self {
         let function = frame.module.function(frame.callee);
+        // A load in the entry block before any store or call reads the memory at entry, unless a jump can
+        // enter that block again.
+        let reentered = function.blocks.iter().any(|block| {
+            let mut reenters = false;
+            block.term.visit_targets(|target| reenters |= target.block == BlockId(0));
+            reenters
+        });
         let Self { mut slots, argument_bits, .. } = Self::with_arguments(frame, inputs);
         // Immutable argument bits keep their identities. Other unknown bits get distinct
         // slot identities at block boundaries, where different loop visits can meet.
@@ -384,7 +432,17 @@ impl<'a> Constants<'a> {
                     Operand::Slot(slot) => local.get(slot).or(slots[slot.index()].as_ref()).cloned(),
                 };
                 let (instructions, mut term) = before_instruction_fault(block);
+                let mut at_entry = index == 0 && !reentered && !entry.is_empty();
                 for (at, inst) in instructions.iter().enumerate() {
+                    if at_entry
+                        && let Inst::Load { width, dst, address } = inst
+                        && let Some(address) = read(&local, address).as_deref().and_then(definite)
+                        && let Some(word) = u64::try_from(address).ok().and_then(|a| entry.word(a, *width))
+                    {
+                        local.insert(*dst, word);
+                        continue;
+                    }
+                    at_entry &= !matches!(inst, Inst::Store { .. } | Inst::Call { .. } | Inst::CallIndirect { .. });
                     let call = if let Inst::Call { callee, args, dst } = inst {
                         Some(CallSite {
                             target: None,

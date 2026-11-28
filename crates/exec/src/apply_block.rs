@@ -155,6 +155,7 @@ impl Executor<'_> {
                 (entry.err(), entry.map_or(0, |sp| sp - self.stack_floor))
             }
         };
+        let placed = base.is_some();
         let base = base.unwrap_or(0);
         let resolve = |field: &Field| BlockField {
             wires: field.qubits[0]..field.qubits[field.qubits.len() - 1] + 1,
@@ -162,11 +163,19 @@ impl Executor<'_> {
         };
         let ins: Vec<BlockField> = checked.fields.iter().filter(|f| !f.out).map(resolve).collect();
         let outs: Vec<BlockField> = checked.fields.iter().filter(|f| f.out).map(resolve).collect();
+        // The circuit is compiled from the memory every input's run starts from: the image in the block. The
+        // block's bytes are put back after the compilation, as after the direct evaluation's runs.
+        let block = base as usize..base as usize + checked.image.len();
+        let mut saved = vec![0; block.len()];
+        if placed {
+            self.memory.read_into(block.clone(), &mut saved);
+            self.memory.write(block.start, &checked.image);
+        }
         let input = BlockApplyInput {
             module: self.module,
             callee: checked.callee,
             base,
-            image: &checked.image,
+            size: checked.image.len() as u64,
             ins: &ins,
             outs: &outs,
             controls: &checked.controls,
@@ -178,13 +187,16 @@ impl Executor<'_> {
             scratch_start: wire(self.quantum.registers().len(), 0),
         };
         let compiler = context.compiler.as_deref_mut().expect("gate compiler selected");
-        let block = compiler.compile_block(input.clone())?;
-        let circuit = AppliedCircuit::check_block(&input, &block)?;
-        // The fault register's head column holds its five low qubits.
-        let fault_column = (input.fault.start >> u32::BITS) as usize;
+        let compiled = compiler.compile_block(input.clone());
+        let circuit = compiled.and_then(|gates| Ok((AppliedCircuit::check_block(&input, &gates)?, gates)));
+        let fault = input.fault.clone();
+        if placed {
+            self.memory.write(block.start, &saved);
+        }
+        let (circuit, gates) = circuit?;
         if let Some(device) = context.external.as_deref_mut() {
-            AppliedCircuit::send(&block, device)?;
-        } else if let Some(weight) = circuit.simulate(&mut self.quantum, fault_column)? {
+            AppliedCircuit::send(&gates, device)?;
+        } else if let Some(weight) = circuit.simulate(&mut self.quantum, fault)? {
             self.record_region_fault_weight(weight);
         }
         Ok(())

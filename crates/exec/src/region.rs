@@ -168,7 +168,7 @@ impl<'m> Executor<'m> {
         let circuit = AppliedCircuit::check(&input, &block)?;
         if let Some(device) = context.external.as_deref_mut() {
             AppliedCircuit::send(&block, device)?;
-        } else if let Some(weight) = circuit.simulate(&mut self.quantum, fault.0)? {
+        } else if let Some(weight) = circuit.simulate(&mut self.quantum, wires(fault.0, Fault::CODE_WIDTH.bits()))? {
             self.record_region_fault_weight(weight);
         }
         Ok(())

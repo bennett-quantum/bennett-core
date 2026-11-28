@@ -1,12 +1,15 @@
 //! The gate emitter's `apply` to a block (`docs/HANDLES.md`, section 6; `docs/DESIGN.md`, "`apply` to a
 //! block"). Each device program runs twice from the same start: on the simulator's direct evaluation and
 //! through the emitter's circuit (the executor's gate compiler path); the states after the `apply` must be the
-//! same, configuration by configuration, with every input of every in field present in the state, out,
-//! fault and control qubits in superposition too. Covered: functions with control gates, the step machine and
-//! private memory; budgets one below, at and one above the most steps an input used; the fault codes 8 and 19
-//! to 24 and the faults of ordinary code; placement and setup failures; fields wider than 64 qubits, several
-//! fields, shared in qubits and partial bytes; the control list; the checks of 6.2; Shor for 15 against the
-//! register form's circuit.
+//! same, configuration by configuration. In the small cases every value of every in field is present in the
+//! state, with out, fault and control qubits in superposition too; the 72-qubit field is exercised one input
+//! qubit at a time, each of its 72 positions. Covered: functions with control gates, the step machine and
+//! private memory; budgets one below, at and one above the most steps an input used; the exact fault code of
+//! each input (8, 19 to 24 and the faults of ordinary code) and unequal amplitudes on the fault qubits;
+//! placement, setup and zero-budget results before any planning; fields wider than 64 and than 128 qubits,
+//! several fields, shared in qubits and partial bytes; an out field in the fault register; the control list;
+//! the checks of 6.2 and of the compiler's interface; a function pointer in the image; host memory bounded by
+//! what the function uses; Shor for 15 against the register form's circuit.
 
 use bennett_emit::{ApplyMode, CompiledApply, Construction, GateCompiler};
 use bennett_exec::{BlockOp, Executor, Options, Outcome, Snapshot};
@@ -302,11 +305,29 @@ bounds:
     %far = load i8 -1
     ret";
 
+/// The code `FAULTS` gives input `x`.
+fn fault_of(x: u64) -> u64 {
+    let code = |fault: Fault| fault.code();
+    match x {
+        1 => code(Fault::OutOfMemory),
+        2 => code(Fault::BadWidth),
+        3 => code(Fault::OutOfHandles),
+        4 => code(Fault::BadRange),
+        5 => code(Fault::BadGate),
+        6 => code(Fault::BadArgument),
+        7 => code(Fault::QuantumInRegion),
+        8 => code(Fault::DivideByZero),
+        9 => code(Fault::OutOfBounds),
+        _ => 0,
+    }
+}
+
 #[test]
-fn faults_on_some_inputs_are_values_in_the_fault_register() {
+fn each_input_gets_its_fault_code() {
+    // The fault register starts at 0, so the code XORed into it on each configuration is its value there.
     let case = Case {
         registers: &[4, 4],
-        hadamards: &[(1, 0), (1, 1), (1, 2), (1, 3), (3, 0), (3, 3)],
+        hadamards: &[(1, 0), (1, 1), (1, 2), (1, 3)],
         image: &[0, 0],
         fields: &[(1, 0, 4, 0, IN), (2, 0, 4, 1, OUT)],
         controls: &[],
@@ -315,24 +336,48 @@ fn faults_on_some_inputs_are_values_in_the_fault_register() {
         budget: 50,
         memory: 4096,
     };
+    let column = case.fault_handle() as usize - 1;
     for mode in MODES {
         agree(&case, mode, "fault codes");
+        let (_, snapshot, _) = emitted(&case.module(), mode);
+        assert_eq!(snapshot.quantum.amplitudes.len(), 16, "{mode:?}");
+        for (config, _) in &snapshot.quantum.amplitudes {
+            let x = config[0];
+            assert_eq!(config[column], fault_of(x), "{mode:?}: input {x}");
+            let out = if fault_of(x) == 0 { x } else { 0 };
+            assert_eq!(config[1], out, "{mode:?}: input {x}");
+        }
     }
-    let found = fault_values(&case);
-    for fault in [
-        Fault::OutOfMemory,
-        Fault::BadWidth,
-        Fault::OutOfHandles,
-        Fault::BadRange,
-        Fault::BadGate,
-        Fault::BadArgument,
-        Fault::QuantumInRegion,
-        Fault::DivideByZero,
-        Fault::OutOfBounds,
-    ] {
-        // The fault qubits started in superposition on bits 0 and 3: the code is XORed into each.
-        let code = fault.code();
-        assert!(found.contains(&code) || found.contains(&(code ^ 1)), "{fault:?} in {found:?}");
+}
+
+#[test]
+fn fault_codes_are_xored_into_qubits_of_unequal_amplitudes() {
+    // Two controls, and every fault qubit and the out qubit rotated by its own angle and phase: a code
+    // written in place of another, or a fault left out, changes amplitudes.
+    let case = Case {
+        registers: &[4, 1, 2],
+        hadamards: &[(1, 0), (1, 1), (1, 2), (1, 3), (3, 0), (3, 1)],
+        image: &[0, 0],
+        fields: &[(1, 0, 4, 0, IN), (2, 0, 1, 1, OUT)],
+        controls: &[(3, 0), (3, 1)],
+        body: FAULTS,
+        helpers: "",
+        budget: 50,
+        memory: 4096,
+    };
+    let mut prepare = String::from("    ry(0.3) %r2[0]\n    p(0.6) %r2[0]\n");
+    for k in 0..5 {
+        prepare += &format!("    ry(0.{}) %r4[{k}]\n    p(0.{}) %r4[{k}]\n", k + 2, k + 3);
+    }
+    let text = case.text().replace("    %fa = faddr", &(prepare + "    %fa = faddr"));
+    let module = load(&text).expect("module");
+    let (expected, before, _) = direct(&module);
+    assert_eq!(expected, Outcome::Returned(Some(0)));
+    assert_eq!(before.quantum.amplitudes.len(), 4096);
+    for mode in MODES {
+        let (actual, after, _) = emitted(&module, mode);
+        assert_eq!(actual, expected, "{mode:?}");
+        assert_eq!(after.quantum.amplitudes, before.quantum.amplitudes, "{mode:?}");
     }
 }
 
@@ -417,19 +462,24 @@ const WIDE: &str = "    %lo = load i64 %b
 fn fields_wider_than_64_qubits_and_partial_bytes() {
     let mut image = vec![0u8; 56];
     image[16..25].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8, 0x81]);
-    let case = Case {
-        registers: &[72, 72, 3],
-        hadamards: &[(1, 0), (1, 63), (1, 64), (1, 71), (2, 5), (2, 70), (3, 2), (4, 1)],
-        image: &image,
-        fields: &[(1, 0, 72, 0, IN), (2, 0, 72, 32, OUT), (3, 0, 3, 48, OUT)],
-        controls: &[],
-        body: WIDE,
-        helpers: "",
-        budget: 40,
-        memory: 4096,
-    };
-    for mode in MODES {
-        agree(&case, mode, "wide fields");
+    // Every one of the 72 input positions on its own, with the out qubit of the same position, a qubit of
+    // the small field and a fault qubit in superposition.
+    for bit in 0..72 {
+        let hadamards = [(1, bit), (2, bit), (3, bit % 3), (4, bit % 5)];
+        let case = Case {
+            registers: &[72, 72, 3],
+            hadamards: &hadamards,
+            image: &image,
+            fields: &[(1, 0, 72, 0, IN), (2, 0, 72, 32, OUT), (3, 0, 3, 48, OUT)],
+            controls: &[],
+            body: WIDE,
+            helpers: "",
+            budget: 40,
+            memory: 4096,
+        };
+        for mode in MODES {
+            agree(&case, mode, &format!("wide fields, input qubit {bit}"));
+        }
     }
 }
 
@@ -577,4 +627,207 @@ fn a_return_under_control_gates_reads_the_out_fields() {
     }
     let (_, _, compiled) = emitted(&case.module(), ApplyMode::Automatic);
     assert!(matches!(compiled[0].1.construction, Construction::Controlled { .. }), "{:?}", compiled[0].1);
+}
+
+/// Shor's block with a 129-qubit out field: `powmod` returns 257 for exponent 0 and the function writes the
+/// result's low byte at byte 24 and its second byte at byte 40, the out field's bit 128. Only exponent 0 sets
+/// that bit; the in-place proof's check of that exit compares every bit (bit 128 was once dropped).
+#[test]
+fn a_result_wider_than_128_qubits_keeps_its_high_bits() {
+    let mut image = shor(110).image.to_vec();
+    image.resize(41, 0);
+    let powmod = POWMOD.replace("for.end(i64 1)", "for.end(i64 257)");
+    let body = MODEXP.replace(
+        "store i64 %r, %b24",
+        "%low = trunc i64 %r to i8
+    store i8 %low, %b24
+    %high = lshr i64 %r, 8
+    %highbyte = trunc i64 %high to i8
+    %end = add i64 %b, 40
+    store i8 %highbyte, %end",
+    );
+    let case = Case {
+        registers: &[8, 129],
+        image: &image,
+        fields: &[(1, 0, 8, 16, IN), (2, 0, 129, 24, OUT)],
+        body: &body,
+        helpers: &powmod,
+        ..shor(110)
+    };
+    agree(&case, ApplyMode::Automatic, "a 129-qubit result");
+    let (_, snapshot, _) = emitted(&case.module(), ApplyMode::Automatic);
+    let zero = snapshot.quantum.amplitudes.iter().find(|(config, _)| config[0] == 0).expect("exponent 0");
+    assert_eq!(&zero.0[1..4], &[1, 0, 1], "exponent 0: bits 0 and 128 of the result");
+}
+
+/// An out field on bit 5 of a six-qubit fault register is a result, not a fault: the gate path counts a
+/// fault only where one of the five qubits of the code changes, as the direct evaluation does.
+#[test]
+fn an_out_field_beside_the_fault_code_is_no_fault() {
+    let case = Case {
+        registers: &[],
+        hadamards: &[],
+        image: &[1],
+        fields: &[(1, 5, 1, 0, OUT)],
+        controls: &[],
+        body: "    ret",
+        helpers: "",
+        budget: 1,
+        memory: 4096,
+    };
+    let module = load(&case.text().replace("qalloc i64 5", "qalloc i64 6")).expect("module");
+    let main = module.function_named("main").expect("main");
+    for mode in [None, Some(ApplyMode::Automatic), Some(ApplyMode::StepMachine)] {
+        let mut executor = Executor::new(&module, main, &[], Options::default()).expect("start");
+        let outcome = match mode {
+            None => executor.run(),
+            Some(mode) => executor.run_emitted(&mut GateCompiler::quiet(mode)),
+        };
+        assert_eq!(outcome, Outcome::Returned(Some(0)), "{mode:?}");
+        assert_eq!(executor.snapshot().quantum.amplitudes[0].0, [32], "{mode:?}");
+        assert_eq!(executor.stats().region_faults, 0, "{mode:?}");
+    }
+}
+
+/// A target the planner cannot copy (it calls itself) is not planned when the result is known without a
+/// step of it: no placement (code 19), a frame that does not fit (3), or a budget of 0 (code 1).
+#[test]
+fn a_known_result_precedes_planning() {
+    let recursive = "    call @f(%b)\n    ret";
+    let case = |image: &'static [u8], budget| Case {
+        registers: &[],
+        hadamards: &[],
+        image,
+        fields: &[],
+        controls: &[],
+        body: recursive,
+        helpers: "",
+        budget,
+        memory: 4096,
+    };
+    static LARGE: [u8; 3072] = [0; 3072];
+    // A static byte at 3,500 leaves no room for 3,072 bytes below the stack.
+    let placement = case(&LARGE, 1).text().replace("applied func", "data 3500 = i8 1\napplied func");
+    for (text, code) in [(placement, Fault::OutOfMemory.code()), (case(&[0], 0).text(), Fault::Budget.code())] {
+        let module = load(&text).expect("module");
+        let (expected, before, _) = direct(&module);
+        assert_eq!(expected, Outcome::Returned(Some(0)));
+        assert_eq!(before.quantum.amplitudes[0].0, [code]);
+        for mode in MODES {
+            let (actual, after, _) = emitted(&module, mode);
+            assert_eq!(actual, expected, "{mode:?}");
+            assert_eq!(after.quantum.amplitudes, before.quantum.amplitudes, "{mode:?}");
+        }
+    }
+}
+
+/// The library's scalar adapter (`bq_w1` of `front/include/bq.h`): the function to apply is a pointer in the
+/// image, loaded first and called through `call_indirect`. Other functions of the same type stand beside it, a
+/// recursive one and many larger than the copy planner's allowance together: only the image's pointer can be
+/// the target, because a load in the applied function's entry block before any store or call reads the image.
+#[test]
+fn a_function_pointer_in_the_image_is_one_call() {
+    let mut helpers = String::from(
+        "func @negate(i64 %a) -> i64 {\nentry:\n    %z = icmp eq i64 %a, 0\n    %r = zext i1 %z to i64\n    ret %r\n}
+func @recursive(i64 %a) -> i64 {\nentry:\n    %n = call @recursive(%a)\n    ret %n\n}\n",
+    );
+    for k in 0..64 {
+        helpers += &format!("func @other{k}(i64 %a) -> i64 {{\nentry:\n");
+        for i in 0..300 {
+            helpers += &format!("    %v{i} = add i64 %a, {i}\n");
+        }
+        helpers += "    ret %v299\n}\n";
+    }
+    let body = "    %g = load i64 %b
+    %a0 = add i64 %b, 8
+    %x = load i64 %a0
+    %r = call_indirect fn(i64) -> i64 %g(%x)
+    %out = add i64 %b, 16
+    store i64 %r, %out
+    ret";
+    let text_with = |image: &[u8]| {
+        Case {
+            registers: &[1, 1],
+            hadamards: &[(1, 0), (2, 0), (3, 1)],
+            image,
+            fields: &[(1, 0, 1, 8, IN), (2, 0, 1, 16, OUT)],
+            controls: &[],
+            body,
+            helpers: &helpers,
+            budget: 20,
+            memory: 4096,
+        }
+        .text()
+    };
+    // The image holds the address of @negate (a function's index plus 1).
+    let address = load(&text_with(&[0; 24])).expect("module").function_named("negate").expect("negate").address();
+    let mut image = vec![0u8; 24];
+    image[..8].copy_from_slice(&address.to_le_bytes());
+    let module = load(&text_with(&image)).expect("module");
+    let (expected, before, _) = direct(&module);
+    assert_eq!(expected, Outcome::Returned(Some(0)));
+    for mode in MODES {
+        let (actual, after, compiled) = emitted(&module, mode);
+        assert_eq!(actual, expected, "{mode:?}");
+        assert_eq!(after.quantum.amplitudes, before.quantum.amplitudes, "{mode:?}");
+        assert_eq!(compiled.len(), 1, "{mode:?}");
+    }
+}
+
+/// The compiler's own interface checks: an unmarked function, and a control wire with no successor, are
+/// refused by name, not compiled or a panic.
+#[test]
+fn the_compiler_refuses_an_unmarked_target_and_a_control_at_the_last_wire() {
+    use bennett_emit::{ApplyError, ApplyMemory, BlockApplyInput, compile_block_apply};
+    let held = Default::default();
+    let bytes = [0u8; 128];
+    for (text, controls, scratch_start) in [
+        ("memory 128\nfunc @f(i64 %b) {\nentry:\n    ret\n}\n", &[][..], 5),
+        ("memory 128\napplied func @f(i64 %b) {\nentry:\n    ret\n}\n", &[u64::MAX][..], u64::MAX),
+    ] {
+        let module = load(text).expect("module");
+        let input = BlockApplyInput {
+            module: &module,
+            callee: module.function_named("f").expect("f"),
+            base: 64,
+            size: 1,
+            ins: &[],
+            outs: &[],
+            controls,
+            fault: 0..5,
+            budget: 1,
+            entry_fault: None,
+            stack_available: 32,
+            memory: ApplyMemory::new(&bytes, &held),
+            scratch_start,
+        };
+        assert_eq!(compile_block_apply(input).map(|_| ()), Err(ApplyError::Interface), "{text}");
+    }
+}
+
+#[path = "support/address_limit.rs"]
+mod address_limit;
+
+/// A block of 512 KiB that the function never reads costs no host memory per byte: the image stays in the
+/// device's memory and only the in fields' bytes become symbolic (once, every byte of the image took eight
+/// symbolic bits, 575 MB for this program). Run under an address-space limit of 192 MiB.
+#[test]
+fn an_unread_image_costs_no_memory_per_byte() {
+    address_limit::under_address_limit("an_unread_image_costs_no_memory_per_byte", || {
+        let case = Case {
+            registers: &[1, 1],
+            hadamards: &[(1, 0)],
+            image: &[0],
+            fields: &[(1, 0, 1, 0, IN), (2, 0, 1, 1, OUT)],
+            controls: &[],
+            body: "    ret",
+            helpers: "",
+            budget: 1,
+            memory: 1 << 20,
+        };
+        let text = case.text().replace("image(1024, 1)", "image(1024, 524288)");
+        let module = load(&text).expect("module");
+        let (outcome, _, _) = emitted(&module, ApplyMode::Automatic);
+        assert_eq!(outcome, Outcome::Returned(Some(0)));
+    });
 }

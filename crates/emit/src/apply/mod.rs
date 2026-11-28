@@ -36,6 +36,7 @@ use bennett_ir::{BlockId, Fault, Qubits, Type, Width};
 
 use self::bits::{Bit, Circuit, ONE, Word, constant};
 use self::calls::Program;
+use self::definite::EntryBytes;
 use self::memory::{Byte, DISPATCH_REQUIRED, Memory};
 use self::symbolic::{Point, Status, Step};
 use self::wires::Layout;
@@ -176,9 +177,8 @@ impl Copies {
 
 /// What only an apply to a block adds to an applied call, in local wires.
 struct BlockParts {
-    /// The block's address and its initial bytes: the image with the *in* fields' qubits in their bytes.
-    base: u64,
-    seed: Vec<Byte>,
+    /// The *in* fields' bytes with their qubits, at their addresses.
+    seed: Vec<(u64, Byte)>,
     /// The *in* fields' wires.
     inputs: Vec<Wire>,
     /// The *out* fields `(address, bits)`, in list order: what a return gives.
@@ -213,7 +213,7 @@ fn compile_with_analysis_limit(
         scratch_start: wires.scratch_start(),
         ..input
     };
-    compile_local(input, &wires, mode, analysis_limit, None)
+    compile_local(input, &wires, mode, analysis_limit, None, &EntryBytes::default())
 }
 
 /// Compile an `apply` to a block (`docs/HANDLES.md`, section 6), trying the same constructions as
@@ -238,7 +238,7 @@ pub fn compile_block_apply_with(input: BlockApplyInput<'_>, mode: ApplyMode) -> 
         .chain(input.controls.iter().map(|&wire| wire..wire + 1))
         .collect();
     let wires = Layout::ordered(&ordered, merged, input.scratch_start);
-    let parts = block::parts(&input, &wires);
+    let (parts, entry) = block::parts(&input, &wires);
     let args = [Argument::Value(u128::from(input.base))];
     let local = ApplyInput {
         module: input.module,
@@ -252,32 +252,51 @@ pub fn compile_block_apply_with(input: BlockApplyInput<'_>, mode: ApplyMode) -> 
         memory: Some(input.memory),
         scratch_start: wires.scratch_start(),
     };
-    compile_local(local, &wires, mode, reach::MAX_ATTEMPTS, Some(parts))
+    compile_local(local, &wires, mode, reach::MAX_ATTEMPTS, Some(parts), &entry)
 }
 
-/// Compile an applied call whose wires are already local to `wires`.
+/// Compile an applied call whose wires are already local to `wires`; `entry` is what the applied function's
+/// memory holds at entry, for the constants of its planning.
 fn compile_local(
     input: ApplyInput<'_>,
     wires: &Layout,
     mode: ApplyMode,
     analysis_limit: usize,
     block: Option<BlockParts>,
+    entry: &EntryBytes<'_>,
 ) -> Result<CompiledApply, ApplyError> {
-    let (mut program, mut slots) = Program::check(&input)?;
+    let controls = block.as_ref().map_or_else(Vec::new, |block| block.controls.clone());
+    // For an apply to a block, a failed placement or setup, then a budget of no steps, gives its code on every
+    // input before any instruction of the applied function: nothing of it is planned. (The register form
+    // keeps its order: a refused call is refused whatever the budget.)
+    let known = input.entry_fault.or((input.budget == 0).then_some(Fault::Budget)).filter(|_| block.is_some());
+    if let Some(fault) = known {
+        let mut circuit = Circuit::new(input.scratch_start);
+        Copies { returned: Vec::new(), faulted: vec![(ONE, fault)] }.write(
+            &mut circuit,
+            input.out.clone(),
+            input.fault.clone(),
+            &controls,
+        );
+        return Ok(CompiledApply {
+            block: wires.finish(circuit, 0, &input.module.function(input.callee).name)?,
+            definite_steps: 0,
+            construction: Construction::Definite,
+            reason: "control stays definite",
+            memory: MemoryCounts::default(),
+        });
+    }
+    let (mut program, mut slots) = Program::check(&input, entry)?;
     let has_qubit_inputs = input.args.iter().any(|arg| matches!(arg, Argument::Register(_)))
         || block.as_ref().is_some_and(|block| !block.inputs.is_empty());
     let try_modular = mode == ApplyMode::Automatic && !program.has_dynamic_stack() && has_qubit_inputs;
     let mut circuit = Circuit::new(input.scratch_start);
     let fixed_stores = input.module.data.is_empty() || program.stores_have_definite_addresses();
     let mut memory = Memory::new(&input, fixed_stores);
-    let controls = match block {
-        Some(BlockParts { base, seed, inputs, extraction, controls }) => {
-            memory.seed(base, seed, inputs);
-            program.extract_at_return(extraction);
-            controls
-        }
-        None => Vec::new(),
-    };
+    if let Some(BlockParts { seed, inputs, extraction, .. }) = block {
+        memory.seed(seed, inputs);
+        program.extract_at_return(extraction);
+    }
     let mut status = match input.entry_fault {
         Some(fault) => Status::Faulted(fault),
         None => Status::Running(Point::entry(BlockId(0))),

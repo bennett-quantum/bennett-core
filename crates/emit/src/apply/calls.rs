@@ -7,7 +7,7 @@ use bennett_exec::frame_bytes;
 use bennett_ir::{Block, BlockId, Fault, FuncId, Function, Inst, Operand, Slot, Target, Terminator, Type};
 
 use super::bits::{Bit, Circuit, Word, ZERO, constant};
-use super::definite::{CallProofs, CallSite};
+use super::definite::{CallProofs, CallSite, EntryBytes};
 use super::memory::{AccessError, Memory};
 use super::selectors::Selector;
 use super::stack::{self, StackSlots};
@@ -56,11 +56,12 @@ pub(super) struct Program<'a> {
 }
 
 impl<'a> Program<'a> {
-    pub(super) fn check(input: &ApplyInput<'a>) -> Result<(Self, Vec<Word>), ApplyError> {
+    /// Plans the copies; `entry` is what the applied function's memory holds at entry, for its constants.
+    pub(super) fn check(input: &ApplyInput<'a>, entry: &EntryBytes<'_>) -> Result<(Self, Vec<Word>), ApplyError> {
         let source = input.module.function(input.callee);
         let args = arguments(input);
         let mut proofs = CallProofs::new(input.module, COPY_WORK_LIMIT);
-        let root = Frame::check(input.module, input.callee, args.iter().cloned().map(Some), &mut proofs)?;
+        let root = Frame::check(input.module, input.callee, args.iter().cloned().map(Some), &mut proofs, entry)?;
         let mut slots = root.initial(args);
         let mut program = Self {
             copies: vec![Copy {
@@ -166,7 +167,7 @@ impl<'a> Program<'a> {
         // Use the same facts as the caller's return query. They hold across
         // visits to the site and can include identities local to its block.
         let arguments = site.argument_facts.iter().cloned();
-        let frame = Frame::check(module, callee, arguments, proofs)?;
+        let frame = Frame::check(module, callee, arguments, proofs, &EntryBytes::default())?;
         let available_stack =
             parent.available_stack.and_then(|bytes| bytes.checked_sub(frame_bytes(function.slot_count())?));
         let caller = Some((at.next(), site.dst.map(|slot| parent.slot(slot))));

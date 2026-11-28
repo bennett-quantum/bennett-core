@@ -6,7 +6,7 @@ use bennett_exec::Wire;
 use bennett_ir::{BinOp, BlockId, CastOp, Function, Inst, Operand, Predicate, Slot, Target, Terminator, Width};
 
 use super::ApplyInput;
-use super::bits::{Bit, Checkpoint, Circuit, ONE, Word, ZERO, definite};
+use super::bits::{Bit, Checkpoint, Circuit, ONE, Word, ZERO, constant, definite};
 use super::calls::Program;
 use super::identity::same_word;
 use super::memory::Memory;
@@ -508,7 +508,7 @@ impl<'a> Candidate<'a> {
             empty_slots[shape.entry_condition] = vec![Bit::Constant(shape.true_if_zero)];
             let empty_point = program.jump(&mut empty_slots, entry, shape.empty);
             replay_exit(program, &mut empty_slots, empty_point, entry.copy, memory, probe_end, loop_budget)
-                .is_some_and(|result| definite(&result) == Some(initial) && result.len() == output_width)
+                .is_some_and(|result| same_word(&result, &constant(initial, output_width)))
         };
         if empty_possible && !zero_exit_matches {
             return None;

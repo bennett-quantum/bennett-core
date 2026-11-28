@@ -129,7 +129,7 @@ impl CopyResults {
             let frame = Frame::for_analysis(module, context.callee);
             let mut dependencies = Vec::new();
             let mut requested = HashSet::new();
-            let plan = Constants::solve(&frame, &context.arguments, |target, args| {
+            let plan = Constants::solve(&frame, &context.arguments, &super::EntryBytes::default(), |target, args| {
                 if !returns.can_return(target) {
                     return CallResult::Stops;
                 }
