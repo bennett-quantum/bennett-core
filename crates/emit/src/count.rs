@@ -281,6 +281,37 @@ pub fn seeded_bits(seed: u64) -> impl Iterator<Item = bool> {
     from_fn(move || Some(rng.random()))
 }
 
+/// A gate the counter accepts, counted but not yet recorded: the counts with it and its layer.
+#[derive(Clone, Copy)]
+struct CountedGate {
+    counts: Counts,
+    layer: u128,
+}
+
+impl<I> CountingDevice<I> {
+    /// Count `gate` without recording it, or the reason the counter refuses it; nothing changes either way.
+    fn count_gate(&self, gate: GateOp<&[Wire]>) -> Result<CountedGate, RunError> {
+        let wires = || std::iter::once(&gate.target).chain(gate.controls);
+        if !wires().all(|&wire| self.live.contains(wire)) {
+            return Err(RunError::Device("gate on an unallocated wire"));
+        }
+        let latest = wires().map(|&wire| self.live.layer(wire)).max().expect("gate has a target");
+        let layer = latest.checked_add(1).ok_or(RunError::Device("gate depth overflow"))?;
+        let mut counts = self.counts;
+        counts.gate(gate)?;
+        counts.depth = counts.depth.max(layer);
+        Ok(CountedGate { counts, layer })
+    }
+
+    /// Record a gate [`Self::count_gate`] accepted.
+    fn commit_gate(&mut self, gate: GateOp<&[Wire]>, counted: CountedGate) {
+        self.counts = counted.counts;
+        for wire in std::iter::once(&gate.target).chain(gate.controls) {
+            self.live.layers.insert(*wire, counted.layer);
+        }
+    }
+}
+
 impl<I: Iterator<Item = bool>> Device for CountingDevice<I> {
     fn allocate(&mut self, wires: Range<Wire>) -> Result<(), RunError> {
         self.live.allocate(wires);
@@ -289,17 +320,8 @@ impl<I: Iterator<Item = bool>> Device for CountingDevice<I> {
     }
 
     fn gate(&mut self, gate: GateOp<&[Wire]>) -> Result<(), RunError> {
-        let wires = || std::iter::once(&gate.target).chain(gate.controls);
-        if !wires().all(|&wire| self.live.contains(wire)) {
-            return Err(RunError::Device("gate on an unallocated wire"));
-        }
-        let latest = wires().map(|&wire| self.live.layer(wire)).max().expect("gate has a target");
-        let layer = latest.checked_add(1).ok_or(RunError::Device("gate depth overflow"))?;
-        self.counts.gate(gate)?;
-        for wire in wires() {
-            self.live.layers.insert(*wire, layer);
-        }
-        self.counts.depth = self.counts.depth.max(layer);
+        let counted = self.count_gate(gate)?;
+        self.commit_gate(gate, counted);
         Ok(())
     }
 
@@ -384,16 +406,21 @@ impl<D: Device> CountingAlongside<D> {
 }
 
 /// Every command is counted only once the device has carried it out, so a run that stops is counted up to
-/// where it stopped: a failed allocation adds no qubits, and a block that stops counts the gates before.
+/// where it stopped: a failed allocation adds no qubits, and a block that stops counts the gates before. A
+/// gate the counter refuses never reaches the device.
 impl<D: Device> Device for CountingAlongside<D> {
     fn allocate(&mut self, wires: Range<Wire>) -> Result<(), RunError> {
         self.device.allocate(wires.clone())?;
         self.counter.allocate(wires)
     }
 
+    /// A gate the counter refuses (one it cannot count, such as an X with three controls) is refused
+    /// before the device carries it out, so a refusal leaves the state as it was.
     fn gate(&mut self, gate: GateOp<&[Wire]>) -> Result<(), RunError> {
+        let counted = self.counter.count_gate(gate)?;
         self.device.gate(gate)?;
-        self.counter.gate(gate)
+        self.counter.commit_gate(gate, counted);
+        Ok(())
     }
 
     fn measure(&mut self, wire: Wire) -> Result<bool, RunError> {
@@ -478,6 +505,25 @@ mod tests {
         assert_eq!(alongside.counts().peak_qubits, 2);
         alongside.release_zero(0..2).expect("released");
         assert_eq!(alongside.counts().zero_released_qubits, 2);
+    }
+
+    /// A gate the counter refuses leaves the simulation's state as it was: an X with three controls, all
+    /// set, on a zero target is refused, the target still measures 0, and nothing more is counted.
+    #[test]
+    fn a_refused_gate_is_not_carried_out() {
+        let x =
+            |target, controls: &[Wire]| GateOp { kind: Gate::Fixed(FixedGate::X), target, controls: controls.to_vec() };
+        let mut alongside = CountingAlongside::new(bennett_exec::SimulatedDevice::new(0, None));
+        alongside.allocate(0..4).expect("four qubits");
+        for control in 0..3 {
+            alongside.gate(x(control, &[]).borrowed()).expect("a control set");
+        }
+        let before = alongside.counts();
+        let refused = alongside.gate(x(3, &[0, 1, 2]).borrowed());
+        assert_eq!(refused, Err(RunError::Device("gate needs control lowering")));
+        assert_eq!(alongside.counts(), before);
+        let bits: Vec<bool> = (0..4).map(|wire| alongside.measure(wire).expect("measured")).collect();
+        assert_eq!(bits, [true, true, true, false]);
     }
 
     #[test]

@@ -108,8 +108,9 @@ fn count_outcomes_need_the_counter() {
 const COHERENT: &str = "tests/fixtures/apply-block-coherent.bn";
 
 /// A replay of an OpenQASM file of the writer's statements: qubit declarations in order (qubit `i` of the
-/// whole file is bit `i` of a basis configuration), `reset` of a fresh register (a no-op from zero),
-/// comments, and gates x, h, s, t under any number of `ctrl @`.
+/// whole file is bit `i` of a basis configuration), `reset` of a register on the line after its declaration
+/// (a no-op from zero), comments, and gates x, h, s, t under any number of `ctrl @`. Any other reset sets
+/// qubits that may hold a value, which the writer never emits: the replay refuses the file.
 struct Replay {
     registers: Vec<(String, usize)>,
     state: BTreeMap<u128, Complex64>,
@@ -119,7 +120,7 @@ struct Replay {
 }
 
 impl Replay {
-    fn run(lines: &[&str]) -> Self {
+    fn run(lines: &[&str]) -> Result<Self, String> {
         let mut replay = Self {
             registers: Vec::new(),
             state: BTreeMap::from([(0, Complex64::new(1.0, 0.0))]),
@@ -127,23 +128,30 @@ impl Replay {
             peak: 0,
             depth: BTreeMap::new(),
         };
+        // The register declared on the line before, the only one a reset may name.
+        let mut fresh: Option<&str> = None;
         for &line in lines {
+            let declared = fresh.take();
             if line.is_empty() || line.starts_with("//") || line.starts_with("OPENQASM") || line.starts_with("include")
             {
                 continue;
             }
-            if line.starts_with("reset ") {
+            if let Some(register) = line.strip_prefix("reset ") {
+                if declared != Some(register.trim_end_matches(';')) {
+                    return Err(format!("a reset of a register that may hold a value: {line}"));
+                }
                 continue;
             }
             if let Some(declaration) = line.strip_prefix("qubit[") {
                 let (width, name) = declaration.trim_end_matches(';').split_once("] ").expect("a declaration");
                 replay.registers.push((name.to_owned(), width.parse().expect("a width")));
                 replay.peak = replay.registers.iter().map(|(_, width)| width).sum();
+                fresh = Some(name);
                 continue;
             }
             replay.gate(line);
         }
-        replay
+        Ok(replay)
     }
 
     fn qubit(&self, operand: &str) -> usize {
@@ -257,7 +265,7 @@ fn the_openqasm_file_replays_to_the_direct_evaluation() {
 
     let expected = direct_evaluation();
     assert_eq!(expected.len(), 4, "{expected:?}");
-    let replay = Replay::run(&lines);
+    let replay = Replay::run(&lines).expect("the writer's statements");
     assert_eq!(replay.registers.iter().map(|(_, width)| *width).take(3).collect::<Vec<_>>(), [2, 2, 5]);
     assert!(largest_difference(&replay.state, &expected) < 1e-12, "{:?}\n{expected:?}", replay.state);
     assert_eq!(replay.gates, [8, 8, 2], "{file}");
@@ -278,5 +286,12 @@ fn the_openqasm_file_replays_to_the_direct_evaluation() {
     let first = lines.iter().position(|line| !line.starts_with("qubit[") && writes_output(line)).expect("a gate on o");
     let mut mutated = lines.clone();
     mutated.remove(first);
-    assert!(largest_difference(&Replay::run(&mutated).state, &expected) > 0.1, "without {}", lines[first]);
+    let without = Replay::run(&mutated).expect("the writer's statements");
+    assert!(largest_difference(&without.state, &expected) > 0.1, "without {}", lines[first]);
+
+    // A reset of the output register after the gates would erase the result: the replay refuses it.
+    let reset = format!("reset {output_register};");
+    let mut erased = lines.clone();
+    erased.push(&reset);
+    assert!(Replay::run(&erased).is_err(), "with {reset} appended");
 }

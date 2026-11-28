@@ -1781,10 +1781,11 @@ The budgets measured on the device, at `-O0` and `-O2`: `negate` 17 and 17 steps
 
 **Their counts.** The result builds also run on the counter with every `apply` compiled by the gate emitter. Each
 program measures its fault register after every `apply` (`bq_faults_check`); with the counter's default synthetic
-bits that measurement can read a nonzero code, and then the program ends there, after its first `apply` and
-before any result (at seed 0 each program ends at its first check, returning 4, after 8 gates for the thesis
-program, 575 for Grover and 5,758 for Shor at `-O0`; whether and where the synthetic bits stop a program depends on
-the seed), so the test counts alongside a simulation (`--count-outcomes simulated`, `CountingAlongside`), whose outcomes are
+bits that measurement can read a nonzero code, and then the program ends at that check, returning 4, after
+the `apply` before it and whatever the program printed until then. At seed 0 each program ends at its first
+check, before any result, after 8 gates for the thesis program, 575 for Grover and 5,758 for Shor at `-O0`; at
+seed 7 the thesis program prints its first shot and ends at its second check, after 16 gates. Whether and where
+the synthetic bits stop a program depends on the seed, so the test counts alongside a simulation (`--count-outcomes simulated`, `CountingAlongside`), whose outcomes are
 the state's: each program runs to its end with the output checks of the simulator's runs, and the test asserts
 the counts below. Measured, the same at `-O0` and `-O2` with every seed but where named:
 
