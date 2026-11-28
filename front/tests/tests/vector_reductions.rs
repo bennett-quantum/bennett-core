@@ -129,3 +129,45 @@ fn fmaximum_and_fminimum_give_the_native_results() {
         }
     }
 }
+
+/// A floating-point runtime given with `--float-runtime` whose `__nesf2` uses a four-lane integer reduction: the
+/// front expands the reductions the runtime brings, and `a != b` gives the native result.
+#[test]
+fn a_runtimes_own_reductions_are_expanded() {
+    let runtime = out_dir().join("vector_reductions_runtime.ll");
+    let compiled = Command::new(clang())
+        .args(["-O2", "-S", "-emit-llvm"])
+        .arg(c_dir().join("vector_reductions_runtime.c"))
+        .arg("-o")
+        .arg(&runtime)
+        .output()
+        .unwrap_or_else(|e| panic!("clang: {e}"));
+    assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
+    let text = std::fs::read_to_string(&runtime).unwrap_or_else(|e| panic!("{runtime:?}: {e}"));
+    assert!(text.contains("call i32 @llvm.vector.reduce.add.v4i32("), "the runtime has no reduction");
+    // 1 and 2, 1 and 1, a NaN twice, +0 and -0, 1.5 and -1.5.
+    let pairs: [[u64; 2]; 5] = [
+        [0x3f80_0000, 0x4000_0000],
+        [0x3f80_0000, 0x3f80_0000],
+        [0x7fc0_0000, 0x7fc0_0000],
+        [0, 0x8000_0000],
+        [0x3fc0_0000, 0xbfc0_0000],
+    ];
+    let source = c_dir().join("vector_reductions_caller.c");
+    let executable = native_build(&source, "vector_reductions_caller", &["-DNATIVE"]);
+    let args: Vec<String> = pairs.iter().flatten().map(u64::to_string).collect();
+    let output = Command::new(&executable).args(&args).output().unwrap_or_else(|e| panic!("{executable:?}: {e}"));
+    assert!(output.status.success(), "the native build failed: {output:?}");
+    let native: Vec<u128> =
+        String::from_utf8_lossy(&output.stdout).lines().map(|l| l.parse().expect("a number")).collect();
+    assert_eq!(native, [1, 0, 1, 0, 1]);
+    let runtime = runtime.to_str().expect("a UTF-8 path");
+    for (level, flags) in [("O0", CLANG_FLAGS), ("O2", VECTORISED_O2)] {
+        let name = format!("vector_reductions_caller.{level}");
+        let module = lower(&source, &name, flags, &["--float-runtime", runtime]);
+        for (pair, &expected) in pairs.iter().zip(&native) {
+            let outcome = run(&module, "entry", pair, 0);
+            assert_eq!(outcome, Outcome::Returned(Some(expected)), "{name}: entry{pair:x?}");
+        }
+    }
+}

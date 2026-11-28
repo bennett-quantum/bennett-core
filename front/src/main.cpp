@@ -161,6 +161,9 @@ int main(int argc, char **argv) {
   bool softFloat = bennett::lowerFloatOperations(
       *module, floatRuntime.empty() ? besideFront(argv[0], "float-runtime.bc") : floatRuntime);
   verify(*module, "after lowering floating-point operations");
+  // Again, for what the floating-point runtime brought (`--float-runtime` takes any bitcode).
+  bennett::expandReductions(*module);
+  verify(*module, "after expanding the runtime's vector reductions");
   // A module of the handle interface skips the old layer's classification (HandleProgram.h).
   bool classifies = bennett::runsQubitClassification(*module, inputMarked);
   if (reportClassification) {

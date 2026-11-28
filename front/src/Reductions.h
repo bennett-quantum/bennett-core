@@ -23,6 +23,11 @@ namespace bennett {
 //   fminimum: `maximum`, `minimum` (a NaN propagates); each with the call's fast-math flags, which the
 //   floating-point lowering then gives its own composition.
 // A reduction over a vector of scalable length is refused by name (no target of the front makes one).
+//
+// bennett-front runs it twice: before the floating-point lowering, on the program and the complex helpers linked
+// into it, and again after, on what the floating-point runtime brought (`--float-runtime` takes any bitcode). A
+// floating-point reduction there would become floating-point operations after the lowering, which the front then
+// refuses by name ("after rewriting floating-point values as integers").
 void expandReductions(llvm::Module &module);
 
 } // namespace bennett

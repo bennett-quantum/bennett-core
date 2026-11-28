@@ -211,7 +211,8 @@ uint64_t entry(uint64_t seed, uint64_t count) {
   h = mix(h, f32_4(fv));
   h = mix(h, f64_5(dv));
   h = mix(h, f64_7(dv));
-  uint32_t k = n < 24 ? n : 24; // products of at most 24 factors of at most 9/2 stay exact in double
+  // A product of at most 16 factors k/2 with |k| <= 9 is exact in double in every order (9^16 < 2^53).
+  uint32_t k = n < 16 ? n : 16;
   h = mix(h, bits_of(sum_floats(floats, n)));
   h = mix(h, bits_of(product_doubles(doubles, k)));
   h = mix(h, bits_of(sum_floats_reassociated(floats, n)));
