@@ -1661,10 +1661,11 @@ the classification's sources of a dependence on a qubit, so `bennett-front` skip
 before; the check against mixing the two interfaces runs first, on the module as read. `--report-classification`
 says on standard error which way the front went. Measured on Grover over SQLite (the example linked with the
 amalgamation and musl at `-O0`, 5.8 MiB of bitcode, the same input both times): the front took 382 s wall and
-367 MiB peak resident memory with the classification, and 63 s and 230 MiB without; a CPU profile that sampled
-about four seconds of the first run had its hottest stack in the classification's alias analysis. The two device
-programs differ only where the optimiser kept one more 4-byte constant table. The old layer's later analyses find
-no marker call in such a program and leave it to the ordinary writer. Tests:
+367 MiB peak resident memory with the classification, and 63 s and 230 MiB without. A separate run of the front
+with the classification, in an earlier link of the same example and amalgamation that was stopped before it
+finished, was sampled by a CPU profile for about four seconds; its hottest stack was in the classification's alias
+analysis. The two device programs differ only where the optimiser kept one more 4-byte constant table. The old
+layer's later analyses find no marker call in such a program and leave it to the ordinary writer. Tests:
 `front/tests/tests/handles_classification.rs` (a handle program from `bennett-cc` skips the classification; a
 marker program from `bennett-cc` is still classified; a marked floating-point runtime does not let an unmarked
 input skip it; a program linked from a marker unit and a handle unit is refused by name).
