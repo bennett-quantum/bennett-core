@@ -913,6 +913,74 @@ fn invalid_llvm_ir_is_refused_by_name() {
     assert_refused(&front_of(&path, "handles_invalid_ir"), REFUSED, "the input is not valid LLVM IR", "bennett-front");
 }
 
+#[test]
+fn the_driver_rejects_a_value_that_does_not_dominate_its_use() {
+    let name = "handles_ir_dominance";
+    let unit = write_text(
+        "define i32 @main(i1 %take_left) {
+entry:
+  br i1 %take_left, label %left, label %join
+left:
+  %value = add i32 7, 8
+  br label %join
+join:
+  ret i32 %value
+}
+",
+        name,
+    );
+    let (result, compiled) = driver_on(&unit, name, CLANG_FLAGS);
+    assert_refused(&result, REFUSED, "LLVM's verifier rejects it", name);
+    assert!(stderr(&result).contains("Instruction does not dominate all uses"), "{}", stderr(&result));
+    assert!(!compiled.exists(), "{name}");
+}
+
+#[test]
+fn the_driver_rejects_an_optimizer_change_to_a_primitive_signature() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let name = "handles_optimizer_changed_signature";
+    let source = write_unit(name, "int main(void) { __bennett_effect('A'); return 7; }");
+    // The optimizer's output is well-formed, including a call that matches its declaration.
+    // Only the declaration's comparison with the input can detect the changed return type.
+    let optimized = write_text(
+        "declare i64 @__bennett_effect(i8)
+define i32 @main() {
+  %written = call i64 @__bennett_effect(i8 65)
+  ret i32 7
+}
+",
+        name,
+    );
+    let real_clang = clang();
+    let real_clang = path_text(&real_clang).replace('\'', "'\"'\"'");
+    let wrapper = write_file(
+        name,
+        &format!(
+            r#"#!/bin/sh
+case " $* " in
+  *" -x ir "*)
+    for last do :; done
+    exec cp "$BENNETT_TEST_OPTIMIZED_MODULE" "$last"
+    ;;
+  *) exec '{real_clang}' "$@" ;;
+esac
+"#,
+        ),
+    );
+    let mut permissions = std::fs::metadata(&wrapper).expect("wrapper metadata").permissions();
+    permissions.set_mode(0o700);
+    std::fs::set_permissions(&wrapper, permissions).expect("make the wrapper executable");
+    let (result, compiled) = driver_with(
+        &source,
+        name,
+        CLANG_FLAGS,
+        &[("CLANG", path_text(&wrapper)), ("BENNETT_TEST_OPTIMIZED_MODULE", path_text(&optimized))],
+    );
+    assert_refused(&result, REFUSED, "the optimiser changed the declaration of the primitive @__bennett_effect", name);
+    assert!(!compiled.exists(), "{name}");
+}
+
 /// Review findings F2 and G1 of the earlier step: no macro of the user's reaches the baseline, and the declarations
 /// file is written only with keywords, reserved names and the primitives' names in parentheses. A unit that uses
 /// only the declarations file passes and runs with macros of every ordinary name the baseline or the declarations

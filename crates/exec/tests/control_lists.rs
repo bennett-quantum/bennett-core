@@ -192,9 +192,11 @@ fn forward_then_reverse_restores_each_earlier_state() {
         let args = Args::new(code).values();
         let mut executor = executor(&module, "main", &args, Options { reversible: true, ..bounded() });
         let mut before = vec![executor.snapshot()];
-        while executor.step().is_none() {
+        for _ in 0..=BEFORE {
+            assert_eq!(executor.step(), None, "{code}");
             before.push(executor.snapshot());
         }
+        assert_eq!(executor.step(), Some(Outcome::Returned(None)), "{code}");
         assert_eq!(executor.outcome(), Some(Outcome::Returned(None)), "{code}");
         while let Some(expected) = before.pop() {
             assert!(executor.step_back().expect("reversible"), "{code}");

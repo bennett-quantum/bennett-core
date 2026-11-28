@@ -4,7 +4,7 @@
 //! table, so at `-O2` every program that reads a fault name has one; before the lowering `bennett-front` stopped at it
 //! ("not handled yet: the intrinsic @llvm.load.relative.i64").
 use bennett_exec::{Executor, Outcome};
-use bennett_front_tests::{CLANG_FLAGS, CLANG_O2_FLAGS, entry, front, options, out_dir, write_c};
+use bennett_front_tests::{CLANG_FLAGS, CLANG_O2_FLAGS, entry, front, lower, options, out_dir, run, write_c};
 use std::process::Command;
 
 /// The names `bq_fault_name` gives the codes 0 to 25 (`front/include/bq.h`).
@@ -83,5 +83,38 @@ fn a_table_of_string_pointers_is_read_at_every_level() {
             assert_eq!(outcome, Outcome::Returned(Some(expected.len() as u128)), "{name} code {code}");
             assert_eq!(executor.tape(), expected.as_bytes(), "{name} code {code}");
         }
+    }
+}
+
+#[test]
+fn a_relative_load_reads_all_32_bits_of_the_signed_displacement() {
+    let name = "relative_load_wide_displacement";
+    let source = out_dir().join(format!("{name}.ll"));
+    // The base is within the array, so both targets are within the same allocation.
+    // The actual table entry is at base + 4 and is written with a run-time displacement.
+    std::fs::write(
+        &source,
+        "target triple = \"x86_64-unknown-linux-gnu\"
+declare ptr @llvm.load.relative.i64(ptr, i64)
+define i64 @main(i32 %displacement) {
+entry:
+  %storage = alloca [65000 x i8], align 4
+  %base = getelementptr i8, ptr %storage, i64 24576
+  %table_entry = getelementptr i8, ptr %base, i64 4
+  store volatile i32 %displacement, ptr %table_entry, align 4
+  %target = call ptr @llvm.load.relative.i64(ptr %base, i64 4)
+  %target_word = ptrtoint ptr %target to i64
+  %base_word = ptrtoint ptr %base to i64
+  %distance = sub i64 %target_word, %base_word
+  ret i64 %distance
+}
+",
+    )
+    .expect("write IR");
+    let module = lower(&source, name, CLANG_FLAGS, &[]);
+    for displacement in [-24576_i32, 40003] {
+        let argument = u64::from(displacement as u32);
+        let expected = u128::from(i64::from(displacement) as u64);
+        assert_eq!(run(&module, "main", &[argument], 0), Outcome::Returned(Some(expected)), "{displacement}");
     }
 }

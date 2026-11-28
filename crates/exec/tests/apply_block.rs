@@ -150,6 +150,46 @@ fn a_fault_is_a_value_in_the_fault_register_never_a_stop() {
     assert!(faulted, "some seed measured x = 0");
 }
 
+#[test]
+fn a_controlled_fault_xors_only_the_low_five_bits_and_keeps_its_weight() {
+    let module = common::load(
+        "memory 256
+applied func @fail(i64 %b) {
+entry:
+    fault bad_argument
+}
+func @main() -> i64 {
+entry:
+    %control = qalloc i64 1
+    %fault = qalloc i64 6
+    store i64 %control, 16
+    h %control[0]
+    x %fault[3]
+    x %fault[5]
+    apply 1 budget 1, fault %fault, image(0, 1), fields(0, 0), ctrl list(16, 1)
+    %c = measure i64 %control[0, 1]
+    %f = measure i64 %fault[0, 6]
+    %high = shl i64 %c, 6
+    %result = or i64 %high, %f
+    ret %result
+}",
+    );
+    let mut both = [false; 2];
+    for seed in 0..12 {
+        let (outcome, executor) = run(&module, "main", &[], Options { seed, ..bounded() });
+        match outcome {
+            Outcome::Returned(Some(40)) => both[0] = true,
+            Outcome::Returned(Some(112)) => both[1] = true, // 64 | (40 ^ 24)
+            other => panic!("seed {seed}: {other:?}"),
+        }
+        let stats = executor.stats();
+        assert_eq!(stats.region_faults, 1);
+        assert!((stats.region_fault_weight - 0.5).abs() < common::TOLERANCE);
+        assert!((stats.region_fault_max_weight - 0.5).abs() < common::TOLERANCE);
+    }
+    assert_eq!(both, [true, true]);
+}
+
 /// With a control in (|0⟩ + |1⟩)/√2 the out field changes only where it is 1.
 #[test]
 fn a_control_list_limits_the_apply_to_its_configurations() {
@@ -282,6 +322,11 @@ fn the_checks_run_in_the_interfaces_order() {
             Fault::BadArgument,
         ),
         (
+            "apply %fa budget 100, fault %e, image(0, 0), fields(0, 0), ctrl list(0, 0)".to_owned(),
+            list.to_owned(),
+            Fault::BadArgument,
+        ),
+        (
             "apply %fa budget 100, fault %e, image(0, 1025), fields(64, 2), ctrl list(256, %n)".to_owned(),
             list.to_owned(),
             Fault::BadArgument,
@@ -383,6 +428,79 @@ fn the_step_report_counts_each_input_once() {
         (report.position, report.budget, report.inputs, report.largest, report.at_budget),
         (1, 100, 8, Some(9), 0)
     );
+}
+
+#[test]
+fn emitted_execution_refuses_block_apply_at_the_instruction() {
+    use bennett_exec::{ApplyInput, GateBlock, RunError};
+
+    let module = common::load(&program(APPLY, AFFINE));
+    let mut executor = executor(&module, "main", &[0], bounded());
+    let mut compiler = |_: ApplyInput<'_>| -> Result<GateBlock, RunError> {
+        panic!("the register-apply compiler cannot compile a block apply")
+    };
+    let outcome = executor.run_emitted(&mut compiler);
+    assert_eq!(
+        outcome,
+        Outcome::Stopped(RunError::Device(
+            "apply to a block is evaluated by the simulator only: it is not compiled to gates yet"
+        ))
+    );
+    assert_eq!(executor.stats().steps, 9, "all steps before the apply ran");
+}
+
+#[test]
+fn replaying_a_reversed_block_apply_uses_its_original_position() {
+    let module = common::load(&program(APPLY, AFFINE));
+    let mut executor = executor(&module, "main", &[0], Options { reversible: true, ..bounded() });
+    executor.keep_apply_reports();
+    while executor.apply_reports().is_empty() {
+        assert_eq!(executor.step(), None);
+    }
+    assert!(executor.step_back().expect("reversible"));
+    assert_eq!(executor.apply_reports().len(), 1, "undo adds no report");
+    assert_eq!(executor.step(), None);
+    let [first, replay] = executor.apply_reports() else { panic!("one report per forward execution") };
+    assert_eq!(first.position, 1);
+    assert_eq!(replay, first);
+}
+
+#[test]
+fn only_the_chosen_block_range_must_be_free_of_qubit_bytes() {
+    let module = common::load(
+        "memory 512
+data 64 = i64 1, i64 0, i64 16, i64 2, i64 2
+applied func @address(i64 %b) {
+entry:
+    %out = add i64 %b, 2
+    %address = trunc i64 %b to i16
+    store i16 %address, %out
+    ret
+}
+func @main(i1 %within_block) -> i64 {
+entry:
+    %out = qalloc i64 16
+    %fault = qalloc i64 5
+    %live = alloca 8
+    %last_base = sub i64 %live, 4
+    %aligned = and i64 %last_base, -16
+    %cell = select i64 %within_block, %aligned, %live
+    h [%cell:0]
+    apply 1 budget 4, fault %fault, image(0, 4), fields(64, 1), ctrl list(0, 0)
+    %code = measure i64 %fault[0, 5]
+    %reported = measure i64 %out[0, 16]
+    %expected = select i64 %within_block, 0, %aligned
+    %different = xor i64 %reported, %expected
+    %delta = shl i64 %different, 5
+    %result = or i64 %delta, %code
+    ret %result
+}",
+    );
+    for (within_block, code) in [(0, 0), (1, Fault::OutOfMemory.code())] {
+        let (outcome, executor) = run(&module, "main", &[within_block], bounded());
+        assert_eq!(outcome, Outcome::Returned(Some(u128::from(code))), "within_block = {within_block}");
+        assert_eq!(executor.stats().memory_qubit_bytes, 1);
+    }
 }
 
 #[test]

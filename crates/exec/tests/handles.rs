@@ -311,12 +311,32 @@ entry:
     let width = u64::from(u32::MAX);
     let mut device = Wires::default();
     let entry = module.function_named("main").expect("entry");
-    let run = Executor::run_on(&module, entry, &[width], None, &mut device).expect("starts");
+    let run = Executor::run_on(&module, entry, &[width], Some(5), &mut device).expect("starts");
     assert_eq!(run.outcome, Outcome::Returned(None));
     assert_eq!(device.allocated.len(), 1);
     let wires = &device.allocated[0];
     assert_eq!(wires.end - wires.start, width);
     assert_eq!(device.targets, [wires.end - 1]);
+}
+
+#[test]
+fn the_external_device_budget_stops_before_the_next_gate() {
+    let module = common::load(
+        "memory 64
+func @main(i64 %w) {
+entry:
+    %h = qalloc i64 %w
+    x %h[0]
+    ret
+}",
+    );
+    let mut device = Wires::default();
+    let entry = common::entry(&module, "main");
+    let run = Executor::run_on(&module, entry, &[2], Some(1), &mut device).expect("starts");
+    assert_eq!(run.outcome, Outcome::Faulted(Fault::Budget));
+    assert_eq!(run.steps, 1);
+    assert_eq!(device.allocated.len(), 1);
+    assert!(device.targets.is_empty());
 }
 
 /// A hexadecimal position names the same qubit after a named handle as after a constant one.

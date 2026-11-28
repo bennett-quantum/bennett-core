@@ -35,6 +35,7 @@ static void inc(void *p) { uint8_t *b = p; b[1] = (uint8_t)(b[0] + 1); }
 static void inc_int(int *p) { uint8_t *b = (uint8_t *)p; b[1] = (uint8_t)(b[0] + 1); }
 static int64_t not_target(int64_t a) { return a; }
 static void plain(uint64_t a) { (void)a; }
+static void two_parameters(void *first, void *second) { (void)first; (void)second; }
 static void quantum(void *p) { (void)p; bq_free(R(1)); }
 static void bad_kind(void *p) { (void)p; bq_gate(0, R(99), 0, FAR, 1); }
 static void stop(void *p) { (void)p; __bennett_bad_argument(); }
@@ -262,6 +263,7 @@ fn cases() -> Vec<(&'static str, String, Expect)> {
         ("apply_not_a_function", "SETUP; bq_apply(P((bq_fn *)(uintptr_t)12345), V(1), H(R(9)), P(FAR), V(0), P(FAR), V(1), P(FAR), V(1)); return 0;".into(), F(Fault::BadIndirect)),
         ("apply_other_signature", "SETUP; return APPLY_CODE((bq_fn *)not_target, 100);".into(), F(Fault::BadIndirect)),
         ("apply_integer_parameter", "SETUP; return APPLY_CODE((bq_fn *)plain, 100);".into(), F(Fault::BadIndirect)),
+        ("apply_two_parameters", "SETUP; return APPLY_CODE((bq_fn *)two_parameters, 100);".into(), F(Fault::BadIndirect)),
         ("apply_primitive", "SETUP; return APPLY_CODE((bq_fn *)bq_free, 100);".into(), F(Fault::BadIndirect)),
         ("apply_fault_handle", "SETUP; bq_apply(P(inc), V(1), H(R(9)), P(FAR), V(0), P(FAR), V(1), P(FAR), V(1)); return 0;".into(), F(Fault::DanglingRegister)),
         (
