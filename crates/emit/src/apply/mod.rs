@@ -238,6 +238,21 @@ pub fn compile_block_apply_with(input: BlockApplyInput<'_>, mode: ApplyMode) -> 
         .chain(input.controls.iter().map(|&wire| wire..wire + 1))
         .collect();
     let wires = Layout::ordered(&ordered, merged, input.scratch_start);
+    // A failed placement or setup, then a budget of no steps, gives its code on every input before any
+    // instruction of the applied function: nothing of it is planned, and no in field's bits are built.
+    if let Some(code) = input.entry_fault.or((input.budget == 0).then_some(Fault::Budget)) {
+        let controls = block::controls(&input, &wires);
+        let mut circuit = Circuit::new(wires.scratch_start());
+        let fault = wires.local(input.fault.clone());
+        Copies { returned: Vec::new(), faulted: vec![(ONE, code)] }.write(&mut circuit, 0..out_bits, fault, &controls);
+        return Ok(CompiledApply {
+            block: wires.finish(circuit, 0, &input.module.function(input.callee).name)?,
+            definite_steps: 0,
+            construction: Construction::Definite,
+            reason: "control stays definite",
+            memory: MemoryCounts::default(),
+        });
+    }
     let (parts, entry) = block::parts(&input, &wires);
     let args = [Argument::Value(u128::from(input.base))];
     let local = ApplyInput {
@@ -266,26 +281,6 @@ fn compile_local(
     entry: &EntryBytes<'_>,
 ) -> Result<CompiledApply, ApplyError> {
     let controls = block.as_ref().map_or_else(Vec::new, |block| block.controls.clone());
-    // For an apply to a block, a failed placement or setup, then a budget of no steps, gives its code on every
-    // input before any instruction of the applied function: nothing of it is planned. (The register form
-    // keeps its order: a refused call is refused whatever the budget.)
-    let known = input.entry_fault.or((input.budget == 0).then_some(Fault::Budget)).filter(|_| block.is_some());
-    if let Some(fault) = known {
-        let mut circuit = Circuit::new(input.scratch_start);
-        Copies { returned: Vec::new(), faulted: vec![(ONE, fault)] }.write(
-            &mut circuit,
-            input.out.clone(),
-            input.fault.clone(),
-            &controls,
-        );
-        return Ok(CompiledApply {
-            block: wires.finish(circuit, 0, &input.module.function(input.callee).name)?,
-            definite_steps: 0,
-            construction: Construction::Definite,
-            reason: "control stays definite",
-            memory: MemoryCounts::default(),
-        });
-    }
     let (mut program, mut slots) = Program::check(&input, entry)?;
     let has_qubit_inputs = input.args.iter().any(|arg| matches!(arg, Argument::Register(_)))
         || block.as_ref().is_some_and(|block| !block.inputs.is_empty());

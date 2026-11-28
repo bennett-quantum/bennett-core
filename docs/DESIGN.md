@@ -1132,6 +1132,8 @@ in the address proofs as argument registers do. A load in the applied function's
 or call (the block not entered again) reads the memory at entry, so the call planner's constants take the
 image's bytes outside the in fields: a function pointer in the image, as the library's scalar forms pass the
 function they apply (`bq_w1` in `front/include/bq.h`), is one call, not a copy of every function of its type.
+The analysis keeps no other memory facts: a load after a jump, a store or a call is unknown to the planner
+(a debt in "Not yet").
 Words wider than 128 bits (out fields can be) are compared bit by bit, never as integers. Shor for 15's
 `modexp` of `examples/handles/shor.c`, written as a device program (the block `{base, modulus, exponent,
 residue}`, the fixture's `powmod`), compiles at its measured budget of 100 steps to the register form's
@@ -3153,6 +3155,13 @@ Refused by name or not yet excluded around the classification of "What LLVM's pa
 
 The handle interface's front end ("The declaration check" above; the old layer stays as it is):
 
+- **The call planner knows the image's bytes only in the applied function's entry block**, before its first
+  jump, store or call. A function pointer loaded from the image after an unconditional jump, or after a store to
+  another byte, is unknown to the planner, which then plans every function of its type and refuses the `apply`
+  by name if one of them cannot be copied (witness: `a_pointer_loaded_after_a_jump_is_refused_by_name` in
+  `crates/emit/tests/block_apply.rs`, with a recursive function of the pointer's type beside it, "recursive call
+  frames"; the simulator gives 7). Route: memory facts in the constant analysis along control flow, the image's
+  known bytes carried across edges, met at joins and removed by any store or call that may change them.
 - **Only the simulator's direct evaluation runs a translated `bq_apply` from the CLI.** The gate emitter
   compiles the device's `apply` to a block, but the CLI's counter, OpenQASM writer and `--apply-circuit` refuse
   it by name. Route: the rest of D17, the CLI on the emitter's compiler for both forms (`docs/HANDLES.md`,

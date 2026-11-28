@@ -80,10 +80,15 @@ pub(super) fn parts<'a>(input: &BlockApplyInput<'a>, wires: &Layout) -> (BlockPa
         }
     }
     let extraction = input.outs.iter().map(|field: &BlockField| (field.address, width(field))).collect();
-    let controls = input.controls.iter().map(|&wire| Bit::input(wires.local(wire..wire + 1).start)).collect();
+    let controls = controls(input, wires);
     let fields = input.ins.iter().map(|field| field.address..field.address + field.bytes()).collect();
     let entry = EntryBytes::new(input.memory, input.base..input.base + input.size, fields);
     (BlockParts { seed, inputs, extraction, controls }, entry)
+}
+
+/// The control qubits in local wires.
+pub(super) fn controls(input: &BlockApplyInput<'_>, wires: &Layout) -> Vec<Bit> {
+    input.controls.iter().map(|&wire| Bit::input(wires.local(wire..wire + 1).start)).collect()
 }
 
 fn width(field: &BlockField) -> usize {

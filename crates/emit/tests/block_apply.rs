@@ -462,10 +462,11 @@ const WIDE: &str = "    %lo = load i64 %b
 fn fields_wider_than_64_qubits_and_partial_bytes() {
     let mut image = vec![0u8; 56];
     image[16..25].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8, 0x81]);
-    // Every one of the 72 input positions on its own, with the out qubit of the same position, a qubit of
-    // the small field and a fault qubit in superposition.
+    // Every one of the 72 input positions on its own, with a qubit of the small out field and a fault qubit in
+    // superposition. The wide out field starts at 0: on the configuration where the input qubit is 1, its out
+    // qubit must turn to 1 (an out qubit in an equal superposition would hide a missing flip).
     for bit in 0..72 {
-        let hadamards = [(1, bit), (2, bit), (3, bit % 3), (4, bit % 5)];
+        let hadamards = [(1, bit), (3, bit % 3), (4, bit % 5)];
         let case = Case {
             registers: &[72, 72, 3],
             hadamards: &hadamards,
@@ -774,6 +775,67 @@ func @recursive(i64 %a) -> i64 {\nentry:\n    %n = call @recursive(%a)\n    ret 
     }
 }
 
+/// A function pointer loaded after a jump is not one the planner knows (the entry-block rule covers loads before
+/// any jump, store or call): with a recursive function of the pointer's type beside it, the apply is refused by
+/// name, not compiled wrongly. A debt in `docs/DESIGN.md`, "Not yet".
+#[test]
+fn a_pointer_loaded_after_a_jump_is_refused_by_name() {
+    let identity = load(
+        &Case {
+            registers: &[8],
+            hadamards: &[],
+            image: &[0; 9],
+            fields: &[(1, 0, 8, 8, OUT)],
+            controls: &[],
+            body: "    ret",
+            helpers: "func @identity(i64 %a) -> i64 {\nentry:\n    ret %a\n}",
+            budget: 12,
+            memory: 4096,
+        }
+        .text(),
+    )
+    .expect("module")
+    .function_named("identity")
+    .expect("identity")
+    .address();
+    let mut image = vec![0u8; 9];
+    image[..8].copy_from_slice(&identity.to_le_bytes());
+    let helpers = "func @identity(i64 %a) -> i64 {\nentry:\n    ret %a\n}
+func @recursive(i64 %a) -> i64 {\nentry:\n    %n = call @recursive(%a)\n    ret %n\n}";
+    let load_and_call = "    %p = load i64 %b
+    %v = call_indirect fn(i64) -> i64 %p(i64 7)
+    %o = add i64 %b, 8
+    %byte = trunc i64 %v to i8
+    store i8 %byte, %o
+    ret";
+    for (prefix, planned) in [("", true), ("    br read\nread:\n", false)] {
+        let body = format!("{prefix}{load_and_call}");
+        let case = Case {
+            registers: &[8],
+            hadamards: &[],
+            image: &image,
+            fields: &[(1, 0, 8, 8, OUT)],
+            controls: &[],
+            body: &body,
+            helpers,
+            budget: 12,
+            memory: 4096,
+        };
+        let module = case.module();
+        let (expected, before, _) = direct(&module);
+        assert_eq!(before.quantum.amplitudes[0].0[0], 7, "{prefix:?}");
+        for mode in MODES {
+            let (actual, after, _) = emitted(&module, mode);
+            if planned {
+                assert_eq!(actual, expected, "{mode:?}");
+                assert_eq!(after.quantum.amplitudes, before.quantum.amplitudes, "{mode:?}");
+            } else {
+                assert!(format!("{actual:?}").contains("recursive call frames"), "{mode:?}: {actual:?}");
+            }
+        }
+    }
+}
+
 /// The compiler's own interface checks: an unmarked function, and a control wire with no successor, are
 /// refused by name, not compiled or a panic.
 #[test]
@@ -807,6 +869,43 @@ fn the_compiler_refuses_an_unmarked_target_and_a_control_at_the_last_wire() {
 
 #[path = "support/address_limit.rs"]
 mod address_limit;
+
+/// A result known before any step (a budget of 0, a failed setup) builds nothing for the in fields: with one
+/// in field over every bit of a 512 KiB block, 4,194,304 qubits, the circuit is the code's X gates alone, under
+/// the 192 MiB limit (once, every input qubit took a symbolic bit and a wire number first).
+#[test]
+fn a_known_result_builds_nothing_for_a_wide_input() {
+    address_limit::under_address_limit("a_known_result_builds_nothing_for_a_wide_input", || {
+        use bennett_emit::{ApplyMemory, BlockApplyInput, BlockField, compile_block_apply};
+        let module = load("memory 524288\napplied func @f(i64 %b) {\nentry:\n    ret\n}\n").expect("module");
+        let bytes = vec![0; 524_288];
+        let held = Default::default();
+        let bits = 8 * bytes.len() as u64;
+        let fields = [BlockField { wires: 0..bits, address: 0 }];
+        for (budget, entry_fault, code) in
+            [(0, None, Fault::Budget), (5, Some(Fault::StackOverflow), Fault::StackOverflow)]
+        {
+            let input = BlockApplyInput {
+                module: &module,
+                callee: module.function_named("f").expect("f"),
+                base: 0,
+                size: bytes.len() as u64,
+                ins: &fields,
+                outs: &[],
+                controls: &[],
+                fault: bits..bits + 5,
+                budget,
+                entry_fault,
+                stack_available: 0,
+                memory: ApplyMemory::new(&bytes, &held),
+                scratch_start: bits + 5,
+            };
+            let circuit = compile_block_apply(input).expect("compiled");
+            // The scratch lifetime around one X per set bit of the code.
+            assert_eq!(circuit.block.ops().len(), 2 + code.code().count_ones() as usize, "{code:?}");
+        }
+    });
+}
 
 /// A block of 512 KiB that the function never reads costs no host memory per byte: the image stays in the
 /// device's memory and only the in fields' bytes become symbolic (once, every byte of the image took eight
