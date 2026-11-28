@@ -217,6 +217,32 @@ impl Circuit {
         }
     }
 
+    /// Emits `emit` with the AND of `bits`, computed into fresh wires that are cleared again afterwards, so
+    /// the conjunction leaves no scratch behind wherever it is used. Constant operands take no wires: with
+    /// one symbolic operand, or none, no gate is added.
+    pub(super) fn under_all(&mut self, bits: &[Bit], emit: impl FnOnce(&mut Self, Bit)) {
+        let mut computed = Vec::new();
+        let mut all = ONE;
+        for &bit in bits {
+            all = if all.is_zero() || bit.is_zero() {
+                ZERO
+            } else if all.is_one() || all.same_value(bit) {
+                bit
+            } else if bit.is_one() {
+                all
+            } else {
+                let wire = self.fresh();
+                self.xor_into(wire, all, bit);
+                computed.push((wire, all, bit));
+                self.value(wire)
+            };
+        }
+        emit(self, all);
+        for (wire, left, right) in computed.into_iter().rev() {
+            self.xor_into(wire, left, right);
+        }
+    }
+
     pub(super) fn copy(&mut self, target: Range<Wire>, word: &[Bit], enabled: Bit) {
         for (wire, &bit) in target.zip(word) {
             self.xor_into(wire, bit, enabled);

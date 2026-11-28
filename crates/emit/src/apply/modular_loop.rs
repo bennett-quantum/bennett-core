@@ -276,7 +276,7 @@ fn replay_exit(
             Err(stop) => stop,
         };
         let Step::Return(word) = stop else { return None };
-        return Some(word);
+        return Some(program.returned(word, &memory));
     }
     None
 }

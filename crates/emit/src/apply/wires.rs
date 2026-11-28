@@ -13,7 +13,10 @@ struct Span {
 }
 
 pub(super) struct Layout {
+    /// Spans in local order: local wires `local_start..` map to `physical`.
     interface: Vec<Span>,
+    /// Indices of `interface`, sorted by physical start.
+    by_physical: Vec<usize>,
     local_scratch: Wire,
     physical_scratch: Wire,
 }
@@ -25,13 +28,25 @@ impl Layout {
             Argument::Register(wires) => Some(wires.clone()),
             Argument::Value(_) => None,
         }));
-        ranges.sort_unstable_by_key(|range| range.start);
+        Self::ordered(&[], ranges, input.scratch_start)
+    }
+
+    /// `ordered` ranges first, each its own span in this order (they must be disjoint from each other and
+    /// from `merged`), then the union of `merged`, sorted and with overlapping ranges merged.
+    pub(super) fn ordered(ordered: &[Range<Wire>], mut merged: Vec<Range<Wire>>, physical_scratch: Wire) -> Self {
         let mut interface: Vec<Span> = Vec::new();
         let mut local_scratch = 0;
+        for range in ordered {
+            interface.push(Span { physical: range.clone(), local_start: local_scratch });
+            local_scratch += range.end - range.start;
+        }
+        let first_merged = interface.len();
+        merged.sort_unstable_by_key(|range| range.start);
         // One offset maps every wire in a span. Merging ranges keeps overlapping
         // argument slices on the same wires, without enumerating either slice.
-        for range in ranges {
-            if let Some(last) = interface.last_mut()
+        for range in merged {
+            if interface.len() > first_merged
+                && let Some(last) = interface.last_mut()
                 && range.start <= last.physical.end
             {
                 local_scratch += range.end.saturating_sub(last.physical.end);
@@ -42,7 +57,9 @@ impl Layout {
                 local_scratch += width;
             }
         }
-        Self { interface, local_scratch, physical_scratch: input.scratch_start }
+        let mut by_physical: Vec<usize> = (0..interface.len()).collect();
+        by_physical.sort_unstable_by_key(|&index| interface[index].physical.start);
+        Self { interface, by_physical, local_scratch, physical_scratch }
     }
 
     pub(super) fn arguments(&self, args: &[Argument]) -> Vec<Argument> {
@@ -55,8 +72,8 @@ impl Layout {
     }
 
     pub(super) fn local(&self, wires: Range<Wire>) -> Range<Wire> {
-        let end = self.interface.partition_point(|span| span.physical.start <= wires.start);
-        let span = &self.interface[end - 1];
+        let end = self.by_physical.partition_point(|&index| self.interface[index].physical.start <= wires.start);
+        let span = &self.interface[self.by_physical[end - 1]];
         let start = span.local_start + (wires.start - span.physical.start);
         start..start + (wires.end - wires.start)
     }
@@ -73,9 +90,12 @@ impl Layout {
         if !self.fits(&circuit) {
             return Err(ApplyError::WireSpace);
         }
-        // All interface ranges lie below physical scratch. Equal starts mean
-        // the packed ranges already cover that whole interval without gaps.
-        if self.physical_scratch == self.local_scratch {
+        // All interface ranges lie below physical scratch. Equal starts and
+        // spans in physical order mean the packed ranges already cover that
+        // whole interval without gaps, each at its own position.
+        if self.physical_scratch == self.local_scratch
+            && self.interface.iter().all(|span| span.physical.start == span.local_start)
+        {
             return circuit.finish(forward, name);
         }
         circuit.finish_placed(forward, name, |wire| {

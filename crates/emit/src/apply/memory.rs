@@ -54,7 +54,7 @@ impl fmt::Display for MemoryCounts {
     }
 }
 
-type Byte = [Bit; 8];
+pub(super) type Byte = [Bit; 8];
 
 pub(super) enum AccessError {
     Inactive,
@@ -110,8 +110,35 @@ impl<'a> Memory<'a> {
             current_bits: 0,
             shared_version: 0,
             pending: BTreeMap::new(),
-            proof: input.memory.and_then(|_| AddressProof::new(input.args)),
+            proof: input.memory.and_then(|_| AddressProof::new(register_wires(input.args))),
         }
+    }
+
+    /// Starts the private memory with `bytes` from `address` (an apply's block: its image with the *in*
+    /// fields' qubits in their bytes) in place of the memory at the call, and proves addresses over the
+    /// `inputs` wires those bytes hold.
+    pub(super) fn seed(&mut self, address: u64, bytes: Vec<Byte>, inputs: impl IntoIterator<Item = Wire>) {
+        for (offset, byte) in bytes.into_iter().enumerate() {
+            self.current_bits += symbolic_bits(&byte);
+            if let Some(old) = self.bytes.insert(address + offset as u64, byte) {
+                self.current_bits -= symbolic_bits(&old);
+            }
+        }
+        self.counts.peak_nonconstant_bits = self.counts.peak_nonconstant_bits.max(self.current_bits);
+        self.proof = self.base.and_then(|_| AddressProof::new(inputs));
+    }
+
+    /// The current bits of each field `(address, bits)` of seeded bytes, in order: the fields' values as
+    /// the private memory holds them now.
+    pub(super) fn extract(&self, fields: &[(u64, usize)]) -> Word {
+        let mut word = Word::new();
+        for &(address, bits) in fields {
+            for bit in 0..bits {
+                let byte = self.bytes.get(&(address + (bit / 8) as u64)).expect("an extracted byte is seeded");
+                word.push(byte[bit % 8]);
+            }
+        }
+        word
     }
 
     pub(super) fn counts(&self) -> MemoryCounts {
@@ -495,6 +522,14 @@ impl AddressChoices<'_> {
     }
 }
 
+/// The wires of the register arguments, in order (a wire may repeat).
+fn register_wires(args: &[Argument]) -> impl Iterator<Item = Wire> + '_ {
+    args.iter().flat_map(|arg| match arg {
+        Argument::Register(wires) => wires.clone(),
+        Argument::Value(_) => 0..0,
+    })
+}
+
 fn symbolic_bits(byte: &Byte) -> usize {
     byte.iter().filter(|bit| bit.wire().is_some()).count()
 }
@@ -512,16 +547,12 @@ struct AddressProof {
 }
 
 impl AddressProof {
-    fn new(args: &[Argument]) -> Option<Self> {
+    fn new(wires: impl IntoIterator<Item = Wire>) -> Option<Self> {
         let mut inputs = BTreeSet::new();
-        for arg in args {
-            if let Argument::Register(wires) = arg {
-                for wire in wires.clone() {
-                    inputs.insert(wire);
-                    if inputs.len() > PROOF_BITS {
-                        return None;
-                    }
-                }
+        for wire in wires {
+            inputs.insert(wire);
+            if inputs.len() > PROOF_BITS {
+                return None;
             }
         }
         let mut domain = [0; PROOF_WORDS];

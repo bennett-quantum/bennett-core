@@ -1113,6 +1113,31 @@ The private-block and register forms now have the same counts in automatic mode.
 Run `cargo test -p bennett-emit --test handle_price -- --nocapture` to repeat
 the measurements.
 
+**`apply` to a block** (`compile_block_apply`, `crates/emit/src/apply/block.rs`) is compiled by the same
+constructions, with one budget for the whole applied function. The device resolves the instruction's operands
+after its checks (`bennett_exec::BlockApplyInput`): the block's base, the image, each field's qubits and the
+address of its first byte, the control qubits, the five low fault qubits, and a placement or setup failure as
+the result on every input. The applied function's one argument is the base, a definite value. Its private
+memory starts with the image's bytes at the base and each *in* field's qubits in its bytes, least
+significant first, the unused high bits 0; setup and extraction take no steps. A return of the applied
+function gives the *out* fields' bits as the private memory holds them at that return, whichever
+construction reaches it, and the copy XORs them into the *out* fields' qubits, which the wire layout places
+first, in list order; a fault code goes into the fault qubits. Each copy is enabled where every control is 1:
+the controls' AND is computed into fresh wires inside the copy and cleared there, so an `apply` without
+controls gets the gates of the register form and the compute and undo halves never depend on the controls.
+In fields take part in the address proofs as argument registers do. Shor for 15's `modexp` of
+`examples/handles/shor.c`, written as a device program (the block `{base, modulus, exponent, residue}`, the
+fixture's `powmod`), compiles at its measured budget of 100 steps to the register form's circuit: 962
+one-qubit gates, 3,236 CNOTs, 1,552 Toffolis, 16 scratch wires (37 qubits with its interface). With one
+step less, an input ends at the budget, and the step machine's circuit has 74,162 Toffolis. Tests
+(`crates/emit/tests/block_apply.rs`) compare the simulator's direct evaluation with this circuit on the
+executor's gate compiler path, state against state with every input present: control gates, the step machine
+and private memory, budgets one below, at and one above the measured steps, the codes 8 and 19 to 24 and the
+faults of ordinary code on some inputs, placement and setup failures, fields over 64 qubits, partial bytes,
+shared *in* qubits, controls, and the checks of 6.2. A varying address inside the block is refused by name,
+as for any memory outside declared data ("a proved address bound within a declared memory region"): a cost
+and coverage debt.
+
 The counting and OpenQASM devices use the compiler for each `apply` they reach. Pass
 `--apply-circuit auto` to run the same gates on the simulator, or `--apply-circuit step-machine`
 to select instruction dispatch whenever control depends on qubits. These modes implement the
@@ -1214,9 +1239,10 @@ largest count over the inputs, which the number of configurations carrying each 
 that cannot be placed ends each input's run before any step, a count of 0. Undoing the instruction runs it
 again: the XOR is its own inverse.
 
-The simulator's direct evaluation is the only implementation today: the counter, the OpenQASM writer and
-`--apply-circuit` refuse the instruction by name (`RunError::Device`) until the gate emitter compiles it
-(D17).
+The gate emitter compiles it ("`apply` to a block" under the emitter's measurements above) and the executor
+runs that circuit when it is given a gate compiler for both forms (`bennett_emit::GateCompiler`); a compiler
+without the form, which the CLI's counter, OpenQASM writer and `--apply-circuit` still use, refuses it by name
+(`RunError::Device`, "apply to a block is evaluated by the simulator only").
 
 ## From C to a device program (`front`)
 
@@ -1752,13 +1778,14 @@ reduction, a floating-point comparison; only ID 11 matches), `B` = 327 at `-O0` 
 3.5 minutes; with the truth table changed to ID 12 the test fails at the first `apply`.
 
 Every `apply` of these programs runs on the simulator's direct evaluation. The counter, the OpenQASM writer and
-`--apply-circuit` stop at the first one by name ("apply to a block is evaluated by the simulator only"). The Toffoli
-and qubit counts of these programs wait on two things: the gate emitter's D17, and the counter's synthetic
-measurement bits. Each program measures its fault register after every `apply` (`bq_faults_check`); the counter
-gives that measurement its seeded synthetic bits, not the register's value, so even with the `apply` removed each
-program reads a nonzero fault code there and ends (`fault bad_gate in negate`, `in is_marked`, `in modexp`, status
-4, after 1 to 10 gates at seed 0), and its counts describe that short execution. A count of the whole program needs
-the counter to take those outcomes from the state (as the OpenQASM writer does by default) or another source.
+`--apply-circuit` of the CLI stop at the first one by name ("apply to a block is evaluated by the simulator
+only"): the gate emitter compiles the form, but the CLI does not use that compilation yet. The Toffoli and qubit
+counts of these programs wait on that and on the counter's synthetic measurement bits. Each program measures its
+fault register after every `apply` (`bq_faults_check`); the counter gives that measurement its seeded synthetic
+bits, not the register's value, so even with the `apply` removed each program reads a nonzero fault code there and
+ends (`fault bad_gate in negate`, `in is_marked`, `in modexp`, status 4, after 1 to 10 gates at seed 0), and its
+counts describe that short execution. A count of the whole program needs the counter to take those outcomes from
+the state (as the OpenQASM writer does by default) or another source.
 
 The simulator holds a released register's qubits as unnamed columns (the partial trace kept exactly), so a register
 released while entangled keeps its values in the state: Shor for 15 releases its residue register (4 values) in
@@ -3114,9 +3141,10 @@ Refused by name or not yet excluded around the classification of "What LLVM's pa
 
 The handle interface's front end ("The declaration check" above; the old layer stays as it is):
 
-- **Only the simulator's direct evaluation runs a translated `bq_apply`.** The counter, the OpenQASM writer and
-  `--apply-circuit` refuse the device's `apply` to a block by name. Route: the gate emitter's D17
-  (`docs/HANDLES.md`, section 14).
+- **Only the simulator's direct evaluation runs a translated `bq_apply` from the CLI.** The gate emitter
+  compiles the device's `apply` to a block, but the CLI's counter, OpenQASM writer and `--apply-circuit` refuse
+  it by name. Route: the rest of D17, the CLI on the emitter's compiler for both forms (`docs/HANDLES.md`,
+  section 14).
 - **`out_of_handles` is not tested through C.** It needs 2^64 - 1 allocations; the device's own tests cover the
   check. Route: none needed beyond the device's.
 - **A program that uses both interfaces is refused by name.** Cheap to reverse: one test in

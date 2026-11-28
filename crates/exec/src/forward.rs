@@ -152,14 +152,17 @@ impl<'m> Executor<'m> {
                 self.advance();
             }
             Inst::ApplyBlock { .. } => {
-                if context.compiler.is_some() || context.external.is_some() {
+                let position = self.applies + 1;
+                if context.compiler.is_some() {
+                    self.apply_block_gates(inst, context)?;
+                } else if context.external.is_some() {
                     return Err(RunError::Device(
-                        "apply to a block is evaluated by the simulator only: it is not compiled to gates yet",
+                        "apply to a block is evaluated by the simulator only: an external device needs a gate compiler",
                     )
                     .into());
+                } else {
+                    self.apply_block(inst, Some(position))?;
                 }
-                let position = self.applies + 1;
-                self.apply_block(inst, Some(position))?;
                 self.applies = position;
                 self.record(Undo::Apply);
                 self.advance();

@@ -79,6 +79,56 @@ pub struct ApplyInput<'a> {
     pub scratch_start: Wire,
 }
 
+/// One field of an `apply` to a block, resolved to wires (`docs/HANDLES.md`, 6.1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlockField {
+    /// The field's qubits, least significant first.
+    pub wires: Range<Wire>,
+    /// The address of the field's first byte; the field occupies `ceil(bits / 8)` bytes from it.
+    pub address: u64,
+}
+
+impl BlockField {
+    /// The number of bytes the field occupies.
+    pub fn bytes(&self) -> u64 {
+        (self.wires.end - self.wires.start).div_ceil(8)
+    }
+}
+
+/// The resolved operands of one `apply` to a block whose checks passed (`docs/HANDLES.md`, 6.2 and 6.3): for
+/// each value of the *in* fields' qubits, the device copies `image` to `base`, writes the *in* fields into
+/// their bytes and runs `callee(base)` for `budget` steps; after a return it XORs the *out* fields' bytes into
+/// their qubits, after a fault its code into `fault`, on the basis configurations where every control is 1.
+#[derive(Clone, Debug)]
+pub struct BlockApplyInput<'a> {
+    /// The validated module containing the function.
+    pub module: &'a ValidModule,
+    /// The apply target: one `i64` parameter, the block's address, and no result.
+    pub callee: FuncId,
+    /// The block's address, fixed for every input by the device's placement rule.
+    pub base: u64,
+    /// The block's initial bytes, placed at `base`.
+    pub image: &'a [u8],
+    /// The *in* fields, in list order.
+    pub ins: &'a [BlockField],
+    /// The *out* fields, in list order.
+    pub outs: &'a [BlockField],
+    /// The control qubits: the map acts where every one is 1.
+    pub controls: &'a [Wire],
+    /// The fault register's five low qubits, least significant first.
+    pub fault: Range<Wire>,
+    /// Steps available to the whole applied function.
+    pub budget: u64,
+    /// A placement or setup failure, the result on every input (`out_of_memory`, `stack_overflow`).
+    pub entry_fault: Option<Fault>,
+    /// Stack bytes available below the applied entry frame, if it fit.
+    pub stack_available: u64,
+    /// The caller's memory at the call; the block's bytes in it are replaced by the image.
+    pub memory: ApplyMemory<'a>,
+    /// First free wire above all wires live on the device.
+    pub scratch_start: Wire,
+}
+
 /// Stack bytes reserved by a frame with this many slots.
 pub fn frame_bytes(slots: usize) -> Option<u64> {
     u64::try_from(slots).ok()?.checked_mul(crate::executor::SLOT_BYTES)
@@ -128,6 +178,14 @@ impl std::error::Error for ApplyError {}
 pub trait ApplyCompiler {
     /// Compile one applied function. The circuit is checked before it can reach the device.
     fn compile(&mut self, input: ApplyInput<'_>) -> Result<GateBlock, RunError>;
+
+    /// Compile one `apply` to a block. A compiler without this form refuses it by name, and the run stops.
+    fn compile_block(&mut self, input: BlockApplyInput<'_>) -> Result<GateBlock, RunError> {
+        let _ = input;
+        Err(RunError::Device(
+            "apply to a block is evaluated by the simulator only: this gate compiler does not compile it",
+        ))
+    }
 }
 
 impl<F> ApplyCompiler for F
@@ -153,17 +211,31 @@ pub(crate) struct AppliedCircuit {
 
 impl AppliedCircuit {
     pub(crate) fn check(input: &ApplyInput<'_>, block: &GateBlock) -> Result<Self, RunError> {
-        let [BlockOp::Allocate(scratch), gates @ .., BlockOp::ReleaseZero(released)] = block.ops() else {
-            return Err(RunError::Device("apply circuit needs one scratch lifetime"));
-        };
-        if scratch != released || scratch.start < input.scratch_start || scratch.end < scratch.start {
-            return Err(RunError::Device("apply circuit has an invalid scratch lifetime"));
-        }
         let mut interface: Vec<_> = input.out.clone().chain(input.fault.clone()).collect();
         for arg in input.args {
             if let Argument::Register(wires) = arg {
                 interface.extend(wires.clone());
             }
+        }
+        Self::check_wires(interface, input.scratch_start, block)
+    }
+
+    /// [`AppliedCircuit::check`] for an `apply` to a block: its interface is the fields' qubits, the fault
+    /// qubits and the controls.
+    pub(crate) fn check_block(input: &BlockApplyInput<'_>, block: &GateBlock) -> Result<Self, RunError> {
+        let mut interface: Vec<_> = input.fault.clone().chain(input.controls.iter().copied()).collect();
+        for field in input.ins.iter().chain(input.outs) {
+            interface.extend(field.wires.clone());
+        }
+        Self::check_wires(interface, input.scratch_start, block)
+    }
+
+    fn check_wires(mut interface: Vec<Wire>, scratch_start: Wire, block: &GateBlock) -> Result<Self, RunError> {
+        let [BlockOp::Allocate(scratch), gates @ .., BlockOp::ReleaseZero(released)] = block.ops() else {
+            return Err(RunError::Device("apply circuit needs one scratch lifetime"));
+        };
+        if scratch != released || scratch.start < scratch_start || scratch.end < scratch.start {
+            return Err(RunError::Device("apply circuit has an invalid scratch lifetime"));
         }
         interface.sort_unstable();
         interface.dedup();

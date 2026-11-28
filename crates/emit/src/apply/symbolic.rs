@@ -291,9 +291,11 @@ impl<'a> Frame<'a> {
                 }
             }
             Terminator::Return(Some(value)) => Step::Return(read(value)),
+            // Only an apply target (an apply to a block) returns no result from the applied entry.
+            Terminator::Return(None) => Step::Return(Word::new()),
             Terminator::Exit(_) => Step::Fault(Fault::ExitInRegion),
             Terminator::Fault(code) => Step::Fault(*code),
-            Terminator::Return(None) | Terminator::Longjmp { .. } => {
+            Terminator::Longjmp { .. } => {
                 unreachable!("checked the terminators before lowering")
             }
         })

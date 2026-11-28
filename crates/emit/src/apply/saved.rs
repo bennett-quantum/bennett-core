@@ -6,6 +6,7 @@ use bennett_ir::{BinOp, Fault, Inst, Operand, Target, Terminator};
 
 use super::bits::{Bit, Circuit, ONE, Word};
 use super::calls::Program;
+use super::memory::Memory;
 use super::symbolic::{Point, Step};
 use super::{ApplyError, Copies};
 
@@ -46,6 +47,7 @@ impl<'a> Loop<'a> {
         &self,
         circuit: &mut Circuit,
         program: &Program<'a>,
+        memory: &Memory<'_>,
         slots: &mut [Word],
         mut remaining: u64,
         widths: &[Option<usize>],
@@ -57,7 +59,7 @@ impl<'a> Loop<'a> {
         if let Some(entry) = &self.entry {
             let exit = entry.exit(program, slots);
             if remaining >= entry.exiting.charge {
-                entry.record(circuit, program, slots, exit, widths, &mut copies)?;
+                entry.record(circuit, (program, memory), slots, exit, widths, &mut copies)?;
             } else {
                 copies.faulted.push((exit, Fault::Budget));
             }
@@ -79,7 +81,7 @@ impl<'a> Loop<'a> {
         while remaining >= self.body.exiting.charge && !active.is_zero() {
             let exit = self.body.exit(program, slots);
             let returning = circuit.and(active, exit);
-            self.body.record(circuit, program, slots, returning, widths, &mut copies)?;
+            self.body.record(circuit, (program, memory), slots, returning, widths, &mut copies)?;
             active = circuit.and(active, exit.not());
             decisions += 1;
             let Some(after_continue) = remaining.checked_sub(self.body.continuing.charge) else {
@@ -122,10 +124,11 @@ impl<'a> Test<'a> {
         if self.exit_when_true { condition } else { condition.not() }
     }
 
+    // A saved loop runs only where the program has no load or store, so `memory` is the memory at the return.
     fn record(
         &self,
         circuit: &mut Circuit,
-        program: &Program<'a>,
+        (program, memory): (&Program<'a>, &Memory<'_>),
         slots: &[Word],
         returning: Bit,
         widths: &[Option<usize>],
@@ -136,7 +139,7 @@ impl<'a> Test<'a> {
                 .exiting
                 .follow(circuit, program, &mut slots.to_vec(), self.point, widths)?
                 .expect("proved an exit to the applied return");
-            copies.returned.push((returning, word));
+            copies.returned.push((returning, program.returned(word, memory)));
         }
         Ok(())
     }

@@ -7,6 +7,7 @@ use bennett_ir::{BlockId, Fault, Target};
 use super::bits::{Bit, Circuit, ONE, Word, ZERO};
 use super::calls::Program;
 use super::flow::{BranchEquality, Flow, ShiftLoop};
+use super::memory::Memory;
 use super::symbolic::{Point, Step};
 use super::{ApplyError, Copies};
 use facts::Facts;
@@ -63,9 +64,11 @@ struct Boundary {
     proved_loop: bool,
 }
 
-struct Controls<'a, 'b> {
+struct Controls<'a, 'b, 'm> {
     circuit: &'b mut Circuit,
     program: &'b Program<'a>,
+    // This lowering reaches no load or store, so the memory is the same at every return.
+    memory: &'b Memory<'m>,
     flows: Vec<Flow<'a>>,
     budget: u64,
     copies: Copies,
@@ -77,6 +80,7 @@ struct Controls<'a, 'b> {
 pub(super) fn run(
     circuit: &mut Circuit,
     program: &Program<'_>,
+    memory: &Memory<'_>,
     slots: &[Word],
     start: Point,
     remaining: u64,
@@ -84,6 +88,7 @@ pub(super) fn run(
     let mut controls = Controls {
         circuit,
         program,
+        memory,
         flows: program.frames().map(Flow::analyze).collect(),
         budget: remaining,
         copies: Copies::default(),
@@ -97,7 +102,7 @@ pub(super) fn run(
     Ok((controls.copies, controls.proved_passes))
 }
 
-impl Controls<'_, '_> {
+impl Controls<'_, '_, '_> {
     fn can_revisit(&self, point: Point, proved_boundaries_only: bool) -> bool {
         self.flows[point.copy].can_revisit(point.block, |block| {
             self.boundaries.iter().any(|stop| {
@@ -159,7 +164,7 @@ impl Controls<'_, '_> {
                 }
                 Step::Jump(target) => route.point = self.program.jump(&mut route.slots, point, target),
                 Step::Return(word) => {
-                    self.copies.returned.push((route.enabled, word));
+                    self.copies.returned.push((route.enabled, self.program.returned(word, self.memory)));
                     return Ok(None);
                 }
                 Step::Transfer(next, writes) => {

@@ -49,6 +49,8 @@ pub(super) struct Program<'a> {
     work: usize,
     has_memory: bool,
     stack_floor: u64,
+    /// For an apply to a block, its *out* fields `(address, bits)`: what a return of the applied function gives.
+    extraction: Option<Vec<(u64, usize)>>,
     #[cfg(test)]
     pub(super) return_analysis_work: usize,
 }
@@ -72,6 +74,7 @@ impl<'a> Program<'a> {
             work: work(source),
             has_memory: false,
             stack_floor: input.module.static_end(),
+            extraction: None,
             #[cfg(test)]
             return_analysis_work: 0,
         };
@@ -179,6 +182,21 @@ impl<'a> Program<'a> {
             sites: BTreeMap::new(),
         });
         Ok(index)
+    }
+
+    /// Makes a return of the applied function give the *out* fields `(address, bits)` of an apply to a block,
+    /// read from the private memory at the return, in place of its (empty) result.
+    pub(super) fn extract_at_return(&mut self, fields: Vec<(u64, usize)>) {
+        self.extraction = Some(fields);
+    }
+
+    /// What a return of the applied function with the result `word` gives when `memory` is the private
+    /// memory at that return: the result, or the *out* fields of an apply to a block.
+    pub(super) fn returned(&self, word: Word, memory: &Memory<'_>) -> Word {
+        match &self.extraction {
+            None => word,
+            Some(fields) => memory.extract(fields),
+        }
     }
 
     pub(super) fn root(&self) -> &Frame<'a> {

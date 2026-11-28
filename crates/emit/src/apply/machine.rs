@@ -91,7 +91,8 @@ pub(super) fn run(
                         copies.faulted.push((unmatched, Fault::BadIndirect));
                     }
                 }
-                Step::Return(word) => copies.returned.push((enabled, word)),
+                // The memory before this tick's writes is the memory at the return.
+                Step::Return(word) => copies.returned.push((enabled, program.returned(word, memory))),
                 Step::CheckedTransfer(successor, incoming, succeeded, faults) => {
                     copies
                         .faulted

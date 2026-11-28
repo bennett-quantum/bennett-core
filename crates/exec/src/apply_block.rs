@@ -20,8 +20,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bennett_ir::{BlockApply, FIELD_ENTRY_BYTES, FIELD_IN, FIELD_OUT, Fault, FuncId, Inst, Operand};
 
+use crate::apply_device::{AppliedCircuit, ApplyMemory, BlockApplyInput, BlockField};
 use crate::apply_report::{ApplyReport, RunSteps};
 use crate::device::Wire;
+use crate::device_io::{DeviceContext, wire};
 use crate::executor::{Executor, Halt, Outcome};
 use crate::quantum::{Config, QubitRef};
 
@@ -72,14 +74,8 @@ impl Executor<'_> {
     /// Executes an `Inst::ApplyBlock` on the simulator (module documentation), the `position`-th `apply` of the
     /// run (`None` when it runs again to undo it: no report).
     pub(crate) fn apply_block(&mut self, inst: &Inst, position: Option<u64>) -> Result<(), Halt> {
-        let Inst::ApplyBlock(apply) = inst else { unreachable!("an ApplyBlock instruction") };
-        let BlockApply { function, budget, fault, image, size, fields, field_count, controls, control_count } =
-            &**apply;
-        let [function, budget, image, size, fields, field_count, controls, control_count] =
-            [function, budget, image, size, fields, field_count, controls, control_count].map(|op| self.read_word(op));
-        let checked =
-            self.checked(function, budget, fault, (image, size), (fields, field_count), (controls, control_count))?;
-        let base = self.placement(size);
+        let checked = self.checked_instruction(inst)?;
+        let base = self.placement(checked.image.len() as u64);
         let qubit = |wire: Wire| self.quantum.device_wires.qubit(wire).expect("a checked qubit is bound");
         let refs = |wires: &[Wire]| wires.iter().map(|&wire| qubit(wire)).collect::<Vec<QubitRef>>();
         let controls = refs(&checked.controls);
@@ -140,6 +136,68 @@ impl Executor<'_> {
         }
         self.quantum.replace_amplitudes(permuted);
         Ok(())
+    }
+
+    /// Executes an `Inst::ApplyBlock` through the gate compiler of `context`: the same checks and placement as
+    /// [`Executor::apply_block`], then the compiled circuit, checked, on the simulator or sent to the external
+    /// device. A compiled `apply` keeps no step report.
+    pub(crate) fn apply_block_gates(&mut self, inst: &Inst, context: &mut DeviceContext<'_>) -> Result<(), Halt> {
+        let checked = self.checked_instruction(inst)?;
+        let base = self.placement(checked.image.len() as u64);
+        // Setup failures in the device's order: no placement is `out_of_memory`, then a frame that does not
+        // fit below the block is `stack_overflow` (6.3).
+        let (entry_fault, stack_available) = match base {
+            None => (Some(Fault::OutOfMemory), 0),
+            Some(base) => {
+                let outer_stack_pointer = std::mem::replace(&mut self.stack_pointer, base);
+                let entry = self.frame_fits(checked.callee);
+                self.stack_pointer = outer_stack_pointer;
+                (entry.err(), entry.map_or(0, |sp| sp - self.stack_floor))
+            }
+        };
+        let base = base.unwrap_or(0);
+        let resolve = |field: &Field| BlockField {
+            wires: field.qubits[0]..field.qubits[field.qubits.len() - 1] + 1,
+            address: base + field.offset as u64,
+        };
+        let ins: Vec<BlockField> = checked.fields.iter().filter(|f| !f.out).map(resolve).collect();
+        let outs: Vec<BlockField> = checked.fields.iter().filter(|f| f.out).map(resolve).collect();
+        let input = BlockApplyInput {
+            module: self.module,
+            callee: checked.callee,
+            base,
+            image: &checked.image,
+            ins: &ins,
+            outs: &outs,
+            controls: &checked.controls,
+            fault: checked.fault[0]..checked.fault[checked.fault.len() - 1] + 1,
+            budget: checked.budget,
+            entry_fault,
+            stack_available,
+            memory: ApplyMemory::new(self.memory.bytes(), self.quantum.cells()),
+            scratch_start: wire(self.quantum.registers().len(), 0),
+        };
+        let compiler = context.compiler.as_deref_mut().expect("gate compiler selected");
+        let block = compiler.compile_block(input.clone())?;
+        let circuit = AppliedCircuit::check_block(&input, &block)?;
+        // The fault register's head column holds its five low qubits.
+        let fault_column = (input.fault.start >> u32::BITS) as usize;
+        if let Some(device) = context.external.as_deref_mut() {
+            AppliedCircuit::send(&block, device)?;
+        } else if let Some(weight) = circuit.simulate(&mut self.quantum, fault_column)? {
+            self.record_region_fault_weight(weight);
+        }
+        Ok(())
+    }
+
+    /// Reads the operands of an `Inst::ApplyBlock` and makes its checks.
+    fn checked_instruction(&self, inst: &Inst) -> Result<Checked, Fault> {
+        let Inst::ApplyBlock(apply) = inst else { unreachable!("an ApplyBlock instruction") };
+        let BlockApply { function, budget, fault, image, size, fields, field_count, controls, control_count } =
+            &**apply;
+        let [function, budget, image, size, fields, field_count, controls, control_count] =
+            [function, budget, image, size, fields, field_count, controls, control_count].map(|op| self.read_word(op));
+        self.checked(function, budget, fault, (image, size), (fields, field_count), (controls, control_count))
     }
 
     /// The checks of `docs/HANDLES.md` 6.2, in order; the first that fails is the fault.

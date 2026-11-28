@@ -2,6 +2,7 @@
 
 mod arithmetic;
 mod bits;
+mod block;
 mod calls;
 mod choice;
 mod controls;
@@ -35,11 +36,11 @@ use bennett_ir::{BlockId, Fault, Qubits, Type, Width};
 
 use self::bits::{Bit, Circuit, ONE, Word, constant};
 use self::calls::Program;
-use self::memory::{DISPATCH_REQUIRED, Memory};
+use self::memory::{Byte, DISPATCH_REQUIRED, Memory};
 use self::symbolic::{Point, Status, Step};
 use self::wires::Layout;
 
-pub use bennett_exec::{ApplyError, ApplyInput, ApplyMemory, Argument};
+pub use bennett_exec::{ApplyError, ApplyInput, ApplyMemory, Argument, BlockApplyInput, BlockField};
 pub use memory::MemoryCounts;
 
 /// The control construction selected for one applied function.
@@ -157,15 +158,32 @@ struct Copies {
 }
 
 impl Copies {
-    fn write(self, circuit: &mut Circuit, out: Range<Wire>, fault: Range<Wire>) {
-        for (enabled, value) in self.returned {
-            circuit.copy(out.clone(), &value, enabled);
-        }
-        for (enabled, code) in self.faulted {
-            let word = constant(u128::from(code.code()), Fault::CODE_WIDTH.bits() as usize);
-            circuit.copy(fault.clone(), &word, enabled);
-        }
+    /// The copy between compute and undo: each result into `out`, each fault code into `fault`, where every
+    /// one of `controls` is 1 (an apply to a block's control list; none for the register form, which adds no
+    /// gate). The conjunctions are computed and cleared within the copy.
+    fn write(self, circuit: &mut Circuit, out: Range<Wire>, fault: Range<Wire>, controls: &[Bit]) {
+        circuit.under_all(controls, |circuit, all| {
+            for (enabled, value) in self.returned {
+                circuit.under_all(&[enabled, all], |circuit, enabled| circuit.copy(out.clone(), &value, enabled));
+            }
+            for (enabled, code) in self.faulted {
+                let word = constant(u128::from(code.code()), Fault::CODE_WIDTH.bits() as usize);
+                circuit.under_all(&[enabled, all], |circuit, enabled| circuit.copy(fault.clone(), &word, enabled));
+            }
+        });
     }
+}
+
+/// What only an apply to a block adds to an applied call, in local wires.
+struct BlockParts {
+    /// The block's address and its initial bytes: the image with the *in* fields' qubits in their bytes.
+    base: u64,
+    seed: Vec<Byte>,
+    /// The *in* fields' wires.
+    inputs: Vec<Wire>,
+    /// The *out* fields `(address, bits)`, in list order: what a return gives.
+    extraction: Vec<(u64, usize)>,
+    controls: Vec<Bit>,
 }
 
 const MODULAR_REASON: &str = "a proved modular residue update with a whole-function budget";
@@ -195,13 +213,71 @@ fn compile_with_analysis_limit(
         scratch_start: wires.scratch_start(),
         ..input
     };
-    let (program, mut slots) = Program::check(&input)?;
-    let try_modular = mode == ApplyMode::Automatic
-        && !program.has_dynamic_stack()
-        && input.args.iter().any(|arg| matches!(arg, Argument::Register(_)));
+    compile_local(input, &wires, mode, analysis_limit, None)
+}
+
+/// Compile an `apply` to a block (`docs/HANDLES.md`, section 6), trying the same constructions as
+/// [`compile_apply`].
+pub fn compile_block_apply(input: BlockApplyInput<'_>) -> Result<CompiledApply, ApplyError> {
+    compile_block_apply_with(input, ApplyMode::Automatic)
+}
+
+/// Compile an `apply` to a block with the requested choice of control constructions: the applied function
+/// runs on its block's address, its private memory starts with the image and the *in* fields' qubits in their
+/// bytes, a return gives the *out* fields' bytes, and every copy out is controlled by the control list.
+pub fn compile_block_apply_with(input: BlockApplyInput<'_>, mode: ApplyMode) -> Result<CompiledApply, ApplyError> {
+    block::check(&input)?;
+    // The out fields come first, in list order, so that the copy writes one contiguous local range.
+    let mut ordered: Vec<Range<Wire>> = input.outs.iter().map(|field| field.wires.clone()).collect();
+    let out_bits = ordered.iter().map(|wires| wires.end - wires.start).sum::<Wire>();
+    ordered.push(input.fault.clone());
+    let merged = input
+        .ins
+        .iter()
+        .map(|field| field.wires.clone())
+        .chain(input.controls.iter().map(|&wire| wire..wire + 1))
+        .collect();
+    let wires = Layout::ordered(&ordered, merged, input.scratch_start);
+    let parts = block::parts(&input, &wires);
+    let args = [Argument::Value(u128::from(input.base))];
+    let local = ApplyInput {
+        module: input.module,
+        callee: input.callee,
+        args: &args,
+        out: 0..out_bits,
+        fault: wires.local(input.fault.clone()),
+        budget: input.budget,
+        entry_fault: input.entry_fault,
+        stack_available: input.stack_available,
+        memory: Some(input.memory),
+        scratch_start: wires.scratch_start(),
+    };
+    compile_local(local, &wires, mode, reach::MAX_ATTEMPTS, Some(parts))
+}
+
+/// Compile an applied call whose wires are already local to `wires`.
+fn compile_local(
+    input: ApplyInput<'_>,
+    wires: &Layout,
+    mode: ApplyMode,
+    analysis_limit: usize,
+    block: Option<BlockParts>,
+) -> Result<CompiledApply, ApplyError> {
+    let (mut program, mut slots) = Program::check(&input)?;
+    let has_qubit_inputs = input.args.iter().any(|arg| matches!(arg, Argument::Register(_)))
+        || block.as_ref().is_some_and(|block| !block.inputs.is_empty());
+    let try_modular = mode == ApplyMode::Automatic && !program.has_dynamic_stack() && has_qubit_inputs;
     let mut circuit = Circuit::new(input.scratch_start);
     let fixed_stores = input.module.data.is_empty() || program.stores_have_definite_addresses();
     let mut memory = Memory::new(&input, fixed_stores);
+    let controls = match block {
+        Some(BlockParts { base, seed, inputs, extraction, controls }) => {
+            memory.seed(base, seed, inputs);
+            program.extract_at_return(extraction);
+            controls
+        }
+        None => Vec::new(),
+    };
     let mut status = match input.entry_fault {
         Some(fault) => Status::Faulted(fault),
         None => Status::Running(Point::entry(BlockId(0))),
@@ -321,7 +397,14 @@ fn compile_with_analysis_limit(
                                     "copied calls use the shared step machine"
                                 } else {
                                     let checkpoint = circuit.checkpoint();
-                                    let reason = match controls::run(&mut circuit, &program, &slots, point, remaining) {
+                                    let reason = match controls::run(
+                                        &mut circuit,
+                                        &program,
+                                        &memory,
+                                        &slots,
+                                        point,
+                                        remaining,
+                                    ) {
                                         Ok((copies, proved_passes)) => {
                                             break Ok((
                                                 copies,
@@ -349,15 +432,15 @@ fn compile_with_analysis_limit(
                                     let bounds = reach::analyze(&program, &input, slots.len(), analysis_limit)
                                         .unwrap_or_default();
                                     let remaining = bounds.last_attempt.map_or(remaining, |last| last - spent);
-                                    break plan.run(&mut circuit, &program, &mut slots, remaining, &bounds.widths).map(
-                                        |(copies, decisions)| {
+                                    break plan
+                                        .run(&mut circuit, &program, &memory, &mut slots, remaining, &bounds.widths)
+                                        .map(|(copies, decisions)| {
                                             (
                                                 copies,
                                                 Construction::SavedDecisions { decisions },
                                                 "one proved loop with fixed continuation and exit charges",
                                             )
-                                        },
-                                    );
+                                        });
                                 }
                                 reason
                             }
@@ -366,7 +449,7 @@ fn compile_with_analysis_limit(
                         break machine::run(&mut circuit, &program, &mut slots, &mut memory, (point, ONE), remaining)
                             .map(|(copies, ticks)| (copies, Construction::StepMachine { ticks }, reason));
                     }
-                    Step::Return(word) => Status::Returned(word),
+                    Step::Return(word) => Status::Returned(program.returned(word, &memory)),
                     Step::Inactive => unreachable!("the definite prefix is active"),
                 };
                 if let Status::Running(next) = status
@@ -380,7 +463,7 @@ fn compile_with_analysis_limit(
     };
     let mut lowered = lowered.and_then(|(copies, construction, reason)| {
         let forward = circuit.forward_len();
-        copies.write(&mut circuit, input.out.clone(), input.fault.clone());
+        copies.write(&mut circuit, input.out.clone(), input.fault.clone(), &controls);
         if !wires.fits(&circuit) {
             return Err(ApplyError::WireSpace);
         }
@@ -390,7 +473,12 @@ fn compile_with_analysis_limit(
         let mut proposed = circuit.suffix(&checkpoint);
         let residue = plan.emit(&mut proposed);
         let forward = proposed.forward_len();
-        Copies { returned: vec![(ONE, residue)], faulted: Vec::new() }.write(&mut proposed, input.out, input.fault);
+        Copies { returned: vec![(ONE, residue)], faulted: Vec::new() }.write(
+            &mut proposed,
+            input.out,
+            input.fault,
+            &controls,
+        );
         if wires.fits(&proposed) {
             let prefix = circuit.before(&checkpoint);
             let wins = match &lowered {
