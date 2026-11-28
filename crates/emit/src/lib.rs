@@ -12,5 +12,5 @@ pub use apply::{
     MemoryCounts, compile_apply, compile_apply_with, compile_block_apply, compile_block_apply_with,
 };
 pub use compiler::GateCompiler;
-pub use count::{CountingDevice, Counts, seeded_bits};
+pub use count::{CountingAlongside, CountingDevice, Counts, seeded_bits};
 pub use lower::LowerControls;

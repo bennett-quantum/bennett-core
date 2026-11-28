@@ -48,6 +48,10 @@ struct RunArgs {
     /// bits for a circuit whose state the simulation cannot hold.
     #[arg(long, value_enum)]
     qasm_outcomes: Option<QasmOutcomes>,
+    /// Where --device count takes measurement outcomes: seeded synthetic bits (the default), or a simulation
+    /// that carries out every counted command, so that a program reading its measurements runs as it would.
+    #[arg(long, value_enum)]
+    count_outcomes: Option<CountOutcomes>,
     /// Compile applied functions to gates. Count and QASM default to auto, and the simulator defaults to evaluation.
     #[arg(long, value_enum)]
     apply_circuit: Option<ApplyCircuit>,
@@ -102,6 +106,14 @@ enum QasmOutcomes {
     Synthetic,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum CountOutcomes {
+    /// Take seeded synthetic bits; an outcome can have probability zero.
+    Synthetic,
+    /// Sample each outcome from a simulation of the counted run.
+    Simulated,
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum ApplyCircuit {
     Auto,
@@ -129,6 +141,14 @@ enum CliError {
     QasmDeviceRequired,
     #[error("--qasm-outcomes requires --device qasm")]
     QasmOutcomesDevice,
+    #[error("--count-outcomes requires --device count")]
+    CountOutcomesDevice,
+    #[error(
+        "the simulation that gives the counter's measurement outcomes would hold more than {limit} basis \
+         configurations. Rerun with --count-outcomes synthetic for synthetic outcomes, or raise \
+         --max-configurations"
+    )]
+    CountSimulationLimit { limit: usize },
     #[error(
         "the simulation that gives the OpenQASM measurement outcomes would hold more than {limit} basis \
          configurations; no trace written. Rerun with --qasm-outcomes synthetic for synthetic outcomes, or \

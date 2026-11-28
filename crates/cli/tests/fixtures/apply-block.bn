@@ -1,5 +1,6 @@
 ; An apply to a block through the CLI (crates/cli/tests/apply_block.rs): the simulator evaluates it, the
-; counter and the OpenQASM writer refuse it by name.
+; counter, the OpenQASM writer and --apply-circuit run the gate emitter's circuit for it. With --arg 1 it
+; measures the fault register first and returns 9 if it is not 0, as bq_faults_check stops a C program.
 memory 512
 data 64 = i64 1, i64 0, i64 2, i64 0, i64 1, i64 2, i64 0, i64 2, i64 1, i64 2
 
@@ -13,7 +14,7 @@ entry:
     ret
 }
 
-func @main() -> i64 {
+func @main(i64 %check) -> i64 {
 entry:
     %x = qalloc i64 2
     %o = qalloc i64 2
@@ -21,6 +22,15 @@ entry:
     x %x[1]
     %fa = faddr @inc
     apply %fa budget 20, fault %e, image(128, 2), fields(64, 2), ctrl list(0, 0)
+    %read = icmp ne i64 %check, 0
+    br %read, check, out
+check:
+    %code = measure i64 %e[0, 5]
+    %bad = icmp ne i64 %code, 0
+    br %bad, stop, out
+stop:
+    ret 9
+out:
     %r = measure i64 %o[0, 2]
     ret %r
 }

@@ -5,7 +5,7 @@
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::iter::{Repeat, from_fn, repeat};
+use std::iter::{Empty, Repeat, empty, from_fn, repeat};
 use std::ops::Range;
 
 use bennett_exec::{BlockOp, Device, GateBlock, GateBlockKey, GateOp, RunError, Wire};
@@ -352,10 +352,105 @@ impl<I: Iterator<Item = bool>> Device for CountingDevice<I> {
     }
 }
 
+/// Counts native gates as [`CountingDevice`] does while `device`, a simulation, carries out every command
+/// and gives each measurement its outcome: the counts of a run whose measurements follow its own state, as
+/// the OpenQASM writer's simulated outcomes do.
+pub struct CountingAlongside<D> {
+    counter: CountingDevice<Empty<bool>>,
+    device: D,
+    outcomes: Vec<bool>,
+}
+
+impl<D: Device> CountingAlongside<D> {
+    /// Count the commands `device` carries out.
+    pub fn new(device: D) -> Self {
+        Self { counter: CountingDevice::new(empty()), device, outcomes: Vec::new() }
+    }
+
+    /// Resources counted so far.
+    pub fn counts(&self) -> Counts {
+        self.counter.counts()
+    }
+
+    /// Outcomes of the measurements so far, one bit per qubit, in order.
+    pub fn outcomes(&self) -> &[bool] {
+        &self.outcomes
+    }
+
+    /// The device that carries out the commands.
+    pub fn device(&self) -> &D {
+        &self.device
+    }
+}
+
+impl<D: Device> Device for CountingAlongside<D> {
+    fn allocate(&mut self, wires: Range<Wire>) -> Result<(), RunError> {
+        self.counter.allocate(wires.clone())?;
+        self.device.allocate(wires)
+    }
+
+    fn gate(&mut self, gate: GateOp<&[Wire]>) -> Result<(), RunError> {
+        self.counter.gate(gate)?;
+        self.device.gate(gate)
+    }
+
+    fn measure(&mut self, wire: Wire) -> Result<bool, RunError> {
+        let outcome = self.device.measure(wire)?;
+        self.outcomes.push(outcome);
+        Ok(outcome)
+    }
+
+    /// One joint sample of all the ranges, as the device takes it.
+    fn measure_many(&mut self, ranges: &[Range<Wire>]) -> Result<Vec<u64>, RunError> {
+        let words = self.device.measure_many(ranges)?;
+        for (range, word) in ranges.iter().zip(&words) {
+            self.outcomes.extend((0..range.end - range.start).map(|bit| word >> bit & 1 == 1));
+        }
+        Ok(words)
+    }
+
+    fn discard(&mut self, wires: Range<Wire>) -> Result<(), RunError> {
+        self.counter.discard(wires.clone())?;
+        self.device.discard(wires)
+    }
+
+    fn release_zero(&mut self, wires: Range<Wire>) -> Result<(), RunError> {
+        self.counter.release_zero(wires.clone())?;
+        self.device.release_zero(wires)
+    }
+
+    fn repeat(&mut self, block: &GateBlock, times: u64) -> Result<(), RunError> {
+        self.counter.repeat(block, times)?;
+        self.device.repeat(block, times)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::LowerControls;
+
+    /// Counting alongside a simulation gives the plain counter's counts and the simulation's outcomes: a
+    /// qubit flipped by X measures 1, one put through H and H again measures 0, where the plain counter's
+    /// source of ones gives 1 for both.
+    #[test]
+    fn counting_alongside_a_simulation_takes_its_outcomes() {
+        let x = GateOp { kind: Gate::Fixed(FixedGate::X), target: 0, controls: vec![] };
+        let h = GateOp { kind: Gate::Fixed(FixedGate::H), target: 1, controls: vec![] };
+        let run = |device: &mut dyn Device| -> Vec<bool> {
+            device.allocate(0..2).expect("two qubits");
+            let block = GateBlock::new("x, h, h", [x.clone(), h.clone(), h.clone()]);
+            device.call(&block).expect("gates");
+            vec![device.measure(0).expect("measured"), device.measure(1).expect("measured")]
+        };
+        let mut alongside = CountingAlongside::new(bennett_exec::SimulatedDevice::new(0, None));
+        let mut plain = CountingDevice::new(repeat(true));
+        assert_eq!(run(&mut alongside), [true, false]);
+        assert_eq!(run(&mut plain), [true, true]);
+        assert_eq!(alongside.outcomes(), [true, false]);
+        assert_eq!(alongside.counts(), plain.counts());
+        assert_eq!(alongside.counts().one_qubit, 3);
+    }
 
     #[test]
     fn calls_reuse_a_summary_across_layer_and_unrelated_allocation_changes() {

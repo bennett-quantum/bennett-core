@@ -8,11 +8,18 @@
 //! outcomes the stand-in gives a nonzero probability where they are random. Since a wrong oracle can print lines of
 //! that class, the distributions are compared too: just before the first measurement after each `apply` of the
 //! measured register's width, the probabilities of that register's values are read from the simulator's state and
-//! compared with the stand-in's table (`same_distribution`). Every `apply` of these programs runs on
-//! the simulator's direct evaluation; the counter refuses `apply` to a block by name until the gate emitter takes
-//! it (D17), and its synthetic bits for the fault register end each program at its first fault check, so the
-//! Toffoli and qubit counts are not measured here.
-use bennett_exec::{Executor, Options, Outcome, Snapshot};
+//! compared with the stand-in's table (`same_distribution`). The result builds also run on the counter through the
+//! gate emitter (`counted`), every `apply` compiled to gates, with the measurement outcomes of a simulation of the
+//! counted commands, so that each program reads its fault register and its results as on the simulator and runs to
+//! its end: the same checks of its output hold, and the Toffoli and qubit counts of each `apply` and of the whole
+//! run are printed. Shor at `-O2` compiles its `modexp` to the step machine (a cost debt, `docs/DESIGN.md`,
+//! "Translating the handle interface"), a circuit with thousands of scratch qubits that the simulation would take
+//! far longer than the other runs to carry out, so only its first `apply`'s circuit is counted (`circuits`).
+use bennett_emit::{
+    ApplyMode, CompiledApply, Construction, CountingAlongside, CountingDevice, Counts, GateCompiler, LowerControls,
+    seeded_bits,
+};
+use bennett_exec::{BlockOp, Executor, Options, Outcome, SimulatedDevice, Snapshot};
 use bennett_front_tests::{CLANG_FLAGS, CLANG_O2_FLAGS, clang, out_dir, root};
 use bennett_ir::{Inst, Operand};
 use std::collections::BTreeMap;
@@ -60,6 +67,51 @@ fn link(source: &Path, name: &str, flags: &[&str], budgets: &[(&str, String)]) -
     let linked = command.output().expect("musl link");
     assert!(linked.status.success(), "{name}: {}", String::from_utf8_lossy(&linked.stderr));
     bennett_ir::load(&std::fs::read_to_string(&file).expect("device text")).expect("valid device program")
+}
+
+/// A run of a result build on the counter: its outcome and console, the whole run's counts, and per compiled
+/// `apply` its circuit's Toffolis, scratch wires and construction.
+#[derive(Debug, Clone)]
+struct Counted {
+    outcome: Outcome,
+    console: String,
+    counts: Counts,
+    applies: Vec<(usize, u64, Construction)>,
+}
+
+/// A compiled `apply`'s Toffolis, scratch wires and construction.
+fn cost(compiled: &CompiledApply) -> (usize, u64, Construction) {
+    let ops = compiled.block.ops();
+    let toffolis = ops.iter().filter(|op| matches!(op, BlockOp::Gate(gate) if gate.controls.len() == 2)).count();
+    let BlockOp::Allocate(scratch) = &ops[0] else { panic!("a scratch lifetime first") };
+    (toffolis, scratch.end - scratch.start, compiled.construction)
+}
+
+/// The run of `module` on `device` with every `apply` compiled by the gate emitter, and the counts of `device`.
+fn count_on<D: bennett_exec::Device>(
+    module: &bennett_ir::ValidModule,
+    device: &mut LowerControls<D>,
+    counts: impl Fn(&D) -> Counts,
+) -> Counted {
+    let entry = module.function_named("__bennett_entry").expect("entry");
+    let mut applies = Vec::new();
+    let mut compiler =
+        GateCompiler::new(ApplyMode::Automatic, |_: &str, compiled: &CompiledApply| applies.push(cost(compiled)));
+    let run = Executor::run_on_with_apply(module, entry, &[], Some(RUN_BUDGET), device, &mut compiler).expect("starts");
+    let counts = counts(device.inner());
+    Counted { outcome: run.outcome, console: String::from_utf8_lossy(&run.tape).into_owned(), counts, applies }
+}
+
+/// The run with `seed` on the counter alongside a simulation, every `apply` compiled by the gate emitter.
+fn counted(module: &bennett_ir::ValidModule, seed: u64) -> Counted {
+    let simulation = SimulatedDevice::new(seed, Some(MAX_CONFIGURATIONS));
+    count_on(module, &mut LowerControls::new(CountingAlongside::new(simulation)), CountingAlongside::counts)
+}
+
+/// The run on the counter without a simulation, for the circuit of the program's first `apply` and what precedes
+/// it: its synthetic outcomes can end the run at the first fault check, so only that circuit is asserted.
+fn circuits(module: &bennett_ir::ValidModule) -> Counted {
+    count_on(module, &mut LowerControls::new(CountingDevice::new(seeded_bits(SEEDS[0]))), CountingDevice::counts)
 }
 
 /// The joint probabilities of the values of several registers, in handle order.
@@ -179,8 +231,14 @@ fn single(distribution: &Distribution) -> BTreeMap<u64, f64> {
 
 /// The program at one level: measured, built with the counts, run with every seed; the result runs (asserted equal
 /// to the measuring runs) and the largest count per budget name. Checks that one step less ends an input at the
-/// budget.
-fn measured_runs(source: &Path, budgets: &[&str], width: u32, level: &str, flags: &[&str]) -> (Vec<Run>, Vec<u64>) {
+/// budget. The result build also runs on the counter with every seed (`whole_run`), or only to its first `apply`.
+fn measured_runs(
+    source: &Path,
+    budgets: &[&str],
+    width: u32,
+    (level, flags): (&str, &[&str]),
+    whole_run: bool,
+) -> (Vec<Run>, Vec<u64>, Vec<Counted>) {
     let label = source.file_stem().expect("name").to_string_lossy().into_owned();
     let mark = |i: usize| u64::MAX - i as u64;
     let measuring: Vec<(&str, String)> =
@@ -200,6 +258,24 @@ fn measured_runs(source: &Path, budgets: &[&str], width: u32, level: &str, flags
     };
     let result = link(source, &format!("handles-device-{label}-{level}-result"), flags, &defined(&most));
     let results: Vec<Run> = SEEDS.iter().map(|&seed| run(&result, seed, Some(width))).collect();
+    let counts: Vec<Counted> =
+        if whole_run { SEEDS.iter().map(|&seed| counted(&result, seed)).collect() } else { vec![circuits(&result)] };
+    for (seed, counted) in SEEDS.iter().zip(&counts) {
+        let c = &counted.counts;
+        let circuits: Vec<String> =
+            counted.applies.iter().map(|(t, s, k)| format!("{t} Toffolis, {s} scratch, {k}")).collect();
+        println!(
+            "counted {label} {level} seed {seed}: {:?}, {} one-qubit, {} two-qubit, {} Toffolis, peak {} qubits; \
+             {} applies, first: {}",
+            counted.outcome,
+            c.one_qubit,
+            c.two_qubit,
+            c.toffoli,
+            c.peak_qubits,
+            circuits.len(),
+            circuits.first().map_or("none", String::as_str),
+        );
+    }
     for (seed, (got, measuring)) in SEEDS.iter().zip(results.iter().zip(&runs)) {
         assert_eq!(
             (&got.outcome, &got.console),
@@ -219,19 +295,21 @@ fn measured_runs(source: &Path, budgets: &[&str], width: u32, level: &str, flags
         let first = got.applies.iter().find(|a| a.0 == short[i]).unwrap_or_else(|| panic!("{label} {level}: {got:?}"));
         assert!(first.3 > 0, "{label} {level}: one step less ends no input at the budget: {got:?}");
     }
-    (results, most)
+    (results, most, counts)
 }
 
 /// The program at both levels; the two print the same with every seed. Returns the runs of both levels, the
-/// distributions read before measurements of `width` qubits.
-fn on_the_device(file: &str, budgets: &[&str], width: u32) -> Vec<Run> {
+/// distributions read before measurements of `width` qubits, and the counted runs: whole runs at the levels in
+/// `whole_run`, the first `apply`'s circuit at the others.
+fn on_the_device(file: &str, budgets: &[&str], width: u32, whole_run: &[&str]) -> (Vec<Run>, Vec<Counted>) {
     let source = examples().join(file);
-    let levels: Vec<(Vec<Run>, Vec<u64>)> = std::thread::scope(|scope| {
+    let levels: Vec<(Vec<Run>, Vec<u64>, Vec<Counted>)> = std::thread::scope(|scope| {
         let handles: Vec<_> = LEVELS
             .iter()
             .map(|(level, flags)| {
                 let source = &source;
-                scope.spawn(move || measured_runs(source, budgets, width, level, flags))
+                let whole = whole_run.contains(level);
+                scope.spawn(move || measured_runs(source, budgets, width, (level, flags), whole))
             })
             .collect();
         handles.into_iter().map(|h| h.join().expect("level")).collect()
@@ -239,7 +317,13 @@ fn on_the_device(file: &str, budgets: &[&str], width: u32) -> Vec<Run> {
     for (seed, (a, b)) in SEEDS.iter().zip(levels[0].0.iter().zip(&levels[1].0)) {
         assert_eq!((&a.outcome, &a.console), (&b.outcome, &b.console), "{file} seed {seed}: -O0 and -O2 differ");
     }
-    levels.into_iter().flat_map(|(runs, _)| runs).collect()
+    let mut runs = Vec::new();
+    let mut counts = Vec::new();
+    for (level_runs, _, level_counts) in levels {
+        runs.extend(level_runs);
+        counts.extend(level_counts);
+    }
+    (runs, counts)
 }
 
 /// The native stand-in's run of `file` with `seed` (every budget unbounded): standard output, probability tables
@@ -295,7 +379,15 @@ fn the_thesis_program_runs_on_the_device() {
         assert!(same_distribution(&triple[2], &BTreeMap::from([(r, 1.0)])), "{native}");
     }
     let entangled = Distribution::from([(vec![0, 1], 0.5), (vec![1, 0], 0.5)]);
-    for run in on_the_device("thesis.c", &budgets, 1) {
+    let (runs, counts) = on_the_device("thesis.c", &budgets, 1, &["O0", "O2"]);
+    for counted in &counts {
+        assert_eq!(counted.outcome, Outcome::Returned(Some(0)), "{counted:?}");
+        let lines = results(&counted.console);
+        assert_eq!(lines.len(), 8, "{counted:?}");
+        assert!(lines.iter().all(|line| correlated(line)), "{counted:?}");
+        assert_eq!(counted.applies.len(), 8, "{counted:?}");
+    }
+    for run in runs {
         assert_eq!(run.outcome, Outcome::Returned(Some(0)), "{run:?}");
         let lines = results(&run.console);
         assert_eq!(lines.len(), 8, "{run:?}");
@@ -321,7 +413,13 @@ fn grover_over_a_c_predicate_runs_on_the_device() {
     let found = tables(&native);
     let search = found.last().expect("a table");
     assert!(search.get(&235).is_some_and(|&p| p > 0.9999), "{native}");
-    for run in on_the_device("grover_predicate.c", &budgets, 8) {
+    let (runs, counts) = on_the_device("grover_predicate.c", &budgets, 8, &["O0", "O2"]);
+    for counted in &counts {
+        assert_eq!(counted.outcome, Outcome::Returned(Some(0)), "{counted:?}");
+        assert_eq!(results(&counted.console), expected, "{counted:?}");
+        assert_eq!(counted.applies.len(), 12, "{counted:?}");
+    }
+    for run in runs {
         assert_eq!(run.outcome, Outcome::Returned(Some(0)), "{run:?}");
         assert_eq!(results(&run.console), expected, "{run:?}");
         assert_eq!(run.applies.len(), 12, "{run:?}");
@@ -331,13 +429,13 @@ fn grover_over_a_c_predicate_runs_on_the_device() {
     }
 }
 
-/// Shor's printed checks on one run: the last line factors 15, every measured `y` has nonzero probability in the
-/// stand-in's table `exponent`, one `apply` of 256 inputs per attempt.
-fn check_shor_lines(run: &Run, exponent: &BTreeMap<u64, f64>) {
-    assert_eq!(run.outcome, Outcome::Returned(Some(0)), "{run:?}");
-    let lines = results(&run.console);
+/// Shor's printed lines: the program returns 0, the last line factors 15, and every measured `y` has nonzero
+/// probability in the stand-in's table `exponent`. Returns the number of attempts.
+fn check_shor_console(outcome: Outcome, console: &str, exponent: &BTreeMap<u64, f64>) -> usize {
+    assert_eq!(outcome, Outcome::Returned(Some(0)), "{console}");
+    let lines = results(console);
     let last = lines.last().expect("a line");
-    assert!(last.ends_with(" - 15 = 3 x 5") || last.ends_with(" - 15 = 5 x 3"), "{run:?}");
+    assert!(last.ends_with(" - 15 = 3 x 5") || last.ends_with(" - 15 = 5 x 3"), "{console}");
     for line in &lines {
         let y: u64 = line
             .split_once("y = ")
@@ -345,7 +443,13 @@ fn check_shor_lines(run: &Run, exponent: &BTreeMap<u64, f64>) {
             .unwrap_or_else(|| panic!("{line}"));
         assert!(exponent.get(&y).is_some_and(|&p| p > 0.0), "{line}: the stand-in gives y = {y} no weight");
     }
-    assert_eq!(run.applies.len(), lines.len(), "{run:?}");
+    lines.len()
+}
+
+/// Shor's printed checks on one run, and one `apply` of 256 inputs per attempt.
+fn check_shor_lines(run: &Run, exponent: &BTreeMap<u64, f64>) {
+    let attempts = check_shor_console(run.outcome, &run.console, exponent);
+    assert_eq!(run.applies.len(), attempts, "{run:?}");
     assert!(run.applies.iter().all(|a| a.1 == 256), "{run:?}");
 }
 
@@ -374,7 +478,20 @@ fn shor_exponent_table() -> &'static BTreeMap<u64, f64> {
 #[test]
 fn shor_for_15_runs_on_the_device() {
     let exponent = shor_exponent_table();
-    for run in on_the_device("shor15.c", &["modexp"], 8) {
+    let (runs, counts) = on_the_device("shor15.c", &["modexp"], 8, &["O0"]);
+    // -O0: three whole runs, each modexp the register form's circuit. -O2: the first modexp's circuit only.
+    let (whole, first) = counts.split_at(SEEDS.len());
+    for counted in whole {
+        let attempts = check_shor_console(counted.outcome, &counted.console, exponent);
+        assert_eq!(counted.applies.len(), attempts, "{counted:?}");
+        assert!(
+            counted.applies.iter().all(|&(toffolis, scratch, _)| (toffolis, scratch) == (1_552, 16)),
+            "{counted:?}"
+        );
+    }
+    let [first] = first else { panic!("one circuit count at -O2: {first:?}") };
+    assert!(matches!(first.applies.first(), Some((_, _, Construction::StepMachine { .. }))), "{first:?}");
+    for run in runs {
         check_shor_lines(&run, exponent);
         assert!(shor_distribution_is(&run, exponent), "{:?}\n{exponent:?}", run.before);
     }

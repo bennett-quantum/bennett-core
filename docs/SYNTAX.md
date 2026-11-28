@@ -287,8 +287,8 @@ For each value of the in fields' qubits where every control is 1, the apply targ
 block: the image, with the in fields' values written into their bytes; then the out fields' bytes are XORed
 into their qubits, or a fault code into the five low qubits of `R`. The checks, their order, the block's
 placement and the meaning are in `docs/DESIGN.md`, "`apply` to a block". Inside an applied function it is
-`quantum_in_region` before any check. The simulator evaluates it directly; the gate emitter compiles it, and the
-CLI's counter, OpenQASM writer and `--apply-circuit` do not use that compilation yet.
+`quantum_in_region` before any check. The simulator evaluates it directly; the CLI's counter, OpenQASM writer
+and `--apply-circuit` run the gate emitter's circuit for it.
 
 ## Registers are not integers
 

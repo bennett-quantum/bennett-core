@@ -262,9 +262,15 @@ released inside one call, so repetition keeps the peak of a single call at the s
 
 `bennett run --device count` reports gate totals, peak allocated qubits including scratch, and depth.
 A gate's layer is one plus the latest layer on any of its wires. Allocation starts a fresh wire at layer
-zero. Measurements contribute no gate layers. The CLI takes synthetic measurement bits from a seeded
-generator (`--seed`, default 0) and prints the source and the consumed bits in order. Counts describe
-the execution for those bits.
+zero. Measurements contribute no gate layers. By default the CLI takes synthetic measurement bits from a
+seeded generator (`--seed`, default 0) and prints the source and the consumed bits in order. Counts describe
+the execution for those bits, so a program whose control reads a measurement (a C program reading its fault
+register after an `apply`, say) can follow another execution than the circuit's, or stop where it would not.
+`--count-outcomes simulated` counts alongside a simulation instead (`bennett_emit::CountingAlongside` over
+`SimulatedDevice`): the simulation carries out every counted command and gives each measurement its sampled
+outcome, as the OpenQASM writer's simulated outcomes do, with the same configuration limit
+(`--max-configurations`, by default 2^20; beyond it the run is refused by name, naming `--count-outcomes
+synthetic`).
 The library counter also accepts a fixed sequence or a source that always gives zero.
 The counter and the lowering wrapper keep the live wires as runs, one entry per allocation however
 wide, and a layer only for the wires a gate has acted on; a block's summary keeps its scratch the same
@@ -348,8 +354,8 @@ a run whose state needs more is refused by name with no trace published, and the
 `--qasm-outcomes synthetic`. With that
 option the writer takes the counter's seeded synthetic bits instead and simulates nothing; an annotated
 outcome can then have probability zero. The file's header comment says which kind of outcomes it carries.
-The counter keeps its synthetic bits, so where control depends on a measurement its counts can describe
-another execution.
+The counter keeps its synthetic bits unless `--count-outcomes simulated` is given, so by default, where
+control depends on a measurement, its counts can describe another execution.
 The file follows the ordinary control decisions taken for the recorded outcomes and omits the ordinary
 control program. A `release_zero` request assumes a replay with the recorded outcomes. Running the
 file may produce different measurements while still issuing the recorded sequence of gates. The writer
@@ -1138,7 +1144,9 @@ Words wider than 128 bits (out fields can be) are compared bit by bit, never as 
 `modexp` of `examples/handles/shor.c`, written as a device program (the block `{base, modulus, exponent,
 residue}`, the fixture's `powmod`), compiles at its measured budget of 100 steps to the register form's
 circuit: 962 one-qubit gates, 3,236 CNOTs, 1,552 Toffolis, 16 scratch wires (37 qubits with its interface).
-With one step less, an input ends at the budget, and the step machine's circuit has 74,162 Toffolis. Tests
+With one step less, an input ends at the budget, and the step machine's circuit has 74,162 Toffolis. The same
+function with `powmod` inlined, as clang `-O2` compiles it, takes the step machine at its measured budget (a cost
+debt, "Translating the handle interface", "Their counts"). Tests
 (`crates/emit/tests/block_apply.rs`) compare the simulator's direct evaluation with this circuit on the
 executor's gate compiler path, state against state: in the small cases with every value of every in field
 present and out, fault and control qubits in superposition (unequal amplitudes and phases on the fault qubits
@@ -1254,8 +1262,8 @@ that cannot be placed ends each input's run before any step, a count of 0. Undoi
 again: the XOR is its own inverse.
 
 The gate emitter compiles it ("`apply` to a block" under the emitter's measurements above) and the executor
-runs that circuit when it is given a gate compiler for both forms (`bennett_emit::GateCompiler`); a compiler
-without the form, which the CLI's counter, OpenQASM writer and `--apply-circuit` still use, refuses it by name
+runs that circuit when it is given a gate compiler for both forms (`bennett_emit::GateCompiler`), as the CLI's
+counter, OpenQASM writer and `--apply-circuit` are; a compiler without the form refuses it by name
 (`RunError::Device`, "apply to a block is evaluated by the simulator only").
 
 ## From C to a device program (`front`)
@@ -1769,6 +1777,28 @@ oracle (base 4 in the applied function) and asserts that the printed checks pass
 The budgets measured on the device, at `-O0` and `-O2`: `negate` 17 and 17 steps, `is_marked` 21 and 21, `modexp`
 100 and 99 (the stand-in counts its own steps, `docs/HANDLES.md`, section 7).
 
+**Their counts.** The result builds also run on the counter with every `apply` compiled by the gate emitter. Each
+program measures its fault register after every `apply` (`bq_faults_check`); with the counter's default synthetic
+bits that measurement reads a nonzero code and the program ends there (status 4, after 1 to 10 gates at seed 0),
+so the test counts alongside a simulation (`--count-outcomes simulated`, `CountingAlongside`), whose outcomes are
+the state's: each program runs to its end with the output checks of the simulator's runs. Measured, the same at
+`-O0` and `-O2` with every seed but where named:
+
+| Program | Each `apply`'s circuit | Whole run |
+|---|---|---|
+| Thesis program (`negate`, 8 shots) | definite, 0 Toffolis, 1 scratch qubit | 40 one-qubit, 24 two-qubit, 0 Toffolis, peak 8 qubits |
+| Grover over a C predicate (`is_marked`, 12 iterations) | definite, 156 Toffolis, 175 scratch qubits | 682 one-qubit, 4,680 two-qubit, 2,016 Toffolis, peak 189 qubits |
+| Shor for 15, `-O0` (`modexp`, 1 to 3 attempts) | in place, 1,552 Toffolis, 16 scratch qubits | per attempt 978 one-qubit, 3,276 two-qubit, 1,552 Toffolis; peak 33 qubits |
+| Shor for 15, `-O2` | step machine (94 ticks), 72,900 Toffolis, 6,203 scratch qubits | not measured |
+
+At `-O0` Shor's `modexp` is the register form's circuit exactly (1,552 Toffolis; the register-form harness peaks at
+47 qubits, this program at 33). At `-O2` clang inlines `powmod` into `modexp`: the loop is then the applied
+function's own, its modulus a value loaded from the block, and its entry test leads to a preheader. The in-place
+construction recognises a loop whose modulus is a constant or a parameter and whose entry test leads to the loop,
+so this one takes the step machine, 47 times the register form's Toffolis: a cost debt ("Not yet"). Its whole run
+is not counted because the counter's simulation of a circuit with 6,203 scratch qubits takes far longer than the
+other runs (over 30 minutes of one core, unfinished); the test counts its first `apply`'s circuit only.
+
 **Grover over SQLite on the device** (`front/tests/tests/handles_sqlite.rs`). The example
 (`examples/handles/grover_sqlite.c`) and the pinned SQLite 3.54.1 amalgamation (its SHA-256 checked) are two units
 of one link by `rt/musl/link.py`, every unit through `bennett-cc`, with SQLite's default Unix VFS, musl's normal
@@ -1790,16 +1820,6 @@ default run makes the same checks on a witness of the same shape without SQLite 
 reached through a table of function pointers in ordinary memory, a checksum that clang `-O2` vectorises into a
 reduction, a floating-point comparison; only ID 11 matches), `B` = 327 at `-O0` and 282 at `-O2`, in about
 3.5 minutes; with the truth table changed to ID 12 the test fails at the first `apply`.
-
-Every `apply` of these programs runs on the simulator's direct evaluation. The counter, the OpenQASM writer and
-`--apply-circuit` of the CLI stop at the first one by name ("apply to a block is evaluated by the simulator
-only"): the gate emitter compiles the form, but the CLI does not use that compilation yet. The Toffoli and qubit
-counts of these programs wait on that and on the counter's synthetic measurement bits. Each program measures its
-fault register after every `apply` (`bq_faults_check`); the counter gives that measurement its seeded synthetic
-bits, not the register's value, so even with the `apply` removed each program reads a nonzero fault code there and
-ends (`fault bad_gate in negate`, `in is_marked`, `in modexp`, status 4, after 1 to 10 gates at seed 0), and its
-counts describe that short execution. A count of the whole program needs the counter to take those outcomes from
-the state (as the OpenQASM writer does by default) or another source.
 
 The simulator holds a released register's qubits as unnamed columns (the partial trace kept exactly), so a register
 released while entangled keeps its values in the state: Shor for 15 releases its residue register (4 values) in
@@ -3162,10 +3182,12 @@ The handle interface's front end ("The declaration check" above; the old layer s
   `crates/emit/tests/block_apply.rs`, with a recursive function of the pointer's type beside it, "recursive call
   frames"; the simulator gives 7). Route: memory facts in the constant analysis along control flow, the image's
   known bytes carried across edges, met at joins and removed by any store or call that may change them.
-- **Only the simulator's direct evaluation runs a translated `bq_apply` from the CLI.** The gate emitter
-  compiles the device's `apply` to a block, but the CLI's counter, OpenQASM writer and `--apply-circuit` refuse
-  it by name. Route: the rest of D17, the CLI on the emitter's compiler for both forms (`docs/HANDLES.md`,
-  section 14).
+- **Shor for 15 at `-O2` costs 72,900 Toffolis per `modexp` in the block form** (the register form's 1,552 at
+  `-O0`): the in-place construction recognises one loop shape, a modulus that is a constant or a parameter and an
+  entry test that leads to the loop, and clang's inlined loop has a modulus loaded from the block and a
+  preheader. Route: the in-place proof as a property of the carried residue's updates rather than of a block
+  layout ("Translating the handle interface", "Their counts"); and, for whole-run counts of such circuits, a
+  bit-parallel simulation of permutation blocks in the simulated device.
 - **`out_of_handles` is not tested through C.** It needs 2^64 - 1 allocations; the device's own tests cover the
   check. Route: none needed beyond the device's.
 - **A program that uses both interfaces is refused by name.** Cheap to reverse: one test in

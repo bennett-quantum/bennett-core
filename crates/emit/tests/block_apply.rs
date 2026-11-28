@@ -930,3 +930,53 @@ fn an_unread_image_costs_no_memory_per_byte() {
         assert_eq!(outcome, Outcome::Returned(Some(0)));
     });
 }
+
+/// Shor for 15's `modexp` as clang -O2 compiles `examples/handles/shor.c`: `powmod` inlined, so the loop is the
+/// applied function's own and its exit stores the residue into the block before the return.
+const MODEXP_INLINED: &str = "    %exponent = add i64 %b, 16
+    %v = load i64 %exponent
+    %modulus = add i64 %b, 8
+    %v.1 = load i64 %modulus
+    %tobool.not7.i = icmp eq i64 %v, 0
+    br %tobool.not7.i, powmod.exit(i64 1), for.body.i.preheader
+for.body.i.preheader:
+    %v.2 = load i64 %b
+    br for.body.i(i64 1, %v.2, %v)
+for.body.i(i64 %result.010.i, i64 %base.addr.09.i, i64 %exponent.addr.08.i):
+    %and.i = and i64 %exponent.addr.08.i, 1
+    %tobool1.not.i = icmp eq i64 %and.i, 0
+    br %tobool1.not.i, for.inc.i(%result.010.i), if.then.i
+if.then.i:
+    %mul.i = mul i64 %base.addr.09.i, %result.010.i
+    %rem.i = urem i64 %mul.i, %v.1
+    br for.inc.i(%rem.i)
+for.inc.i(i64 %result.1.i):
+    %shr.i = lshr i64 %exponent.addr.08.i, 1
+    %mul2.i = mul i64 %base.addr.09.i, %base.addr.09.i
+    %rem3.i = urem i64 %mul2.i, %v.1
+    %tobool.not.i = icmp ult i64 %exponent.addr.08.i, 2
+    br %tobool.not.i, powmod.exit(%result.1.i), for.body.i(%result.1.i, %rem3.i, %shr.i)
+powmod.exit(i64 %result.0.lcssa.i):
+    %residue = add i64 %b, 24
+    store i64 %result.0.lcssa.i, %residue
+    ret";
+
+/// A cost debt, measured (`docs/DESIGN.md`, "`apply` to a block"): the in-place construction recognises the
+/// loop of the register form and of `powmod` as a copied call, whose modulus is a parameter, but not this one,
+/// whose modulus is loaded from the block and whose entry test leads to a preheader, so it takes the step
+/// machine. The circuit gives the direct evaluation's state at the budgets around its measured steps.
+#[test]
+fn shor_for_15_inlined_agrees_on_the_step_machine() {
+    let case = |budget| Case { body: MODEXP_INLINED, helpers: "", ..shor(budget) };
+    let measured = agree(&case(1000), ApplyMode::Automatic, "measuring inlined Shor").expect("a step count");
+    for budget in [measured - 1, measured] {
+        agree(&case(budget), ApplyMode::Automatic, &format!("inlined Shor, budget {budget}"));
+    }
+    let (_, _, compiled) = emitted(&case(measured).module(), ApplyMode::Automatic);
+    let cost = compiled[0].1;
+    println!(
+        "| Shor 15 inlined block | budget {measured} | {:?} | scratch {} | {} |",
+        cost.gates, cost.scratch, cost.construction
+    );
+    assert!(matches!(cost.construction, Construction::StepMachine { .. }), "{cost:?}: update the debt");
+}
