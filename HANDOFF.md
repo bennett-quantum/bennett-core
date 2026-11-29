@@ -250,8 +250,8 @@ kept as calls, code under a qubit) are in the 2026-11-28 file in `docs/RECORDS.m
 - † Refused inside emitted `apply`: recursion and more than 16,384 copied slots and program points, `retaddr`,
   `setjmp`/`longjmp`, a varying address with no proved bound, an impossible recursive target from joined address
   bits. Saved decisions trace at most eight argument qubits and 2^20 attempts; the modular value proof enumerates at
-  most eight exponent qubits; the call planner knows the block's bytes only in the entry block. Fixed limits are
-  derived from the program's work count when a measured program reaches them.
+  most eight exponent qubits; the call planner knows the block's bytes only in the entry block. These limits and every
+  other numeric constant of the tools are rows of `docs/CONSTANTS.md`, the 39 bare ones each with its route.
 - Copied call results do not prove indirect addresses, switches or shift amounts in the step machine. Return
   analysis is quadratic for distinct literal indirect targets and visits calls behind a literal condition; a
   discarded call can exhaust the proof allowance and cause a refusal; one unproved store address disables
@@ -346,7 +346,7 @@ file in `docs/RECORDS.md`.
   and the whole HANDOFF of 2026-11-28 (part two).
 - `docs/HANDLES.md` (the C interface, its claims and what the device and runtime must provide), `docs/DESIGN.md` (the
   model, decisions in code, tests, "Not yet"), `docs/SYNTAX.md` (text form), `docs/MARKERS.md` (the frozen marker
-  interface), `docs/CHECKS.md`, `docs/NorthStar.md` and `docs/northstar-review.md`, `docs/AUDITION.md`,
+  interface), `docs/CHECKS.md`, `docs/CONSTANTS.md` (numeric constants), `docs/NorthStar.md` and `docs/northstar-review.md`, `docs/AUDITION.md`,
   `docs/SALVAGE.md`; the [model paper](docs/paper/README.md).
 - Experiments: `experiments/c-corpus`, `sqlite-on-device`, `northstar-ladder`, `journal-content`, `lua-probe`,
   `libc-probe`; runtimes: `rt/musl`, `rt/softfloat`, `rt/libgcc` (each with a `README.md`).

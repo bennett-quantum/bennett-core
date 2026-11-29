@@ -3189,9 +3189,12 @@ Tests constrain behavior, with witnesses that would fail for the intended defect
   stack or asymptotic cost. Report throughput, work and memory separately from correctness; do not gate
   correctness on noisy wall time. A measurement must exercise the path whose cost it claims.
 
-The ten automatic checks, their entry points, seeded witnesses, pin scope, and hook installation are in
+The automatic checks, their entry points, seeded witnesses, pin scope, and hook installation are in
 `docs/CHECKS.md`. Each uses exact expectations or source/compiler discovery, without a maintained
 example list, allowed-hit count, mutation percentage, or performance threshold. Gaps stay explicit debts.
+Every named numeric constant of the tools has a row in `docs/CONSTANTS.md`: a definition with its reference, a
+derived value with its derivation, or a bare value with its route. The bare rows are the one recorded list; it may
+only shrink.
 
 ## Not yet
 

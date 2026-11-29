@@ -9,6 +9,9 @@ import sys
 import tarfile
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import checks  # noqa: E402  (the constants table's base, shared with the tree check)
+
 
 def git(root, *args):
     return subprocess.check_output(['git', '-C', str(root), *args], text=True).strip()
@@ -33,7 +36,16 @@ def check_revision(root, sha):
             tar.extractall(tree, filter='data')
         manifest = tree / '.check-manifest'
         manifest.write_text(git(root, 'ls-tree', '-r', '--name-only', sha) + '\n')
-        env = os.environ | {'BENNETT_CHECK_MANIFEST': str(manifest)}
+        # The table whose bare rows this revision may only shrink (docs/CONSTANTS.md), from the revision's own
+        # merge base, never from the caller's environment; a push without a base is refused.
+        base = checks.git_output(root, 'merge-base', sha, 'refs/remotes/origin/main')
+        recorded = checks.recorded_table(root, base.strip(), sha) if base else None
+        if recorded is None:
+            raise RuntimeError(f'no base revision for {sha}: fetch origin/main to compare its constants table with')
+        table = tree / '.check-base-constants'
+        table.write_text(recorded)
+        env = os.environ | {'BENNETT_CHECK_MANIFEST': str(manifest), 'BENNETT_CHECK_BASE_TABLE': str(table)}
+        env.pop('BENNETT_CHECK_BASE', None)
         # Do not let a caller's build location reuse artifacts from an unrelated revision.
         env.pop('CARGO_TARGET_DIR', None)
         env.pop('BENNETT_FRONT', None)

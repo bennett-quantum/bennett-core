@@ -1629,7 +1629,7 @@ Not to be started: the former steps on ordinary guards (1c), placement P2 and P3
 
 ### Debts
 
-- Call expansion has a fixed limit of 16,384 slots and program points, checked before emitting any gates for the `apply`. If a measured program reaches it, derive the limit from the program's own work count.
+- Call expansion's limit of 16,384 slots and program points and the other fixed limits: rows of `docs/CONSTANTS.md` (bare row B1 and the rest, each with its route).
 - In the step machine, copied call results still do not prove indirect addresses, switches or shift amounts. Memory-address and arithmetic proofs can use facts common to all normal returns.
 - For saved decisions, the emitter traces at most eight argument qubits and 2^20 instruction or terminator attempts before falling back to full widths and the full remaining budget.
 - Indirect-call return analysis is quadratic for distinct literal targets in straight-line code and visits calls
