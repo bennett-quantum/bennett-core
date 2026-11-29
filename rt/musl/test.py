@@ -72,7 +72,7 @@ ARGUMENT_CASES = [
     ("budget", "budget-range", b"prog", [b"18446744073709551616"], ["-O0"]),
     ("budget", "budget-rest", b"prog", [b"12abc"], ["-O0"]),
     ("budget", "budget-missing", b"prog", [], ["-O0"]),
-    ("budget", "budget-longest", b"prog", [LONGEST], ["-O0"], ["--argument-bytes=135168"]),
+    ("budget", "budget-longest", b"prog", [LONGEST], ["-O0"]),
 ]
 
 
@@ -111,21 +111,31 @@ def code_lines(path):
     return [line for line in path.read_text().splitlines() if not line.startswith("data ")]
 
 
-def relink(args, source, level, arguments, name):
+def relink(args, source, level, arguments, name, area):
     program = args.out / f"relink-{name}{level}.bn"
     linked = run(["python3", HERE / "link.py", source, "--libdir", args.libdir, "--front", args.front,
-                  f"--clang-flag={level}", "-o", program, "--", *arguments])
+                  f"--clang-flag={level}", f"--argument-bytes={area}", "-o", program, "--", *arguments])
     assert linked.returncode == 0, linked.stderr
     return program
 
 
+def area_for(*argument_sets):
+    """The argument area that holds each of these sets with link.py's default argv[0], prog: the bytes of the
+    longest set, each string with its NUL."""
+    return max(sum(len(text) + 1 for text in ["prog", *arguments]) for arguments in argument_sets)
+
+
 def relinked_images(args):
-    """A relink with other arguments, in count and in length, changes the image's data only: every function and
-    the memory size are the same text. main sees each set of arguments; the applied function (a second entry;
-    quantum operations in main of a musl-linked program are refused today) takes the same steps in both."""
+    """A relink with other arguments, in count and in length, and the same argument area (--argument-bytes)
+    changes the image's data only: every function and the memory size are the same text. main sees each set of
+    arguments; the applied function (a second entry; quantum operations in main of a musl-linked program are
+    refused today) takes the same steps in both. Without the option each link's area is the bytes its own
+    arguments need, so the memory sizes differ."""
     runs = []
-    for name, arguments in (("one", ["1000"]), ("three", ["77", "a longer second argument", ""])):
-        program = relink(args, HERE / "tests/args-apply.c", "-O0", arguments, name)
+    sets = (("one", ["1000"]), ("three", ["77", "a longer second argument", ""]))
+    area = area_for(*(arguments for _, arguments in sets))
+    for name, arguments in sets:
+        program = relink(args, HERE / "tests/args-apply.c", "-O0", arguments, name, area)
         classical = run([args.executor, "run", "--entry", "__bennett_entry", "--budget", 100000000, program])
         assert classical.returncode == 0 and f'console: "budget {arguments[0]}\\n"' in classical.stdout, classical
         applied = run([args.executor, "run", "--entry", "applied_entry", "--stats", "--budget", 100000000, program])
@@ -137,8 +147,10 @@ def relinked_images(args):
     (first, first_counts), (second, second_counts) = runs
     assert first_counts == second_counts, (first_counts, second_counts)
     assert first == second, next((a, b) for a, b in zip(first, second) if a != b)
-    optimised = [code_lines(relink(args, HERE / "tests/args.c", "-O2", arguments, name))
-                 for name, arguments in (("none", []), ("several", ["x" * 100, "", "y"]))]
+    optimised_sets = (("none", []), ("several", ["x" * 100, "", "y"]))
+    optimised_area = area_for(*(arguments for _, arguments in optimised_sets))
+    optimised = [code_lines(relink(args, HERE / "tests/args.c", "-O2", arguments, name, optimised_area))
+                 for name, arguments in optimised_sets]
     assert optimised[0] == optimised[1], next((a, b) for a, b in zip(*optimised) if a != b)
     # Arguments that do not fit the area are refused by name.
     refused = run(["python3", HERE / "link.py", HERE / "tests/args.c", "--libdir", args.libdir, "--front", args.front,

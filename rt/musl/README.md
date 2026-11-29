@@ -234,10 +234,10 @@ not UTF-8), NUL-terminated and contiguous in writable data of the image, and `ar
 declares the count and the strings' area, which `link.py` defines with the other inputs; `start.c` builds from
 them, on its own frame, the one array of pointers musl's start-up reads: `argv`, its null pointer, the empty
 environment's null pointer and the auxiliary vector, as on a Linux process's initial stack (`8 * (argc + 8)` bytes
-of the stack). Start-up reads nothing but the image. The area's size is a link parameter, `--argument-bytes`
-(4096 by default); the strings with their NULs must fit. Because its size does not depend on the arguments and
-both values are writable, so that no optimiser takes them into code, a relink with other arguments changes the
-image's data only: every function is the same text, so an applied function given the same inputs takes the
+of the stack). Start-up reads nothing but the image. The area's size is by default the strings' bytes with their
+NULs, computed at link; `--argument-bytes N` gives it instead, and the strings with their NULs must fit. Given the
+same `--argument-bytes`, so that the size does not depend on the arguments, and since both values are writable,
+so that no optimiser takes them into code, a relink with other arguments changes the image's data only: every function is the same text, so an applied function given the same inputs takes the
 same steps in both images. A caller that reads `argc` or `argv` can give it other inputs, and the whole run's
 step count can differ, since start-up reads the strings (an empty `main` takes 2,229 steps with `argv[0]`
 `prog` and 2,239 with `progg`). Each

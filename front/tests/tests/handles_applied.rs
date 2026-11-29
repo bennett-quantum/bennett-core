@@ -45,15 +45,26 @@ fn musl_built() {
     });
 }
 
-/// The program `file` linked with musl at `flags`, with the extra clang options `defines` and the run arguments
-/// `arguments`: the device program and its text.
-fn link_text(file: &str, name: &str, flags: &[&str], defines: &[String], arguments: &[&str]) -> String {
+/// The program `file` linked with musl at `flags`, with the extra clang options `defines`, the run arguments
+/// `arguments` and, if given, an argument area of `area` bytes (`--argument-bytes`; by default `link.py` sizes it
+/// from the arguments): the device program and its text.
+fn link_text(
+    file: &str,
+    name: &str,
+    flags: &[&str],
+    defines: &[String],
+    arguments: &[&str],
+    area: Option<usize>,
+) -> String {
     musl_built();
     let output = out_dir().join(format!("{name}.bn"));
     let mut command = Command::new("python3");
     command.arg(root().join("rt/musl/link.py")).arg(programs().join(file)).arg("-o").arg(&output);
     for flag in flags.iter().copied().chain(defines.iter().map(String::as_str)) {
         command.arg(format!("--clang-flag={flag}"));
+    }
+    if let Some(area) = area {
+        command.arg(format!("--argument-bytes={area}"));
     }
     command.arg("--").args(arguments);
     let linked = command.output().expect("musl link");
@@ -62,7 +73,7 @@ fn link_text(file: &str, name: &str, flags: &[&str], defines: &[String], argumen
 }
 
 fn link(file: &str, name: &str, flags: &[&str], defines: &[String]) -> ValidModule {
-    bennett_ir::load(&link_text(file, name, flags, defines, &[])).expect("valid device program")
+    bennett_ir::load(&link_text(file, name, flags, defines, &[], None)).expect("valid device program")
 }
 
 /// `-DBQ_BUDGET_<name>=<value>` for each budget.
@@ -499,17 +510,23 @@ fn collatz_steps(start: u64) -> u64 {
 #[test]
 fn relinking_with_other_arguments_changes_only_the_data_and_not_the_applied_steps() {
     let sets: [&[&str]; 2] = [&["1000"], &["77", "a longer second argument", ""]];
+    // One argument area for both links, so that the code may stay the same: the bytes of the longer set with
+    // `link.py`'s default `argv[0]`, `prog`, each string with its NUL.
+    let area = sets.iter().map(|set| ["prog"].iter().chain(set.iter()).map(|text| text.len() + 1).sum()).max();
     at_both_levels(|level, flags| {
         let label = format!("args-{level}");
         let measuring = budget_defines(&[("search", "BQ_UNBOUNDED".into())]);
-        let text = link_text("args_apply.c", &format!("handles-applied-{label}-measure"), flags, &measuring, sets[0]);
+        let text =
+            link_text("args_apply.c", &format!("handles-applied-{label}-measure"), flags, &measuring, sets[0], area);
         let measured = run(&bennett_ir::load(&text).expect("valid"), SEEDS[0]);
         let count = measured.applies[0].2.expect("a count");
         let defined = budget_defines(&[("search", count.to_string())]);
         let texts: Vec<String> = sets
             .iter()
             .enumerate()
-            .map(|(i, set)| link_text("args_apply.c", &format!("handles-applied-{label}-{i}"), flags, &defined, set))
+            .map(|(i, set)| {
+                link_text("args_apply.c", &format!("handles-applied-{label}-{i}"), flags, &defined, set, area)
+            })
             .collect();
         assert_eq!(code_lines(&texts[0]), code_lines(&texts[1]), "{label}: the relink changed the code");
         let mut reports = Vec::new();

@@ -110,18 +110,26 @@ fn link_suite(suite: &str, tag: &str, link_flags: &[&str], args: &[&str]) -> ben
     bennett_ir::load(&text).expect("valid device module")
 }
 
-/// The fixed `memory_size` of `suite` (independent of `argv` because `__bennett_argument_bytes`
-/// has a fixed 4096-byte footprint).
-fn suite_memory_size(suite: &str) -> u64 {
-    static SIZES: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
+/// The decimal digits of the widest edge, `u64::MAX`. The edge is passed zero-padded to this width
+/// (`strtoull` in base 10 reads it so), so the probe link and the case link have arguments of the same
+/// length, hence the same argument area (`link.py` sizes it from the arguments) and the same memory size.
+fn edge_digits() -> usize {
+    u64::MAX.to_string().len()
+}
+
+/// The `memory_size` of `suite` linked with the arguments `[case, edge]` for any case of `case`'s length.
+fn suite_memory_size(suite: &str, case: &str) -> u64 {
+    static SIZES: OnceLock<Mutex<HashMap<(String, usize), u64>>> = OnceLock::new();
     let cache = SIZES.get_or_init(|| Mutex::new(HashMap::new()));
     let mut guard = cache.lock().expect("memory size cache lock");
-    if let Some(&size) = guard.get(suite) {
+    let key = (suite.to_owned(), case.len());
+    if let Some(&size) = guard.get(&key) {
         return size;
     }
-    let module = link_suite(suite, "probe-size", &[], &["agree"]);
+    let placeholder = "0".repeat(edge_digits());
+    let module = link_suite(suite, &format!("probe-size-{}", case.len()), &[], &[case, &placeholder]);
     let size = module.memory_size;
-    guard.insert(suite.to_owned(), size);
+    guard.insert(key, size);
     size
 }
 
@@ -129,8 +137,8 @@ fn suite_memory_size(suite: &str) -> u64 {
 /// `memory_size` as `argv[2]` and asserts that the linked module's `memory_size` matches it.
 fn run_device(suite: &str, case: &str, pass_edge: bool) -> (Outcome, String) {
     let module = if pass_edge {
-        let edge = suite_memory_size(suite);
-        let edge_str = edge.to_string();
+        let edge = suite_memory_size(suite, case);
+        let edge_str = format!("{edge:0width$}", width = edge_digits());
         let module = link_suite(suite, case, &[], &[case, &edge_str]);
         assert_eq!(module.memory_size, edge, "{suite} {case}: memory_size shifted across relink");
         module
