@@ -1840,14 +1840,13 @@ check, before any result, after 8 gates for the thesis program, 575 for Grover a
 seed 7 the thesis program prints its first shot and ends at its second check, after 16 gates. Whether and where
 the synthetic bits stop a program depends on the seed, so the test counts alongside a simulation (`--count-outcomes simulated`, `CountingAlongside`), whose outcomes are
 the state's: each program runs to its end with the output checks of the simulator's runs, and the test asserts
-the counts below. Measured, the same at `-O0` and `-O2` with every seed but where named:
+the counts below and each seed's printed result. Measured, the same at `-O0` and `-O2` with every seed:
 
 | Program | Each `apply`'s circuit | Whole run |
 |---|---|---|
 | Thesis program (`negate`, 8 shots) | definite, 0 Toffolis, 1 scratch qubit | 40 one-qubit, 24 two-qubit, 0 Toffolis, peak 8 qubits |
 | Grover over a C predicate (`is_marked`, 12 iterations) | definite, 156 Toffolis, 175 scratch qubits | 682 one-qubit, 4,680 two-qubit, 2,016 Toffolis, peak 189 qubits |
-| Shor for 15, `-O0` (`modexp`, 1 to 3 attempts) | in place, 1,552 Toffolis, 16 scratch qubits | per attempt 978 one-qubit, 3,276 two-qubit, 1,552 Toffolis; peak 33 qubits |
-| Shor for 15, `-O2` | in place, 1,552 Toffolis, 16 scratch qubits | seed 2, one attempt: 978 one-qubit, 3,276 two-qubit, 1,552 Toffolis, peak 33 qubits |
+| Shor for 15 (`modexp`, 3, 1 and 3 attempts with seeds 1, 2 and 3) | in place, 1,552 Toffolis, 16 scratch qubits | per attempt 978 one-qubit, 3,276 two-qubit, 1,552 Toffolis; peak 33 qubits |
 
 At both levels Shor's `modexp` has the register form's in-place cost. At `-O2` clang inlines
 `powmod` into `modexp`. The proof follows the block's fixed address through the loads of the base and

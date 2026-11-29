@@ -11,9 +11,9 @@
 //! compared with the stand-in's table (`same_distribution`). The result builds also run on the counter through the
 //! gate emitter (`counted`), every `apply` compiled to gates, with the measurement outcomes of a simulation of the
 //! counted commands, so that each program reads its fault register and its results as on the simulator and runs to
-//! its end: the same checks of its output hold, and the Toffoli and qubit counts of each `apply` and of the whole
-//! run are printed. For Shor at `-O2` the test counts the first `modexp` circuit (`circuits`) and checks
-//! its construction, Toffolis, scratch and peak qubits.
+//! its end: the same checks of its output hold, and each level's and seed's counted run is asserted against its row
+//! of the milestone table (`Row`): each `apply`'s Toffolis, scratch and construction, the whole run's one-qubit,
+//! two-qubit and Toffoli gates and peak qubits, the outcome and the printed result.
 use bennett_emit::{
     ApplyMode, CompiledApply, Construction, CountingAlongside, CountingDevice, Counts, GateCompiler, LowerControls,
     seeded_bits,
@@ -113,10 +113,27 @@ fn counted(module: &bennett_ir::ValidModule, seed: u64) -> Counted {
     count_on(module, &mut LowerControls::new(CountingAlongside::new(simulation)), CountingAlongside::counts)
 }
 
-/// The run on the counter without a simulation, for the circuit of the program's first `apply` and what precedes
-/// it: its synthetic outcomes can end the run at the first fault check, so only that circuit is asserted.
-fn circuits(module: &bennett_ir::ValidModule) -> Counted {
-    count_on(module, &mut LowerControls::new(CountingDevice::new(seeded_bits(SEEDS[0]))), CountingDevice::counts)
+/// One seed's row of the milestone table, the same at `-O0` and `-O2`: the circuit of every `apply` (Toffolis,
+/// scratch wires, construction) and their number, the whole counted run's one-qubit, two-qubit and Toffoli gates
+/// and peak qubits, and its printed result. Every run returns 0.
+struct Row {
+    seed: u64,
+    apply: (usize, u64, Construction),
+    applies: usize,
+    totals: (u128, u128, u128, u64),
+    console: String,
+}
+
+/// Asserts each counted run of `on_the_device` (the levels in order, each with every seed) against its seed's row.
+fn assert_rows(label: &str, counts: &[Counted], rows: &[Row; SEEDS.len()]) {
+    assert_eq!(counts.len(), LEVELS.len() * SEEDS.len(), "{label}: {counts:?}");
+    for (i, counted) in counts.iter().enumerate() {
+        let (level, row) = (LEVELS[i / SEEDS.len()].0, &rows[i % SEEDS.len()]);
+        assert_eq!(row.seed, SEEDS[i % SEEDS.len()], "{label}: the rows in seed order");
+        let got = (counted.outcome, counted.applies.clone(), totals(counted), counted.console.as_str());
+        let want = (Outcome::Returned(Some(0)), vec![row.apply; row.applies], row.totals, row.console.as_str());
+        assert_eq!(got, want, "{label} {level} seed {}", row.seed);
+    }
 }
 
 /// The joint probabilities of the values of several registers, in handle order.
@@ -236,13 +253,12 @@ fn single(distribution: &Distribution) -> BTreeMap<u64, f64> {
 
 /// The program at one level: measured, built with the counts, run with every seed; the result runs (asserted equal
 /// to the measuring runs) and the largest count per budget name. Checks that one step less ends an input at the
-/// budget. The result build also runs on the counter with every seed (`whole_run`), or only to its first `apply`.
+/// budget. The result build also runs on the counter to its end with every seed (`counted`).
 fn measured_runs(
     source: &Path,
     budgets: &[&str],
     width: u32,
     (level, flags): (&str, &[&str]),
-    whole_run: bool,
 ) -> (Vec<Run>, Vec<u64>, Vec<Counted>) {
     let label = source.file_stem().expect("name").to_string_lossy().into_owned();
     let mark = |i: usize| u64::MAX - i as u64;
@@ -263,8 +279,7 @@ fn measured_runs(
     };
     let result = link(source, &format!("handles-device-{label}-{level}-result"), flags, &defined(&most));
     let results: Vec<Run> = SEEDS.iter().map(|&seed| run(&result, seed, Some(width))).collect();
-    let counts: Vec<Counted> =
-        if whole_run { SEEDS.iter().map(|&seed| counted(&result, seed)).collect() } else { vec![circuits(&result)] };
+    let counts: Vec<Counted> = SEEDS.iter().map(|&seed| counted(&result, seed)).collect();
     for (seed, counted) in SEEDS.iter().zip(&counts) {
         let c = &counted.counts;
         let circuits: Vec<String> =
@@ -304,17 +319,15 @@ fn measured_runs(
 }
 
 /// The program at both levels; the two print the same with every seed. Returns the runs of both levels, the
-/// distributions read before measurements of `width` qubits, and the counted runs: whole runs at the levels in
-/// `whole_run`, the first `apply`'s circuit at the others.
-fn on_the_device(file: &str, budgets: &[&str], width: u32, whole_run: &[&str]) -> (Vec<Run>, Vec<Counted>) {
+/// distributions read before measurements of `width` qubits, and the counted whole runs, the levels in order.
+fn on_the_device(file: &str, budgets: &[&str], width: u32) -> (Vec<Run>, Vec<Counted>) {
     let source = examples().join(file);
     let levels: Vec<(Vec<Run>, Vec<u64>, Vec<Counted>)> = std::thread::scope(|scope| {
         let handles: Vec<_> = LEVELS
             .iter()
             .map(|(level, flags)| {
                 let source = &source;
-                let whole = whole_run.contains(level);
-                scope.spawn(move || measured_runs(source, budgets, width, (level, flags), whole))
+                scope.spawn(move || measured_runs(source, budgets, width, (level, flags)))
             })
             .collect();
         handles.into_iter().map(|h| h.join().expect("level")).collect()
@@ -384,18 +397,28 @@ fn the_thesis_program_runs_on_the_device() {
         assert!(same_distribution(&triple[2], &BTreeMap::from([(r, 1.0)])), "{native}");
     }
     let entangled = Distribution::from([(vec![0, 1], 0.5), (vec![1, 0], 0.5)]);
-    let (runs, counts) = on_the_device("thesis.c", &budgets, 1, &["O0", "O2"]);
+    let (runs, counts) = on_the_device("thesis.c", &budgets, 1);
     for counted in &counts {
-        assert_eq!(counted.outcome, Outcome::Returned(Some(0)), "{counted:?}");
-        let lines = results(&counted.console);
-        assert_eq!(lines.len(), 8, "{counted:?}");
-        assert!(lines.iter().all(|line| correlated(line)), "{counted:?}");
-        assert_eq!(counted.applies.len(), 8, "{counted:?}");
-        // Measured: negate is a definite circuit of no Toffoli and one scratch qubit; the whole run 40
-        // one-qubit and 24 two-qubit gates, at most 8 qubits live.
-        assert!(counted.applies.iter().all(|&(toffolis, scratch, _)| (toffolis, scratch) == (0, 1)), "{counted:?}");
-        assert_eq!(totals(counted), (40, 24, 0, 8), "{counted:?}");
+        assert!(results(&counted.console).iter().all(|line| correlated(line)), "{counted:?}");
     }
+    // Measured: negate is a definite circuit of no Toffoli and one scratch qubit; the whole run 40 one-qubit and 24
+    // two-qubit gates, at most 8 qubits live.
+    let row = |seed, console| Row {
+        seed,
+        apply: (0, 1, Construction::Definite),
+        applies: 8,
+        totals: (40, 24, 0, 8),
+        console,
+    };
+    let shots = |q: [u8; 8]| -> String {
+        q.iter().enumerate().map(|(k, q)| format!("shot {k}: q = {q}, r = {}\n", 1 - q)).collect()
+    };
+    let rows = [
+        row(1, shots([0, 0, 0, 0, 0, 1, 0, 0])),
+        row(2, shots([1, 0, 0, 1, 1, 1, 1, 1])),
+        row(3, shots([0, 1, 0, 1, 1, 0, 1, 0])),
+    ];
+    assert_rows("thesis", &counts, &rows);
     for run in runs {
         assert_eq!(run.outcome, Outcome::Returned(Some(0)), "{run:?}");
         let lines = results(&run.console);
@@ -422,16 +445,20 @@ fn grover_over_a_c_predicate_runs_on_the_device() {
     let found = tables(&native);
     let search = found.last().expect("a table");
     assert!(search.get(&235).is_some_and(|&p| p > 0.9999), "{native}");
-    let (runs, counts) = on_the_device("grover_predicate.c", &budgets, 8, &["O0", "O2"]);
+    let (runs, counts) = on_the_device("grover_predicate.c", &budgets, 8);
     for counted in &counts {
-        assert_eq!(counted.outcome, Outcome::Returned(Some(0)), "{counted:?}");
         assert_eq!(results(&counted.console), expected, "{counted:?}");
-        assert_eq!(counted.applies.len(), 12, "{counted:?}");
-        // Measured: is_marked is 156 Toffolis on 175 scratch qubits; the whole run 682 one-qubit, 4,680
-        // two-qubit and 2,016 Toffoli gates, at most 189 qubits live.
-        assert!(counted.applies.iter().all(|&(toffolis, scratch, _)| (toffolis, scratch) == (156, 175)), "{counted:?}");
-        assert_eq!(totals(counted), (682, 4_680, 2_016, 189), "{counted:?}");
     }
+    // Measured: is_marked is a definite circuit of 156 Toffolis on 175 scratch qubits; the whole run 682 one-qubit,
+    // 4,680 two-qubit and 2,016 Toffoli gates, at most 189 qubits live.
+    let row = |seed| Row {
+        seed,
+        apply: (156, 175, Construction::Definite),
+        applies: 12,
+        totals: (682, 4_680, 2_016, 189),
+        console: "iterations 12, measured 235, is_marked = 1\n".to_string(),
+    };
+    assert_rows("grover", &counts, &[row(1), row(2), row(3)]);
     for run in runs {
         assert_eq!(run.outcome, Outcome::Returned(Some(0)), "{run:?}");
         assert_eq!(results(&run.console), expected, "{run:?}");
@@ -491,25 +518,27 @@ fn shor_exponent_table() -> &'static BTreeMap<u64, f64> {
 #[test]
 fn shor_for_15_runs_on_the_device() {
     let exponent = shor_exponent_table();
-    let (runs, counts) = on_the_device("shor15.c", &["modexp"], 8, &["O0"]);
-    // -O0: three whole runs, each modexp the register form's circuit. -O2: the first modexp's circuit only.
-    let (whole, first) = counts.split_at(SEEDS.len());
-    for counted in whole {
+    let (runs, counts) = on_the_device("shor15.c", &["modexp"], 8);
+    for counted in &counts {
         let attempts = check_shor_console(counted.outcome, &counted.console, exponent);
-        assert_eq!(counted.applies.len(), attempts, "{counted:?}");
-        assert!(
-            counted.applies.iter().all(|&(toffolis, scratch, _)| (toffolis, scratch) == (1_552, 16)),
-            "{counted:?}"
-        );
-        // Measured: each attempt 978 one-qubit, 3,276 two-qubit and 1,552 Toffoli gates; at most 33 qubits
-        // live (the 8-, 4- and 5-qubit registers and the 16 scratch qubits).
-        let n = attempts as u128;
-        assert_eq!(totals(counted), (978 * n, 3_276 * n, 1_552 * n, 33), "{counted:?}");
+        assert_eq!(attempts, counted.applies.len(), "{counted:?}");
     }
-    // -O2: the first modexp's in-place circuit at its measured budget.
-    let [first] = first else { panic!("one circuit count at -O2: {first:?}") };
-    assert_eq!(first.applies.first(), Some(&(1_552, 16, Construction::ModularInPlace { passes: 8 })), "{first:?}");
-    assert_eq!(first.counts.peak_qubits, 33, "{first:?}");
+    // Measured at both levels: every modexp the in-place circuit of 1,552 Toffolis on 16 scratch qubits; each attempt
+    // 978 one-qubit, 3,276 two-qubit and 1,552 Toffoli gates; at most 33 qubits live (the 8-, 4- and 5-qubit
+    // registers and the 16 scratch qubits).
+    let row = |seed, console: String| {
+        let n = console.lines().count();
+        let attempts = n as u128;
+        let totals = (978 * attempts, 3_276 * attempts, 1_552 * attempts, 33);
+        Row { seed, apply: (1_552, 16, Construction::ModularInPlace { passes: 8 }), applies: n, totals, console }
+    };
+    let retry = "attempt 1: y = 0, period 0 - no factor, retry\nattempt 2: y = 0, period 0 - no factor, retry\n";
+    let rows = [
+        row(1, format!("{retry}attempt 3: y = 128, period 4 - 15 = 3 x 5\n")),
+        row(2, "attempt 1: y = 128, period 4 - 15 = 3 x 5\n".to_string()),
+        row(3, format!("{retry}attempt 3: y = 192, period 4 - 15 = 3 x 5\n")),
+    ];
+    assert_rows("shor15", &counts, &rows);
     for run in runs {
         check_shor_lines(&run, exponent);
         assert!(shor_distribution_is(&run, exponent), "{:?}\n{exponent:?}", run.before);
