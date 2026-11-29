@@ -529,3 +529,70 @@ fn relinking_with_other_arguments_changes_only_the_data_and_not_the_applied_step
         assert_eq!(reports[0], reports[1], "{label}: the applied steps differ between the argument sets");
     });
 }
+
+/// The amplitudes cos(k theta / 2), sin(k theta / 2) of a qubit rotated k times by `ry(theta)` from 0.
+fn rotated(k: u64) -> [f64; 2] {
+    let half = k as f64 * 0.3 / 2.0;
+    [half.cos(), half.sin()]
+}
+
+/// The passes, among the first `n`, whose carried value t is odd, with t = x + 1 at the first pass and the
+/// Collatz step between passes, as `carried.c` computes it.
+fn odd_passes(x: u64, n: u64) -> u64 {
+    let mut t = x + 1;
+    let mut odd = 0;
+    for _ in 0..n {
+        odd += t & 1;
+        t = if t % 2 == 1 { 3 * t + 1 } else { t / 2 };
+    }
+    odd
+}
+
+/// A gate loop with a carried value (the decision of 2026-11-18) in handle form (`carried.c`): a table of control
+/// bits computed by one apply and cleared by the same apply, and a decision recomputed by one small apply per pass
+/// for an ordinary count, each pass a `bq_push` of the decision qubit, the gate and a `bq_pop`. After the last apply,
+/// for every x, each target holds the rotation by the number of passes whose carried value is odd, every other
+/// register holds 0, and no register the program releases holds a value.
+#[test]
+fn a_gate_loop_with_a_carried_value_is_a_table_or_a_recomputed_decision_under_a_control_scope() {
+    const TABLE_PASSES: u64 = 6;
+    const PASSES: u64 = 9;
+    let budgets = ["table", "decision"];
+    at_both_levels(|level, flags| {
+        let label = format!("carried-{level}");
+        let (_, counts) = measure("carried.c", &label, &budgets, flags, &[]);
+        let module = built("carried.c", &label, &budgets, &counts, flags, &[]);
+        let got = run(&module, SEEDS[0]);
+        assert_eq!(got.outcome, Outcome::Returned(Some(0)), "{label}: {got:?}");
+        assert_eq!(got.applies.len() as u64, 2 + 2 * PASSES, "{label}: {got:?}");
+        assert!(got.applies.iter().all(|a| a.1 == VALUES && a.3 == 0), "{label}: {got:?}");
+        assert_eq!(got.stats.nonzero_releases, 0, "{label}: a released register held a value");
+        let (_, after) = around_apply(&module, SEEDS[0], got.applies.len());
+        let (handles, state) = register_values(&after);
+        assert_eq!(handles[..3], [1, 2, 3], "{label}: x, y_table, y_recompute");
+        let mut found = 0;
+        for x in 0..VALUES {
+            let table = rotated(odd_passes(x, TABLE_PASSES));
+            let recompute = rotated(odd_passes(x, PASSES));
+            for (a, b) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                let want = table[a as usize] * recompute[b as usize] / (VALUES as f64).sqrt();
+                let mut config = vec![0; handles.len()];
+                config[..3].copy_from_slice(&[x, a, b]);
+                let got = state.get(&config).copied().unwrap_or_default();
+                assert!((got - Complex64::new(want, 0.0)).norm() < TOLERANCE, "{label}: {config:?} {got} {want}");
+                found += usize::from(want.abs() > TOLERANCE);
+            }
+        }
+        assert_eq!(state.len(), found, "{label}: configurations beyond x and the targets: {state:?}");
+        for seed in SEEDS {
+            let got = run(&module, seed);
+            assert_eq!(got.outcome, Outcome::Returned(Some(0)), "{label}: {got:?}");
+            let x = printed(&got.console, "x ");
+            let line = got.console.trim_end();
+            for (prefix, passes) in [("table ", TABLE_PASSES), ("recompute ", PASSES)] {
+                let bit = printed(line, prefix) as usize;
+                assert!(rotated(odd_passes(x, passes))[bit].abs() > TOLERANCE, "{label}: {line}");
+            }
+        }
+    });
+}
