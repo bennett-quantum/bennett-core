@@ -43,7 +43,8 @@ The file appears after the trace has been written in full, including a final com
 Measurement outcomes come from the run's own simulation with `--seed`, as `--device simulator` samples
 them; `--device count` instead takes synthetic bits, or with `--count-outcomes simulated` the outcomes of a
 simulation it counts alongside. A circuit whose state the simulation cannot hold (more
-than `--max-configurations`, by default 2^20) is refused unless `--qasm-outcomes synthetic` asks for the
+than `--max-configurations`, or than its memory allowance holds: `--memory-allowance`, by default the least of the
+process's address-space limit, its control group's memory limit and the host's memory) is refused unless `--qasm-outcomes synthetic` asks for the
 counter's synthetic bits, with which an annotated outcome can have probability zero. A `release_zero` comment records the controller's
 request and assumes a replay with those outcomes. The file records the quantum commands reached and omits the ordinary code between them.
 See [the OpenQASM device](docs/DESIGN.md#openqasm-output).

@@ -1,5 +1,6 @@
 //! `bennett`: run and check device programs.
 
+mod allowance;
 mod qasm;
 mod run;
 
@@ -68,6 +69,12 @@ struct RunArgs {
     /// the simulator, not a fault of the program. It also bounds the simulation behind --device qasm.
     #[arg(long, value_name = "N")]
     max_configurations: Option<usize>,
+    /// The memory the simulation behind --device qasm (and --count-outcomes simulated) may use for its basis
+    /// configurations; a gate beyond it is refused by name. By default, unless --max-configurations is
+    /// given, the least of the process's address-space limit, its control group's memory limit and the
+    /// host's memory.
+    #[arg(long, value_name = "BYTES")]
+    memory_allowance: Option<u64>,
     /// Let an `apply` of the register form (`apply @f(...)`) fault for some values of its arguments and the
     /// run go on, for programs that inspect their fault registers on purpose. Without it the first such
     /// `apply` ends the run as a region fault: the program could not detect it with certainty, and the other
@@ -145,14 +152,16 @@ enum CliError {
     CountOutcomesDevice,
     #[error(
         "the simulation that gives the counter's measurement outcomes would hold more than {limit} basis \
-         configurations. Rerun with --count-outcomes synthetic for synthetic outcomes, or raise \
-         --max-configurations"
+         configurations (the limit of --max-configurations, or what the memory allowance holds there). Rerun \
+         with --count-outcomes synthetic for synthetic outcomes, or raise --max-configurations or \
+         --memory-allowance"
     )]
     CountSimulationLimit { limit: usize },
     #[error(
         "the simulation that gives the OpenQASM measurement outcomes would hold more than {limit} basis \
-         configurations; no trace written. Rerun with --qasm-outcomes synthetic for synthetic outcomes, or \
-         raise --max-configurations"
+         configurations (the limit of --max-configurations, or what the memory allowance holds there); no \
+         trace written. Rerun with --qasm-outcomes synthetic for synthetic outcomes, or raise \
+         --max-configurations or --memory-allowance"
     )]
     QasmSimulationLimit { limit: usize },
     #[error("cannot write OpenQASM output {}: {source}", path.display())]

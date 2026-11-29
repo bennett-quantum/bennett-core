@@ -625,6 +625,12 @@ impl QuantumState {
         &self.amplitudes
     }
 
+    /// The bytes of one stored configuration with the columns stored now (`SimulatedDevice::configuration_bytes`).
+    pub(crate) fn configuration_bytes(&self) -> u64 {
+        let words = self.columns * std::mem::size_of::<u64>();
+        (std::mem::size_of::<Config>() + std::mem::size_of::<Complex64>() + words) as u64
+    }
+
     pub(crate) fn live_qubits(&self) -> u64 {
         qubit_total(self.registers.iter().filter_map(|r| r.width))
     }

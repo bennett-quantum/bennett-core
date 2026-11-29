@@ -270,8 +270,8 @@ register after an `apply`, say) can follow another execution than the circuit's,
 `--count-outcomes simulated` counts alongside a simulation instead (`bennett_emit::CountingAlongside` over
 `SimulatedDevice`): the simulation carries out every counted command and gives each measurement its sampled
 outcome, as the OpenQASM writer's simulated outcomes do, with the same configuration limit
-(`--max-configurations`, by default 2^20; beyond it, or below the initial state's one configuration, the run is
-refused by name, naming `--count-outcomes synthetic`). A command is counted once the simulation has carried it out,
+(`--max-configurations` or `--memory-allowance`, by default the system's allowance, below; beyond it, or below the
+initial state's one configuration, the run is refused by name, naming `--count-outcomes synthetic`). A command is counted once the simulation has carried it out,
 gate by gate inside a block, so a run the simulation stops (an allocation it cannot store, say) is counted up to
 where it stopped.
 The library counter also accepts a fixed sequence or a source that always gives zero.
@@ -352,8 +352,16 @@ such an `apply`. It also stops, with a region fault (status 1, a diagnostic only
 given; the gate mode and the devices write the fault code and go on. `examples/fault.bn` with `--arg 5`
 returns 261 in the OpenQASM run, in the gate mode and under either option, and stops in the default.
 A `release_zero` request the simulated state does not satisfy stops the run. The simulation holds at
-most `--max-configurations` basis configurations, by default 2^20 (the state before any gate holds one);
-a run whose state needs more is refused by name with no trace published, and the message names
+most `--max-configurations` basis configurations, or what a memory allowance of `A` bytes holds:
+`A / (3 b)` at each gate, `b` the bytes of one stored configuration with the columns stored at that gate
+(one `u64` per column, the slice's pointer and length and the complex amplitude; the ordered map's nodes
+are not counted), and 3 because a gate builds its configurations, at most two from each, beside the ones
+it replaces (`SimulatedDevice::configuration_limit`). The allowance is `--memory-allowance`, or without it
+and without `--max-configurations` the least of what the system states for the process: its address-space
+limit, the memory limits of its control group and the groups above it, and the host's memory (Linux's
+`/proc` and cgroup v2 files; with none of them, no limit, as for `--device simulator`). The state before
+any gate holds one configuration;
+a run whose state needs more than the limit is refused by name with no trace published, and the message names
 `--qasm-outcomes synthetic`. With that
 option the writer takes the counter's seeded synthetic bits instead and simulates nothing; an annotated
 outcome can then have probability zero. The file's header comment says which kind of outcomes it carries.

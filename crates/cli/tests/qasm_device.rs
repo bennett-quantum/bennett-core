@@ -319,6 +319,26 @@ fn a_state_the_simulation_cannot_hold_is_refused_naming_the_option() {
     assert!(path.exists());
 }
 
+// The simulation's limit from --memory-allowance: an allowance of 0 bytes holds no configuration, so even
+// the initial state is refused by name; an allowance of a gibibyte holds the Bell pair's two. Without either
+// option the limit comes from the allowance the system states for the process (it was 2^20 configurations
+// before); the limit as a function of the columns stored is tested with `SimulatedDevice`.
+#[test]
+fn the_simulation_is_limited_by_its_memory_allowance() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("trace directory");
+    let path = dir.path().join("output.qasm");
+    let output = run("qasm", &[FIXTURE, "--entry", "bell", "--memory-allowance", "0"], Some(&path));
+    assert_eq!(output.status.code(), Some(2));
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert!(diagnostic.contains("more than 0 basis configurations"), "{diagnostic}");
+    assert!(diagnostic.contains("--memory-allowance"), "{diagnostic}");
+    assert!(!path.exists());
+    let gibibyte = (1u64 << 30).to_string();
+    let written = report(run("qasm", &[FIXTURE, "--entry", "bell", "--memory-allowance", &gibibyte], Some(&path)));
+    assert!(written.contains("measurement source: simulation (seed 0)"), "{written}");
+    assert!(path.exists());
+}
+
 // A device writes an applied function's fault code into the fault register and goes on, as the simulator's
 // gate mode does and its direct evaluation does under --machine-meaning or --allow-region-faults. The
 // default direct evaluation stops at such an `apply` (a region fault, a simulator's diagnostic). `fault.bn`

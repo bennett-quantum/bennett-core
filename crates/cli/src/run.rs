@@ -18,11 +18,6 @@ use bennett_ir::{Const, FuncId, Type, ValidModule};
 use crate::qasm::{Outcomes, QasmDevice, write_run_end};
 use crate::{ApplyCircuit, CliError, CountOutcomes, DeviceKind, QasmOutcomes, RunArgs};
 
-/// The most basis configurations the simulation behind `--device qasm` holds unless `--max-configurations`
-/// says otherwise: 2^20, tens of megabytes of amplitudes. A circuit beyond it is refused by name, naming
-/// `--qasm-outcomes synthetic`.
-const QASM_SIMULATION_CONFIGURATIONS: usize = 1 << 20;
-
 pub(crate) fn run(args: &RunArgs) -> Result<ExitCode, CliError> {
     let module = crate::load(&args.file)?;
     let entry = module.function_named(&args.entry).ok_or_else(|| CliError::NoEntry(args.entry.clone()))?;
@@ -147,12 +142,22 @@ fn run_qasm(
 }
 
 /// The simulation that gives the counter's or the OpenQASM writer's measurement outcomes, under
-/// `--max-configurations`; the limit is refused (`Err(limit)`) when even the initial state, one basis
-/// configuration, exceeds it. A gate is checked against the limit as it acts.
+/// `--max-configurations` and `--memory-allowance`; without either, under the allowance the system states
+/// for this process (`allowance::host_allowance`). The limit is refused (`Err(limit)`) when even the
+/// initial state, one basis configuration, exceeds it. A gate is checked against the limit as it acts,
+/// the allowance's limit computed from the columns stored at that gate.
 fn outcome_simulation(args: &RunArgs) -> Result<SimulatedDevice, usize> {
-    let limit = args.max_configurations.unwrap_or(QASM_SIMULATION_CONFIGURATIONS);
-    let simulation = SimulatedDevice::new(args.seed, Some(limit));
-    if simulation.configurations() > limit { Err(limit) } else { Ok(simulation) }
+    let allowance = args
+        .memory_allowance
+        .or_else(|| if args.max_configurations.is_none() { crate::allowance::host_allowance() } else { None });
+    let mut simulation = SimulatedDevice::new(args.seed, args.max_configurations);
+    if let Some(bytes) = allowance {
+        simulation = simulation.with_allowance(bytes);
+    }
+    match simulation.configuration_limit() {
+        Some(limit) if simulation.configurations() > limit => Err(limit),
+        _ => Ok(simulation),
+    }
 }
 
 /// The gate compiler, giving `report` one line for each `apply` it compiles, as it compiles it.
