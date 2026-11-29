@@ -214,7 +214,7 @@ the other bits (`setfl`); `newfstatat` answers `EINVAL` for a flag outside `AT_S
 descriptor and the walk (`vfs_statx`), and `unlinkat` for one other than `AT_REMOVEDIR`, before it reads the name;
 `AT_NO_AUTOMOUNT` and the sync bits change nothing here. Flags Linux defines that the model does not trap by
 name: `O_ASYNC`, `O_DIRECT` and `O_NOATIME` in `open` and `F_SETFL`, `O_PATH` in `open`, `AT_EMPTY_PATH`, and the `fcntl` commands for locks, owners, signals, leases, notification, pipes,
-seals, hints and delegations. The working directory and directory descriptors are inodes: they follow
+seals, hints and delegations, and the queries `F_DUPFD_QUERY` and `F_CREATED_QUERY`. The working directory and directory descriptors are inodes: they follow
 renames, and once removed they name nothing (relative names then give `ENOENT`; Linux would still find `.`
 and `..` there, a recorded debt). `O_ACCMODE` opens for neither reading nor writing, directories accept
 `fsync`, and `SEEK_DATA`/`SEEK_HOLE` report the model's unwritten 4096-byte pages as holes, as ext4 and tmpfs

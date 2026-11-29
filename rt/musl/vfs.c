@@ -320,7 +320,8 @@ static int linux_fcntl_command(long cmd) {
     case F_GETOWNER_UIDS: case F_OFD_GETLK: case F_OFD_SETLK: case F_OFD_SETLKW:
     case F_SETLEASE: case F_GETLEASE: case F_NOTIFY: case F_DUPFD_CLOEXEC: case F_SETPIPE_SZ: case F_GETPIPE_SZ:
     case F_ADD_SEALS: case F_GET_SEALS: case F_GET_RW_HINT: case F_SET_RW_HINT:
-    case 1027: case 1028: case 1039: case 1040: /* F_DUPFD_QUERY, F_CREATED_QUERY, F_GETDELEG, F_SETDELEG */
+    case 1027: case 1028: case 1039: case 1040: /* F_DUPFD_QUERY, F_CREATED_QUERY, F_GETDELEG, F_SETDELEG:
+         * F_LINUX_SPECIFIC_BASE (1024) plus 3, 4, 15 and 16 in include/uapi/linux/fcntl.h; musl names none of them */
         return 1;
     }
     return 0;

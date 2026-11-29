@@ -178,6 +178,14 @@ static void path_flags(int argc, char **argv)
     errno = 0; r = syscall(SYS_unlinkat, AT_FDCWD, "flag_bits.dir", AT_REMOVEDIR); report("unlinkat-dir", r, errno);
 }
 
+/* The names the cases create, removed without a row so that a run starts and ends with none of them. */
+static void remove_leftovers(void)
+{
+    unlink("flag_bits.file");
+    unlink("flag_bits.new");
+    rmdir("flag_bits.dir");
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) return 2;
@@ -185,6 +193,7 @@ int main(int argc, char **argv)
     int all = !strcmp(c, "agree");
     if (!all && strcmp(c, "protections") && strcmp(c, "open-flags") && strcmp(c, "path-flags")) return 2;
     umask(022); /* the device's, whatever the host's */
+    remove_leftovers(); /* an interrupted run's */
     if (mkdir("flag_bits.dir", 0755)) return 90;
     if (all || !strcmp(c, "protections")) protections();
     if (all || !strcmp(c, "open-flags")) open_flags();
@@ -193,5 +202,6 @@ int main(int argc, char **argv)
         if (fd < 0) return 91;
     }
     if (all || !strcmp(c, "path-flags")) path_flags(argc, argv);
+    remove_leftovers(); /* path-flags removes both in its rows; the other cases leave them */
     return 0;
 }
