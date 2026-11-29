@@ -247,7 +247,8 @@ layer's debts and refusals (gate-loop divisors, exchange placement, P1, rule A, 
 kept as calls, code under a qubit) are in the 2026-11-28 file in `docs/RECORDS.md` and go with the layer.
 
 **Emitter.**
-- † Refused inside emitted `apply`: recursion and more than 16,384 copied slots and program points, `retaddr`,
+- † Refused inside emitted `apply`: reachable recursion (none for size: where the planner's copies would pass the
+  activation route's count in the budget, copies are made where execution reaches them), `retaddr`,
   `setjmp`/`longjmp`, a varying address with no proved bound, an impossible recursive target from joined address
   bits. Saved decisions trace at most eight argument qubits and 2^20 attempts; the modular value proof enumerates at
   most eight exponent qubits; the call planner knows the block's bytes only in the entry block. Fixed limits are

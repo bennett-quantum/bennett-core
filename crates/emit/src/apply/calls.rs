@@ -9,14 +9,11 @@ use bennett_ir::{Block, BlockId, Fault, FuncId, Function, Inst, Operand, Slot, T
 use super::bits::{Bit, Circuit, Word, ZERO, constant};
 use super::definite::{CallProofs, CallSite, EntryBytes};
 use super::memory::{AccessError, Memory};
+use super::route::{self, Counts};
 use super::selectors::Selector;
 use super::stack::{self, StackSlots};
 use super::symbolic::{Frame, IndirectCall, Point, Step};
 use super::{ApplyError, ApplyInput, Argument};
-
-// Count a unit for each copied slot and each instruction or terminator, including
-// cells in cold code. This limits expansion from call paths independently of B.
-const COPY_WORK_LIMIT: usize = 16 * 1024;
 
 struct Copy<'a> {
     frame: Frame<'a>,
@@ -44,9 +41,18 @@ pub(super) struct CallEntry {
     pub(super) failed: Bit,
 }
 
+/// Why planning a copy stopped: a refusal by name, or copies whose cells pass the activation route's bound.
+enum Stop {
+    Unsupported(ApplyError),
+    OverBound,
+}
+
 pub(super) struct Program<'a> {
     copies: Vec<Copy<'a>>,
+    /// Cells of the copies of called functions.
     work: usize,
+    /// The most cells of frames the activation route can make in the apply's budget.
+    bound: u128,
     has_memory: bool,
     stack_floor: u64,
     /// For an apply to a block, its *out* fields `(address, bits)`: what a return of the applied function gives.
@@ -56,11 +62,19 @@ pub(super) struct Program<'a> {
 }
 
 impl<'a> Program<'a> {
-    /// Plans the copies; `entry` is what the applied function's memory holds at entry, for its constants.
-    pub(super) fn check(input: &ApplyInput<'a>, entry: &EntryBytes<'_>) -> Result<(Self, Vec<Word>), ApplyError> {
-        let source = input.module.function(input.callee);
+    /// Plans the copies; `entry` is what the applied function's memory holds at entry, for its constants. None
+    /// when the cells of the copies pass `counts.activation`, the most cells of frames the activation route can
+    /// make in the apply's budget (`route.rs`): that route is then the cheaper one.
+    pub(super) fn check(
+        input: &ApplyInput<'a>,
+        entry: &EntryBytes<'_>,
+        counts: Counts,
+    ) -> Result<Option<(Self, Vec<Word>)>, ApplyError> {
         let args = arguments(input);
-        let mut proofs = CallProofs::new(input.module, COPY_WORK_LIMIT);
+        // The proofs of call results may spend the copy plan's own cells, known before any copy: the flat copy's
+        // size over every call site, an indirect one over each function of its type (`route.rs`).
+        let plan = route::flat_cells(input.module, input.callee, route::Sites::All);
+        let mut proofs = CallProofs::new(input.module, usize::try_from(plan).unwrap_or(usize::MAX));
         let root = Frame::check(input.module, input.callee, args.iter().cloned().map(Some), &mut proofs, entry)?;
         let mut slots = root.initial(args);
         let mut program = Self {
@@ -72,7 +86,8 @@ impl<'a> Program<'a> {
                 caller: None,
                 sites: BTreeMap::new(),
             }],
-            work: work(source),
+            work: 0,
+            bound: counts.activation,
             has_memory: false,
             stack_floor: input.module.static_end(),
             extraction: None,
@@ -102,7 +117,11 @@ impl<'a> Program<'a> {
                     let child = if let Some(entry) = input.module.function(callee).primitive_entry() {
                         Err(entry.region_fault())
                     } else {
-                        Ok(program.child(&mut proofs, point, callee, &call, operation, &mut slots)?)
+                        match program.child(&mut proofs, point, callee, &call, operation, &mut slots) {
+                            Ok(child) => Ok(child),
+                            Err(Stop::Unsupported(error)) => return Err(error),
+                            Err(Stop::OverBound) => return Ok(None),
+                        }
                     };
                     targets.push((callee.address(), child));
                 }
@@ -135,7 +154,7 @@ impl<'a> Program<'a> {
         {
             program.return_analysis_work = proofs.returns.work;
         }
-        Ok((program, slots))
+        Ok(Some((program, slots)))
     }
 
     fn child(
@@ -146,7 +165,7 @@ impl<'a> Program<'a> {
         site: &CallSite<'a>,
         operation: &'static str,
         slots: &mut Vec<Word>,
-    ) -> Result<usize, ApplyError> {
+    ) -> Result<usize, Stop> {
         let parent = &self.copies[at.copy];
         let module = parent.frame.module;
         let function = module.function(callee);
@@ -155,19 +174,20 @@ impl<'a> Program<'a> {
         while let Some(point) = ancestor {
             let copy = &self.copies[point.copy];
             if copy.frame.callee == callee {
-                return Err(error("recursive call frames"));
+                return Err(Stop::Unsupported(error("recursive call frames")));
             }
             ancestor = copy.caller.map(|(resume, _)| resume);
         }
         self.work = self.work.saturating_add(work(function));
-        if self.work > COPY_WORK_LIMIT {
-            return Err(error("a smaller copy expansion (limit: 16384 slots and program points)"));
+        if self.work as u128 > self.bound {
+            return Err(Stop::OverBound);
         }
 
         // Use the same facts as the caller's return query. They hold across
         // visits to the site and can include identities local to its block.
         let arguments = site.argument_facts.iter().cloned();
-        let frame = Frame::check(module, callee, arguments, proofs, &EntryBytes::default())?;
+        let frame =
+            Frame::check(module, callee, arguments, proofs, &EntryBytes::default()).map_err(Stop::Unsupported)?;
         let available_stack =
             parent.available_stack.and_then(|bytes| bytes.checked_sub(frame_bytes(function.slot_count())?));
         let caller = Some((at.next(), site.dst.map(|slot| parent.slot(slot))));
@@ -293,53 +313,20 @@ impl<'a> Program<'a> {
         memory: &mut Memory<'_>,
         guard: Bit,
     ) -> Result<Step<'a>, ApplyError> {
-        let next = point.next();
         let copy = &self.copies[point.copy];
         let local = &slots[copy.slots.clone()];
-        let read = |operand| copy.frame.operand(local, operand);
-        let (operation, result) = match self.block(point).insts.get(point.index) {
-            Some(Inst::Load { width, dst, address }) => (
-                "load",
-                memory.load(circuit, &read(address), guard, *width).map(|access| {
-                    let dst = self.slot(point, *dst);
-                    if access.faults.is_empty() {
-                        Step::Write(next, dst, access.value)
-                    } else {
-                        Step::CheckedTransfer(next, vec![(dst, access.value)], access.succeeded, access.faults)
-                    }
-                }),
-            ),
-            Some(Inst::Store { width, value, address }) => (
-                "store",
-                memory.store(circuit, &read(address), guard, *width, read(value)).map(|access| {
-                    if access.faults.is_empty() {
-                        Step::Transfer(next, Vec::new())
-                    } else {
-                        Step::CheckedTransfer(next, Vec::new(), access.succeeded, access.faults)
-                    }
-                }),
-            ),
-            Some(Inst::Alloca { size, dst }) => {
-                let stack = copy.stack.expect("planned stack slots");
-                return Ok(stack.allocate(circuit, slots, next, copy.slot(*dst), &read(size), self.stack_floor));
-            }
-            Some(Inst::StackSave { dst }) => {
-                let stack = copy.stack.expect("planned stack slots");
-                return Ok(Step::Write(next, copy.slot(*dst), slots[stack.current.index()].clone()));
-            }
-            Some(Inst::StackRestore { pointer }) => {
-                let stack = copy.stack.expect("planned stack slots");
-                return Ok(stack.restore(circuit, slots, next, read(pointer)));
-            }
-            Some(_) | None => return self.step(circuit, slots, point),
-        };
-        let unsupported = |route| self.copies[point.copy].frame.error(point, operation, route);
-        match result {
-            Ok(step) => Ok(step),
-            Err(AccessError::Inactive) => Ok(Step::Inactive),
-            Err(AccessError::Fault(fault)) => Ok(Step::Fault(fault)),
-            Err(AccessError::MissingMemory) => Err(unsupported("the caller's memory")),
-            Err(AccessError::Address) => Err(unsupported("a proved address bound within a declared memory region")),
+        let stack = copy.stack.map(|stack| StackWords {
+            slots: stack,
+            current: &slots[stack.current.index()],
+            top: &slots[stack.top.index()],
+            floor: self.stack_floor,
+        });
+        let inst = self.block(point).insts.get(point.index);
+        let read = |operand: &Operand| copy.frame.operand(local, operand);
+        match memory_step(circuit, inst, (point, guard), memory, read, |slot| copy.slot(slot), stack) {
+            Some(Ok(step)) => Ok(step),
+            Some(Err((operation, route))) => Err(copy.frame.error(point, operation, route)),
+            None => self.step(circuit, slots, point),
         }
     }
 
@@ -471,8 +458,81 @@ impl<'a> Program<'a> {
     }
 }
 
-fn call_step(entry: Result<CallEntry, Fault>) -> Step<'static> {
+pub(super) fn call_step(entry: Result<CallEntry, Fault>) -> Step<'static> {
     entry.map_or_else(Step::Fault, |entry| Step::checked(entry.next, entry.writes, entry.failed, Fault::StackOverflow))
+}
+
+/// What a stack instruction of a copy reads: its stack slots, their words now and the stack floor.
+pub(super) struct StackWords<'w> {
+    pub(super) slots: StackSlots,
+    pub(super) current: &'w [Bit],
+    pub(super) top: &'w [Bit],
+    pub(super) floor: u64,
+}
+
+/// The step of the memory or stack instruction `inst` at `point` under `guard`, or `None` for any other
+/// instruction; `read` reads an operand of the copy and `global` numbers one of its slots among all copies'.
+/// An error names the operation and the route it needs.
+pub(super) fn memory_step<'a>(
+    circuit: &mut Circuit,
+    inst: Option<&Inst>,
+    (point, guard): (Point, Bit),
+    memory: &mut Memory<'_>,
+    read: impl Fn(&Operand) -> Word,
+    global: impl Fn(Slot) -> Slot,
+    stack: Option<StackWords<'_>>,
+) -> Option<Result<Step<'a>, (&'static str, &'static str)>> {
+    let next = point.next();
+    let (operation, result) = match inst {
+        Some(Inst::Load { width, dst, address }) => (
+            "load",
+            memory.load(circuit, &read(address), guard, *width).map(|access| {
+                let dst = global(*dst);
+                if access.faults.is_empty() {
+                    Step::Write(next, dst, access.value)
+                } else {
+                    Step::CheckedTransfer(next, vec![(dst, access.value)], access.succeeded, access.faults)
+                }
+            }),
+        ),
+        Some(Inst::Store { width, value, address }) => (
+            "store",
+            memory.store(circuit, &read(address), guard, *width, read(value)).map(|access| {
+                if access.faults.is_empty() {
+                    Step::Transfer(next, Vec::new())
+                } else {
+                    Step::CheckedTransfer(next, Vec::new(), access.succeeded, access.faults)
+                }
+            }),
+        ),
+        Some(Inst::Alloca { size, dst }) => {
+            let stack = stack.expect("planned stack slots");
+            return Some(Ok(stack.slots.allocate(
+                circuit,
+                stack.current,
+                next,
+                global(*dst),
+                &read(size),
+                stack.floor,
+            )));
+        }
+        Some(Inst::StackSave { dst }) => {
+            let stack = stack.expect("planned stack slots");
+            return Some(Ok(Step::Write(next, global(*dst), stack.current.to_vec())));
+        }
+        Some(Inst::StackRestore { pointer }) => {
+            let stack = stack.expect("planned stack slots");
+            return Some(Ok(stack.slots.restore(circuit, (stack.current, stack.top), next, read(pointer))));
+        }
+        Some(_) | None => return None,
+    };
+    Some(match result {
+        Ok(step) => Ok(step),
+        Err(AccessError::Inactive) => Ok(Step::Inactive),
+        Err(AccessError::Fault(fault)) => Ok(Step::Fault(fault)),
+        Err(AccessError::MissingMemory) => Err((operation, "the caller's memory")),
+        Err(AccessError::Address) => Err((operation, "a proved address bound within a declared memory region")),
+    })
 }
 
 pub(super) fn arguments(input: &ApplyInput<'_>) -> Vec<Word> {

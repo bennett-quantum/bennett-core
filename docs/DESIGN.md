@@ -690,8 +690,8 @@ otherwise gives `bad_stack_restore`. A failed instruction keeps its first fault 
 a successor. These stack operations use the same tick as the rest of the applied function.
 
 **Copied calls.** Each sequence of call sites has its own copy of the callee's slots and
-program points. Before building gates, the compiler counts one unit for each slot, instruction
-and terminator in the entry and each copy, including those in bypassed blocks. The same site
+program points. Before building gates, the planner counts one unit (a *cell*) for each slot, instruction
+and terminator in each copy, including those in bypassed blocks. The same site
 can run repeatedly using its copy. A successful call charges one step, reserves eight bytes per
 slot below the caller, zeros the new frame and assigns the
 arguments. A return charges one step, writes the result to the caller and continues
@@ -708,7 +708,8 @@ with one proved definite address uses the same copy construction. For a qubit-de
 the planner copies each function whose signature matches and whose address agrees with the proved
 constant bits and shared qubit values. It selects candidates while the local instruction analysis
 still has those relationships and retains any candidates discovered on later visits. The emitter refuses
-reachable recursion and copy expansions above the limit before issuing gates. A copied frame keeps the
+reachable recursion before issuing gates. When the cells of its copies pass the activation route's count
+below, planning stops and that route compiles the apply instead. A copied frame keeps the
 caller's proved literal bits and equalities between argument bits across all visits to the call site.
 Every call's return analysis and emitted copy use the same argument facts at the call site, including
 calls whose results are discarded. The analysis keeps literals and argument-bit identities that agree
@@ -717,6 +718,50 @@ contributes no normal continuation or return word. The analysis translates share
 caller's argument bits for operand evaluation. The call executes and charges its normal steps, including
 any fault before a return. Proofs are cached by function and normalized argument facts. Active recursive
 queries and queries that exceed the proof-work allowance contribute an unknown return word.
+
+**Copies made where execution reaches them.** The emitter chooses between two routes by comparing their own
+counts in cells, before any proof. The planner makes one copy per call path and reads every cell of each copy.
+Before any copy, the size of that flat copy is a memoised sum over the call graph: `cells(f)` is `f`'s own cells
+plus `cells` of the target of each direct call site planning can reach (up to a block's first unconditional
+instruction fault), in `u128` arithmetic that saturates instead of wrapping; a cycle has unboundedly many call
+paths. The *activation route* makes a copy when a call enters it. A run of one definite input of at most `B`
+steps enters at most `B` calls, and where the replay below prunes every edge no input takes, each copy is
+entered by some input: at most `I * B` frames for `I` inputs. Past eight input qubits there is no replay, and at
+most `sum_{t<B} d^t` frames, where `d` is the most successors a point can have (two for a branch, a switch's
+cases and default, the module's functions for an indirect call). A frame has at most the cells of the module's
+largest function. The applied function's own frame is common to both routes, and the planner wins a tie.
+Indirect sites are left out of the planner's sum, because its facts narrow their targets; it charges their
+copies against the activation route's count as it adds them, and passes the apply to that route when they pass
+it. The proofs of call results may spend the copy plan's own cells: the same sum over every site, an indirect
+one over each function of its type. So no apply is refused for its size; a direct recursion, whose call paths
+are unbounded, takes the activation route and is refused only when a call reaches it; and at a budget of zero
+any direct call takes the activation route.
+
+On the activation route no constant proof runs and no copy is planned. The definite prefix runs, then the step
+machine from the first qubit-dependent jump; no control construction, saved decision or modular plan is tried. A
+copy of a called function is made the first time one of its call sites keeps it under an enable that is not
+zero. A block is checked for `setjmp`, `retaddr` and `longjmp` the first time it is active, so a cold block
+costs nothing and a reached recursive call or `retaddr` is refused by name when it is reached. A call site
+keeps every possible target (its callee, or each function of an indirect call's type) and filters them at
+every step, so a later step with another address keeps that target. The registers are a map from slot to word
+in which an absent slot holds zero. An entry writes the copy's parameters and, under its enable, zero to every
+slot of the copy the map holds, as direct evaluation zeroes every slot at each entry. Every copy has stack
+slots, the applied function's at the stack floor plus the available stack, and no store is assumed to have a
+definite address, so a store to declared bytes takes the selection path. Where the apply has at most eight
+input qubits (an apply to a block's in fields, or a register form's arguments, with memory or without), a
+replay of the gates over every definite input runs without its gate cutoff and decides each dispatch edge
+before any of its gates: a branch whose condition is the same on every enabled input jumps without its AND,
+and a switch case or indirect target whose value no enabled input has gets no comparison and no copy. So every
+active point holds at least one input, and at most one point per input is active in a step. `CompiledApply`
+reports the route's counts: the walk's cells and the bound, copies made, blocks checked, slot writes and
+resets, active points per step (peak and sum, and those holding an input) and replay words. Measured
+(`crates/emit/tests/copies_on_reach.rs`): a bytecode interpreter with a 64-case switch of which four cases run,
+and cold cases calling a helper whose call paths charge far above the bound, checks six blocks, makes no copy
+and has at most four active points for eight inputs; doubling the helper or the interpreter's cold blocks
+changes no count but the walk's. A switch on a table byte loaded at an address set by one input bit has two
+active points and the gates of a two-case switch. The doubling call trees that the planner once refused for
+their size give the budget fault at a budget of zero with no copy, and the depth-32 tree at a budget of 40
+makes at most one copy per step.
 
 When the first qubit-dependent jump is in a frame
 entered by the definite prefix, the control construction can follow calls and returns under
@@ -3315,7 +3360,8 @@ The handle interface's front end ("The declaration check" above; the old layer s
 
 | Refused inside emitted `apply` | Construction needed |
 |---|---|
-| A reachable direct or indirect call candidate that recurses or raises the copy total above 16,384 slots and program points | Shared call frames and return positions |
+| An indirect call candidate that recurses where planning's analysis reaches it, or a recursive call reached on the activation route | Shared call frames and return positions |
+| Past eight input qubits the activation route's count grows as `d^t` with no replay to prune, so the planner takes almost every apply with calls, however large its copies (measured: a 64-case switch with nine inputs planned two million copies of a cold helper in about four seconds); and on that route a load or store whose address was computed under an enable has no proved bound | A replay or a symbolic count of active points over more inputs |
 | An indirect call whose joined address bits admit an impossible recursive target, for example addresses 1 and 2 held in a loop parameter | Track sets of possible addresses at joins if a measured program needs the precision |
 | `retaddr` | Pass the suspended callers' return sites in one field of the apply input and derive the applied function's return sites from its copied calls |
 | Varying-address `load` or `store` without a proved bound within a declared memory region | Prove the range or declare its full span |

@@ -154,7 +154,13 @@ mod tests {
             memory: None,
             scratch_start: 14,
         };
-        let (program, _) = Program::check(&input, &Default::default()).expect("plan the sequence");
+        let (program, _) = Program::check(
+            &input,
+            &Default::default(),
+            crate::apply::route::Counts { planned: 0, activation: u128::MAX },
+        )
+        .expect("plan the sequence")
+        .expect("planned");
         assert_eq!(program.frames().count(), CALLS + 2);
         assert_eq!(program.return_analysis_work, CALLS);
     }

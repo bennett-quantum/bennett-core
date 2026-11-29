@@ -60,8 +60,8 @@ pub(in crate::apply) struct CallProofs<'a> {
 }
 
 impl<'a> CallProofs<'a> {
-    pub(in crate::apply) fn new(module: &'a ValidModule, work_limit: usize) -> Self {
-        Self { returns: Returns::new(module), words: CopyResults::new(work_limit) }
+    pub(in crate::apply) fn new(module: &'a ValidModule, allowance: usize) -> Self {
+        Self { returns: Returns::new(module), words: CopyResults::new(allowance) }
     }
 
     pub(super) fn call(&mut self, module: &'a ValidModule, target: FuncId, args: &[Option<Word>]) -> CallResult {
@@ -80,8 +80,8 @@ struct CopyResults {
 }
 
 impl CopyResults {
-    fn new(work_limit: usize) -> Self {
-        Self { complete: HashMap::new(), remaining: work_limit }
+    fn new(allowance: usize) -> Self {
+        Self { complete: HashMap::new(), remaining: allowance }
     }
 
     fn call<'a>(

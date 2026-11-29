@@ -147,6 +147,54 @@ impl<'a> Memory<'a> {
         self.counts
     }
 
+    /// Readies the replay for the route that makes copies where execution reaches them, where it also decides
+    /// dispatch edges: over the register form's argument `wires` if the memory has none (no memory), and
+    /// without the gate count at which it otherwise stops proving.
+    pub(super) fn replay_for_dispatch(&mut self, wires: Option<Vec<Wire>>) {
+        if self.proof.is_none()
+            && let Some(wires) = wires
+        {
+            self.proof = AddressProof::new(wires);
+        }
+        if let Some(proof) = &mut self.proof {
+            proof.cutoff = false;
+        }
+    }
+
+    /// Words the replay has computed: one per gate replayed per word of assignments.
+    pub(super) fn replay_words(&self) -> usize {
+        self.proof.as_ref().map_or(0, |proof| proof.words)
+    }
+
+    /// Whether some input `enabled` selects has `condition` 1, and whether some has it 0; `None` without a
+    /// replay.
+    pub(super) fn split(&mut self, circuit: &Circuit, enabled: Bit, condition: Bit) -> Option<(bool, bool)> {
+        let proof = self.proof.as_mut()?;
+        let mask = match proof.active(circuit, enabled) {
+            Ok(Some(mask)) => mask,
+            Ok(None) => return None,
+            Err(_) => return Some((false, false)),
+        };
+        let values = proof.values(condition);
+        let one = values.iter().zip(mask).any(|(value, enabled)| value & enabled != 0);
+        let zero = values.iter().zip(mask).any(|(value, enabled)| !value & enabled != 0);
+        Some((one, zero))
+    }
+
+    /// Whether `enabled` is 1 on some input; `None` without a replay.
+    pub(super) fn holds_input(&mut self, circuit: &Circuit, enabled: Bit) -> Option<bool> {
+        self.split(circuit, ONE, enabled).map(|(one, _)| one)
+    }
+
+    /// The values `word` has on the inputs `enabled` selects (none if it selects none); `None` without a replay.
+    pub(super) fn values_under(&mut self, circuit: &Circuit, word: &[Bit], enabled: Bit) -> Option<BTreeSet<u128>> {
+        let proof = self.proof.as_mut()?;
+        match proof.values_under(circuit, word, enabled) {
+            Ok(values) => values,
+            Err(_) => Some(BTreeSet::new()),
+        }
+    }
+
     pub(super) fn proof_copy_work(&self) -> usize {
         self.bytes.len() * 9
     }
@@ -529,7 +577,7 @@ impl AddressChoices<'_> {
 }
 
 /// The wires of the register arguments, in order (a wire may repeat).
-fn register_wires(args: &[Argument]) -> impl Iterator<Item = Wire> + '_ {
+pub(super) fn register_wires(args: &[Argument]) -> impl Iterator<Item = Wire> + '_ {
     args.iter().flat_map(|arg| match arg {
         Argument::Register(wires) => wires.clone(),
         Argument::Value(_) => 0..0,
@@ -538,6 +586,13 @@ fn register_wires(args: &[Argument]) -> impl Iterator<Item = Wire> + '_ {
 
 fn symbolic_bits(byte: &Byte) -> usize {
     byte.iter().filter(|bit| bit.wire().is_some()).count()
+}
+
+/// The definite inputs of an apply over the input `wires` when the replay can follow them (at most `PROOF_BITS`
+/// distinct wires): one per assignment of the wires.
+pub(super) fn replayed_inputs(wires: impl IntoIterator<Item = Wire>) -> Option<usize> {
+    let distinct = wires.into_iter().collect::<BTreeSet<_>>().len();
+    (distinct <= PROOF_BITS).then(|| 1 << distinct)
 }
 
 // Replay forward gates in parallel over every assignment of a small interface.
@@ -550,6 +605,10 @@ struct AddressProof {
     wires: BTreeMap<Wire, Assignments>,
     domain: Assignments,
     read_gates: usize,
+    /// Stop proving past `reach::MAX_ATTEMPTS` gates.
+    cutoff: bool,
+    /// One per gate replayed per word of assignments.
+    words: usize,
 }
 
 impl AddressProof {
@@ -577,7 +636,7 @@ impl AddressProof {
                 (wire, pattern)
             })
             .collect();
-        Some(Self { wires, domain, read_gates: 0 })
+        Some(Self { wires, domain, read_gates: 0, cutoff: true, words: 0 })
     }
 
     fn values(&self, bit: Bit) -> Assignments {
@@ -593,10 +652,12 @@ impl AddressProof {
     }
 
     fn active(&mut self, circuit: &Circuit, guard: Bit) -> Result<Option<Assignments>, AccessError> {
-        if circuit.forward_len() > reach::MAX_ATTEMPTS {
+        if self.cutoff && circuit.forward_len() > reach::MAX_ATTEMPTS {
             return Ok(None);
         }
-        for gate in &circuit.forward_gates()[self.read_gates..] {
+        let replayed = &circuit.forward_gates()[self.read_gates..];
+        self.words += replayed.len() * PROOF_WORDS;
+        for gate in replayed {
             let mask = gate.controls.iter().fold(self.domain, |mask, &wire| {
                 let values = self.wires.get(&wire).copied().unwrap_or_default();
                 std::array::from_fn(|i| mask[i] & values[i])
@@ -611,6 +672,29 @@ impl AddressProof {
             return Err(AccessError::Inactive);
         }
         Ok(Some(mask))
+    }
+
+    fn values_under(
+        &mut self,
+        circuit: &Circuit,
+        word: &[Bit],
+        guard: Bit,
+    ) -> Result<Option<BTreeSet<u128>>, AccessError> {
+        let Some(mask) = self.active(circuit, guard)? else { return Ok(None) };
+        let values: Vec<_> = word.iter().map(|&bit| self.values(bit)).collect();
+        let mut found = BTreeSet::new();
+        for (pack, mut enabled) in mask.into_iter().enumerate() {
+            while enabled != 0 {
+                let assignment = 1u64 << enabled.trailing_zeros();
+                let value = values
+                    .iter()
+                    .enumerate()
+                    .fold(0u128, |value, (bit, values)| value | u128::from(values[pack] & assignment != 0) << bit);
+                found.insert(value);
+                enabled &= !assignment;
+            }
+        }
+        Ok(Some(found))
     }
 
     fn addresses_under(

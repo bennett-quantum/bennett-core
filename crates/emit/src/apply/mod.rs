@@ -21,7 +21,9 @@ mod modular_work;
 mod products;
 mod ranges;
 mod reach;
+mod reached;
 mod returns;
+mod route;
 mod saved;
 mod selectors;
 mod shifts;
@@ -45,6 +47,7 @@ use self::wires::Layout;
 
 pub use bennett_exec::{ApplyError, ApplyInput, ApplyMemory, Argument, BlockApplyInput, BlockField};
 pub use memory::MemoryCounts;
+pub use reached::ReachedCounts;
 
 /// The control construction selected for one applied function.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,6 +113,9 @@ pub struct CompiledApply {
     pub reason: &'static str,
     /// Costs of the private memory versions in this call.
     pub memory: MemoryCounts,
+    /// What the route that makes copies where execution reaches them did, if the apply took it: an apply whose
+    /// copies would cost the planner more cells than that route can touch in its budget.
+    pub reached: Option<ReachedCounts>,
 }
 
 impl CompiledApply {
@@ -253,6 +259,7 @@ pub fn compile_block_apply_with(input: BlockApplyInput<'_>, mode: ApplyMode) -> 
             construction: Construction::Definite,
             reason: "control stays definite",
             memory: MemoryCounts::default(),
+            reached: None,
         });
     }
     let (parts, entry) = block::parts(&input, &wires);
@@ -282,8 +289,18 @@ fn compile_local(
     block: Option<BlockParts>,
     entry: &EntryBytes<'_>,
 ) -> Result<CompiledApply, ApplyError> {
+    let inputs = match &block {
+        Some(block) => memory::replayed_inputs(block.inputs.iter().copied()),
+        None => memory::replayed_inputs(memory::register_wires(input.args)),
+    };
+    let counts = route::counts(input.module, input.callee, input.budget, inputs);
+    if counts.route() == route::Route::Activation {
+        return reached::compile(input, wires, block, counts);
+    }
     let controls = block.as_ref().map_or_else(Vec::new, |block| block.controls.clone());
-    let (mut program, mut slots) = Program::check(&input, entry)?;
+    let Some((mut program, mut slots)) = Program::check(&input, entry, counts)? else {
+        return reached::compile(input, wires, block, counts);
+    };
     let mut modular_work = modular_work::Work::default();
     let try_modular = mode == ApplyMode::Automatic
         && !program.has_dynamic_stack()
@@ -361,14 +378,9 @@ fn compile_local(
                             slots[slot.index()] = word;
                         }
                         let remaining = input.budget - spent - 1;
-                        let (mut copies, ticks) = machine::run(
-                            &mut circuit,
-                            &program,
-                            &mut slots,
-                            &mut memory,
-                            (next, succeeded),
-                            remaining,
-                        )?;
+                        let mut planned = machine::Planned { program: &program, slots: &mut slots };
+                        let (mut copies, ticks) =
+                            machine::run(&mut circuit, &mut planned, &mut memory, (next, succeeded), remaining)?;
                         copies.faulted.extend(faults);
                         break Ok((
                             copies,
@@ -388,8 +400,9 @@ fn compile_local(
                             controls::Refusal::IndirectDispatch
                         };
                         let remaining = input.budget - spent;
+                        let mut planned = machine::Planned { program: &program, slots: &mut slots };
                         let (copies, ticks) =
-                            machine::run(&mut circuit, &program, &mut slots, &mut memory, (point, ONE), remaining)?;
+                            machine::run(&mut circuit, &mut planned, &mut memory, (point, ONE), remaining)?;
                         break Ok((copies, Construction::StepMachine { ticks }, refusal.reason()));
                     }
                     Step::Branch(..) => {
@@ -478,7 +491,8 @@ fn compile_local(
                             }
                             ApplyMode::StepMachine => "step machine requested for a qubit-dependent jump",
                         };
-                        break machine::run(&mut circuit, &program, &mut slots, &mut memory, (point, ONE), remaining)
+                        let mut planned = machine::Planned { program: &program, slots: &mut slots };
+                        break machine::run(&mut circuit, &mut planned, &mut memory, (point, ONE), remaining)
                             .map(|(copies, ticks)| (copies, Construction::StepMachine { ticks }, reason));
                     }
                     Step::Return(word) => Status::Returned(program.returned(word, &memory)),
@@ -563,5 +577,6 @@ fn compile_local(
         construction,
         reason,
         memory,
+        reached: None,
     })
 }

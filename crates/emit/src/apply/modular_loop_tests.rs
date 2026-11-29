@@ -255,7 +255,13 @@ exit(i8 %residue_out):
         memory: Some(ApplyMemory::new(&image, &held)),
         scratch_start: end + 5,
     };
-    let (mut program, slots) = Program::check(&input, &EntryBytes::default()).expect("copy plan");
+    let (mut program, slots) = Program::check(
+        &input,
+        &EntryBytes::default(),
+        crate::apply::route::Counts { planned: 0, activation: u128::MAX },
+    )
+    .expect("copy plan")
+    .expect("planned");
     program.extract_at_return(vec![(1, out_bits)]);
     let mut memory = Memory::new(&input, true);
     let mut byte = [ZERO; 8];
@@ -342,14 +348,26 @@ done(i8 %result):
         memory: None,
         scratch_start: 15,
     };
-    let (program, slots) = Program::check(&input, &EntryBytes::default()).expect("copy plan");
+    let (program, slots) = Program::check(
+        &input,
+        &EntryBytes::default(),
+        crate::apply::route::Counts { planned: 0, activation: u128::MAX },
+    )
+    .expect("copy plan")
+    .expect("planned");
     let memory = Memory::new(&input, true);
     let mut allowance = modular_work::Work::with_limit(128);
     assert!(Entry::capture(&input, &program, &slots, &memory, &[], &mut allowance).is_none());
     let arguments_charged = allowance.charge(1).is_none();
 
     let input = ApplyInput { callee: module.function_named("loop").expect("recurrence"), ..input };
-    let (program, _) = Program::check(&input, &EntryBytes::default()).expect("copy plan");
+    let (program, _) = Program::check(
+        &input,
+        &EntryBytes::default(),
+        crate::apply::route::Counts { planned: 0, activation: u128::MAX },
+    )
+    .expect("copy plan")
+    .expect("planned");
     let entry = Point::entry(BlockId(0));
     let parameters_charged =
         super::Shape::recognize(&program, entry, &mut modular_work::Work::with_limit(128)).is_none();

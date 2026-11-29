@@ -106,13 +106,18 @@ impl<'a> Frame<'a> {
     }
 
     pub(super) fn incoming(&self, slots: &[Word], target: &Target) -> Vec<(Slot, Word)> {
+        self.incoming_with(|argument| Self::read(slots, argument), target)
+    }
+
+    /// The block arguments of `target`, each operand read by `read`.
+    pub(super) fn incoming_with(&self, read: impl Fn(&Operand) -> Word, target: &Target) -> Vec<(Slot, Word)> {
         self.module
             .function(self.callee)
             .block(target.block)
             .params
             .iter()
             .zip(&target.args)
-            .map(|(param, argument)| (param.slot, Self::read(slots, argument)))
+            .map(|(param, argument)| (param.slot, read(argument)))
             .collect()
     }
 
@@ -155,25 +160,28 @@ impl<'a> Frame<'a> {
     }
 
     fn check_instructions(&self) -> Result<(), ApplyError> {
-        for (index, block) in self.module.function(self.callee).blocks.iter().enumerate() {
-            let block_id = BlockId(index as u32);
-            for (index, inst) in block.insts.iter().enumerate() {
-                if let Some((operation, route)) = unsupported(inst) {
-                    return Err(self.error(Point { block: block_id, index, copy: 0 }, operation, route));
-                }
+        (0..self.module.function(self.callee).blocks.len())
+            .try_for_each(|index| self.check_block(BlockId(index as u32)))
+    }
+
+    /// Refuses by name an instruction or terminator of `block` that emission does not lower.
+    pub(super) fn check_block(&self, block_id: BlockId) -> Result<(), ApplyError> {
+        let block = self.module.function(self.callee).block(block_id);
+        for (index, inst) in block.insts.iter().enumerate() {
+            if let Some((operation, route)) = unsupported(inst) {
+                return Err(self.error(Point { block: block_id, index, copy: 0 }, operation, route));
             }
-            let (operation, route) = match &block.term {
-                Terminator::Jump(_)
-                | Terminator::Branch { .. }
-                | Terminator::Switch { .. }
-                | Terminator::Return(_)
-                | Terminator::Exit(_)
-                | Terminator::Fault(_) => continue,
-                Terminator::Longjmp { .. } => ("longjmp", "non-local control and memory"),
-            };
-            return Err(self.error(Point { block: block_id, index: block.insts.len(), copy: 0 }, operation, route));
         }
-        Ok(())
+        let (operation, route) = match &block.term {
+            Terminator::Jump(_)
+            | Terminator::Branch { .. }
+            | Terminator::Switch { .. }
+            | Terminator::Return(_)
+            | Terminator::Exit(_)
+            | Terminator::Fault(_) => return Ok(()),
+            Terminator::Longjmp { .. } => ("longjmp", "non-local control and memory"),
+        };
+        Err(self.error(Point { block: block_id, index: block.insts.len(), copy: 0 }, operation, route))
     }
 
     pub(super) fn step(
@@ -279,9 +287,11 @@ impl<'a> Frame<'a> {
                     None => Step::Branch(bit, if_true, if_false),
                 }
             }
-            Terminator::Switch { value, .. } => {
+            Terminator::Switch { value, cases, default, .. } => {
                 let selector = read(value);
-                let mut edges = self.constants.switch_edges(point.block).clone();
+                // A frame without constant proofs takes every edge from the terminator.
+                let mut edges =
+                    self.constants.switch_edges(point.block).cloned().unwrap_or_else(|| Edges::new(cases, default));
                 edges.retain_possible(&selector);
                 if let ([], Some(default)) = (edges.cases.as_slice(), edges.default) {
                     Step::Jump(default)

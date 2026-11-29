@@ -24,19 +24,27 @@ impl StackSlots {
     pub(super) fn allocate<'a>(
         self,
         circuit: &mut Circuit,
-        slots: &[Word],
+        current: &[Bit],
         next: Point,
         dst: Slot,
         size: &[Bit],
         floor: u64,
     ) -> Step<'a> {
-        let (current, failed) = reserve(circuit, &slots[self.current.index()], size, floor, true);
+        let (current, failed) = reserve(circuit, current, size, floor, true);
         Step::checked(next, vec![(self.current, current.clone()), (dst, current)], failed, Fault::StackOverflow)
     }
 
-    pub(super) fn restore<'a>(self, circuit: &mut Circuit, slots: &[Word], next: Point, pointer: Word) -> Step<'a> {
-        let below = arithmetic::compare(circuit, Predicate::Ult, &pointer, &slots[self.current.index()]);
-        let above = arithmetic::compare(circuit, Predicate::Ugt, &pointer, &slots[self.top.index()]);
+    /// Restores the stack pointer to `pointer`, which must lie between the pointer `current` and the frame's
+    /// `top`.
+    pub(super) fn restore<'a>(
+        self,
+        circuit: &mut Circuit,
+        (current, top): (&[Bit], &[Bit]),
+        next: Point,
+        pointer: Word,
+    ) -> Step<'a> {
+        let below = arithmetic::compare(circuit, Predicate::Ult, &pointer, current);
+        let above = arithmetic::compare(circuit, Predicate::Ugt, &pointer, top);
         let failed = circuit.and(below.not(), above.not()).not();
         Step::checked(next, vec![(self.current, pointer)], failed, Fault::BadStackRestore)
     }

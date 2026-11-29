@@ -298,8 +298,10 @@ impl<'a> Constants<'a> {
         word
     }
 
-    pub(super) fn switch_edges(&self, block: BlockId) -> &Edges<'a> {
-        &self.switches[block.index()]
+    /// The switch edges proved possible at `block`; none for a frame planned without constant proofs, whose
+    /// switches take every edge of the terminator.
+    pub(super) fn switch_edges(&self, block: BlockId) -> Option<&Edges<'a>> {
+        self.switches.get(block.index())
     }
 
     /// The constants of `frame` with its `inputs`; `entry` is what its memory holds at entry (the applied

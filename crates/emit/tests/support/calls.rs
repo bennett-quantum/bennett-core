@@ -805,10 +805,11 @@ done:
     }
 }
 
+/// Copies of an indirect call's targets are charged against the cells the activation route can touch in the
+/// apply's budget, and planning passing them takes that route instead of a refusal for size. At a budget of zero
+/// that route touches nothing: 16,381 or 16,382 one-cell targets both give the budget fault with no copy.
 #[test]
-fn indirect_targets_respect_the_call_copy_work_limit() {
-    // The caller costs one parameter slot, the call, and the return. Each
-    // candidate costs just its return, so this site can copy 16,381 targets.
+fn indirect_targets_beyond_the_activation_bound_take_that_route() {
     let mut source = String::from(
         r#"
 memory 512
@@ -829,8 +830,8 @@ entry:
         )
         .expect("write target");
     }
-    for exceeds_limit in [false, true] {
-        if exceeds_limit {
+    for extra in [false, true] {
+        if extra {
             source.push_str(
                 "func @extra() {
 entry:
@@ -842,24 +843,10 @@ entry:
         let module = load(&source).expect("valid indirect call with many targets");
         let input = apply_input(&module, &[Argument::Register(0..64)], 64, 0);
         for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
-            let result = compile_apply_with(input.clone(), mode);
-            if exceeds_limit {
-                assert!(
-                    matches!(
-                        result,
-                        Err(ApplyError::Unsupported {
-                            callee,
-                            block: bennett_ir::BlockId(0),
-                            index: 0,
-                            operation: "call_indirect",
-                            route: "a smaller copy expansion (limit: 16384 slots and program points)",
-                        }) if callee == input.callee
-                    ),
-                    "{mode:?}: {result:?}"
-                );
-            } else {
-                assert_eq!(result.expect("copies fit the limit").construction, Construction::Definite);
-            }
+            let compiled = compile_apply_with(input.clone(), mode).expect("a budget fault");
+            assert_eq!(compiled.construction, Construction::Definite, "{mode:?}");
+            let counts = compiled.reached.expect("the activation route");
+            assert_eq!((counts.route_cells, counts.route_bound, counts.copies), (0, 0, 0), "{extra}, {mode:?}");
         }
     }
 }
@@ -908,10 +895,9 @@ entry:
     }
 }
 
-#[test]
-fn call_refusals_precede_every_gate_of_the_apply() {
+/// The doubling tree of 14 levels: each internal level calls the next twice.
+fn doubling_tree(levels: usize) -> String {
     let mut tree = String::new();
-    let levels = 14;
     for level in 0..levels {
         writeln!(tree, "func @level{level}() {{\nentry:").expect("write string");
         if level + 1 != levels {
@@ -920,32 +906,39 @@ fn call_refusals_precede_every_gate_of_the_apply() {
         }
         tree.push_str("    ret\n}\n");
     }
-    for (body, extra, operation, route) in [
-        ("%r = call @f(%x)", "", "call", "recursive call frames"),
+    tree
+}
+
+/// A recursion through a pointer keeps the planner, which refuses it before any gate at every budget. A direct
+/// recursion has unboundedly many call paths, so it takes the activation route: at a budget of zero no call is
+/// reached and the apply gives the budget fault of direct evaluation; at 40 the first step reaches the call and
+/// it is refused, before any gate.
+#[test]
+fn call_refusals_precede_every_gate_of_the_apply() {
+    for (body, operation, route, refused_at_zero) in [
+        ("%r = call @f(%x)", "call", "recursive call frames", false),
         (
             "%addr = faddr @f\n    %r = call_indirect fn(i1) -> i8 %addr(%x)",
-            "",
             "call_indirect",
             "recursive call frames",
+            true,
         ),
         (
             "%addr = zext i1 %x to i64\n    %r = call_indirect fn(i1) -> i8 %addr(%x)",
-            "",
             "call_indirect",
             "recursive call frames",
-        ),
-        (
-            "call @level0()\n    %r = add i8 1, 2",
-            &tree,
-            "call",
-            "a smaller copy expansion (limit: 16384 slots and program points)",
+            true,
         ),
     ] {
-        let source = format!("memory 4096\nfunc @f(i1 %x) -> i8 {{\nentry:\n    {body}\n    ret %r\n}}\n{extra}");
+        let source = format!("memory 4096\nfunc @f(i1 %x) -> i8 {{\nentry:\n    {body}\n    ret %r\n}}\n");
         let module = control_example(&source, 1, "");
         let entry = module.function_named("main").expect("main");
         for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
             for budget in [0, 40] {
+                if budget == 0 && !refused_at_zero {
+                    compare_controls(&module, budget, mode, |_| (0, Fault::Budget.code()));
+                    continue;
+                }
                 let mut device = CountingDevice::default();
                 let mut compile = |input: ApplyInput<'_>| Ok(compile_apply_with(input, mode)?.block);
                 let run = Executor::run_on_with_apply(&module, entry, &[budget], None, &mut device, &mut compile)
@@ -961,6 +954,47 @@ fn call_refusals_precede_every_gate_of_the_apply() {
                 assert_eq!((counts.one_qubit, counts.two_qubit, counts.toffoli, counts.peak_qubits), (4, 1, 0, 15));
                 assert_eq!(counts.zero_released_qubits, 0);
             }
+        }
+    }
+}
+
+/// The calls among the first `budget` steps of the applied function `@f` of the doubling tree: `call @level0`,
+/// `add`, `ret`, where a level below the last is `call`, its child, `call`, its child, `ret`.
+fn calls_within(levels: usize, budget: u64) -> u64 {
+    fn level(at: usize, levels: usize, steps: &mut Vec<bool>) {
+        if at + 1 != levels {
+            for _ in 0..2 {
+                steps.push(true);
+                level(at + 1, levels, steps);
+            }
+        }
+        steps.push(false);
+    }
+    let mut steps = vec![true];
+    level(0, levels, &mut steps);
+    steps.extend([false, false]);
+    steps.iter().take(budget as usize).filter(|&&call| call).count() as u64
+}
+
+/// A tree whose copies the planner once refused for their size at every budget. Its 16,383 copies cost far more
+/// cells than the activation route can touch in 40 steps (none at zero), so copies are now
+/// made where execution reaches them: the budget fault equals direct evaluation, with one copy per call
+/// executed (none at a budget of zero).
+#[test]
+fn a_call_tree_beyond_the_activation_bound_runs_where_execution_reaches() {
+    let source = format!(
+        "memory 4096\nfunc @f(i1 %x) -> i8 {{\nentry:\n    call @level0()\n    %r = add i8 1, 2\n    ret %r\n}}\n{}",
+        doubling_tree(14)
+    );
+    let module = control_example(&source, 1, "");
+    for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+        for budget in [0, 40] {
+            compare_controls(&module, budget, mode, |_| (0, Fault::Budget.code()));
+            let args = [Argument::Register(0..1)];
+            let compiled = compile_apply_with(apply_input(&module, &args, 1, budget), mode).expect("a budget fault");
+            let counts = compiled.reached.expect("the activation route");
+            println!("depth-14 tree, {mode:?}, B={budget}: {counts}");
+            assert_eq!(counts.copies as u64, calls_within(14, budget), "{mode:?}, B={budget}");
         }
     }
 }
