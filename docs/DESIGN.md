@@ -1860,6 +1860,31 @@ control gates because Toffolis fall from 3,144 to 1,552 and scratch qubits from 
 CNOTs rise from 518 to 3,236 and isolated depth from 3,194 to 3,695.
 At budget 96 the step machine still handles the budget faults.
 
+**Shor for 15 and 21 against the hand-built circuit** (`front/tests/tests/handles_shor_baseline.rs`). The
+benchmark of textbook hand-built circuits, like for like, in the handle interface: `shor15.c` and `shor21.c` at
+`-O0` and `-O2` with their measured budgets (100 steps for each at `-O0`, 99 at `-O2`), and two circuits for the one `apply` of
+`modexp`: the gate emitter's, and the hand-built modular exponentiation (`crates/emit/tests/support/shor/baseline.rs`:
+controlled modular multiplications from ripple-carry modular additions of constants) bound to the same exponent
+field, residue field, fault register and scratch. Both are checked bit by bit on all 256 exponents with a zero and
+a patterned destination; in the first attempt, just before the exponent register is measured, each state equals
+the device's direct evaluation within 2 10^-14 (measured: 0 and at most 1.7 10^-16) and the exponent's distribution the exact Fourier sum. The whole
+program then runs on the counter alongside a simulation with each circuit, and the two print the same lines seed
+by seed. The test asserts the table; a changed count fails, and the emitted circuit must stay within twice the
+hand-built one in Toffolis and in the whole run's peak. The circuits are counted alone in the old register form's
+layout (eight exponent, eight output and five fault qubits, then scratch), after the cancellation of adjacent
+identical Toffolis, and are the same at both levels:
+
+| N, base | Circuit | Toffolis | Isolated peak | Scratch | Depth | Whole run per attempt (one-qubit, two-qubit, Toffolis) | Whole-run peak |
+|---|---|---:|---:|---:|---:|---|---:|
+| 15, 7 | emitted, in place | 1,552 | 37 | 16 | 3,695 | 978, 3,276, 1,552 | 33 |
+| 15, 7 | hand-built | 1,552 | 37 | 16 | 4,015 | 978, 3,596, 1,552 | 33 |
+| 21, 2 | emitted, in place | 9,240 | 40 | 19 | 22,459 | 5,138, 19,085, 9,240 | 37 |
+| 21, 2 | hand-built | 9,240 | 40 | 19 | 24,059 | 5,138, 20,685, 9,240 | 37 |
+
+The emitted circuits are the register form's rows above: the handle form loses nothing. The whole-run peak is the
+exponent, residue and fault registers and the scratch. Run
+`front/test.sh --test handles_shor_baseline -- --nocapture` to repeat the comparison.
+
 **Grover over SQLite on the device** (`front/tests/tests/handles_sqlite.rs`). The example
 (`examples/handles/grover_sqlite.c`) and the pinned SQLite 3.54.1 amalgamation (its SHA-256 checked) are two units
 of one link by `rt/musl/link.py`, every unit through `bennett-cc`, with SQLite's default Unix VFS, musl's normal
