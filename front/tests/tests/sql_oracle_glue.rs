@@ -72,7 +72,7 @@ fn generated_sql_entries_preserve_memory_reverse_and_match_grover_amplitudes() {
                         if matches!(inst, Some(bennett_ir::Inst::Measure { .. })) {
                             assert_eq!(before.classical.memory[0], 91);
                             assert!(before.classical.memory[1..4].iter().all(|&v| v == 0));
-                            assert_eq!(exec.stats().live_qubits, n.ilog2());
+                            assert_eq!(exec.stats().live_qubits, u64::from(n.ilog2()));
                             let theta = (1.0 / (n as f64).sqrt()).asin();
                             for row in 0..n {
                                 let want = if row == 3 {

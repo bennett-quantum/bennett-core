@@ -32,7 +32,7 @@ entry:
         let expected = bits.iter().fold(0u128, |value, bit| value | 1 << bit);
         let (outcome, executor) = run(&module, "main", &[], bounded());
         assert_eq!(outcome, Outcome::Returned(Some(expected)), "q{width}");
-        assert_eq!(executor.stats().live_qubits, width, "q{width}");
+        assert_eq!(executor.stats().live_qubits, u64::from(width), "q{width}");
     }
 }
 
@@ -133,14 +133,14 @@ entry:
         assert_eq!(outcome, Outcome::Returned(Some(3)), "q{width}");
         let stats = executor.stats();
         // `%b` is dirty only in its head column and is still kept whole.
-        assert_eq!(stats.leftover_qubits, 2 * width, "q{width}");
+        assert_eq!(stats.leftover_qubits, 2 * u64::from(width), "q{width}");
         assert_eq!(stats.nonzero_releases, 2, "q{width}");
         // `%a` is zero only where qubit 0 is 0 (1/2) and the rotated qubit is 0 (cos^2 0.15); `%b` is
         // nonzero with weight 1/2.
         let weight = 1.0 - 0.5 * 0.15f64.cos().powi(2) + 0.5;
         assert!((stats.nonzero_release_weight - weight).abs() < 1e-12, "q{width}: {}", stats.nonzero_release_weight);
         // Qubits left over still count as live: `%a` and `%b` kept, then `%c`.
-        assert_eq!(stats.peak_live_qubits, 2 * width + 65, "q{width}");
+        assert_eq!(stats.peak_live_qubits, 2 * u64::from(width) + 65, "q{width}");
         assert_eq!(assert_reverses(&module, "main", &[], bounded()), Outcome::Returned(Some(3)), "q{width}");
     }
 }
@@ -383,8 +383,10 @@ fn a_register_the_host_cannot_hold_stops_the_simulator_by_name() {
     });
 }
 
-/// Check both limits with an existing wide superposition. The width under the count limit exceeds
-/// the address-space limit. At the greatest width the count must stop the step before any reservation.
+/// Allocations the host cannot hold, next to an existing wide superposition: the step stops with
+/// `QubitStorage` and leaves the state and its journal as they were. At the greatest width the total passes
+/// 2^32 - 1 qubits, which stopped the step by its count while the simulator counted in `u32`; it now
+/// reaches the reservation, which the address-space limit refuses.
 #[test]
 fn stopping_a_large_allocation_preserves_a_live_superposition_and_its_journal() {
     under_address_limit("stopping_a_large_allocation_preserves_a_live_superposition_and_its_journal", || {
@@ -392,7 +394,7 @@ fn stopping_a_large_allocation_preserves_a_live_superposition_and_its_journal() 
         let too_large_for_host = (1 << 31) + 1;
         for (width, error) in [
             (too_large_for_host, bennett_exec::RunError::QubitStorage { qubits: too_large_for_host }),
-            (u64::from(u32::MAX), bennett_exec::RunError::QubitCount { live, more: u64::from(u32::MAX) }),
+            (u64::from(u32::MAX), bennett_exec::RunError::QubitStorage { qubits: u64::from(u32::MAX) }),
         ] {
             let module = common::load(&format!(
                 "memory 128
@@ -423,13 +425,13 @@ entry:
     });
 }
 
-/// A gate on two ordinary memory bytes needs 16 fresh qubits; with 2^32 - 9 held, only 8 fit under the
-/// simulator's count. The stop must come before either byte becomes qubits: no byte held, the same count,
-/// the same step. Reaching the count takes 2^26 columns (about 2.5 GB and a few seconds), so the test is
-/// run on request.
+/// A gate on two ordinary memory bytes needs 16 fresh qubits; with 2^32 - 9 held, the total passes
+/// 2^32 - 1, which stopped the step while the simulator counted in `u32`. Now both bytes become qubits and
+/// the counts report the total. Holding the register takes 2^26 columns (about 2.5 GB and a few seconds), so
+/// the test is run on request.
 #[test]
 #[ignore = "allocates about 2.5 GB to hold 2^32 - 9 qubits; run with --include-ignored"]
-fn a_memory_gate_stopped_by_the_qubit_count_leaves_no_byte_held() {
+fn a_memory_gate_past_32_bit_qubit_totals_holds_both_bytes() {
     let module = common::load(
         "memory 128
 func @main() {
@@ -442,12 +444,11 @@ entry:
     let mut executor = common::executor(&module, "main", &[], bennett_exec::Options { reversible: true, ..bounded() });
     assert_eq!(executor.step(), None);
     let before = executor.stats();
-    let stop = bennett_exec::RunError::QubitCount { live: u64::from(u32::MAX) - 8, more: 16 };
-    assert_eq!(executor.step(), Some(Outcome::Stopped(stop)));
+    assert_eq!(executor.step(), None);
     let after = executor.stats();
     assert_eq!(
         (after.live_qubits, after.memory_qubit_bytes, after.steps),
-        (before.live_qubits, before.memory_qubit_bytes, before.steps)
+        (before.live_qubits + 16, 2, before.steps + 1)
     );
-    assert_eq!(after.memory_qubit_bytes, 0);
+    assert!(after.live_qubits > u64::from(u32::MAX));
 }

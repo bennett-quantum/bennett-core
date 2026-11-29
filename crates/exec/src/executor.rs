@@ -76,9 +76,10 @@ pub enum RunError {
         qubits: u64,
     },
     /// An allocation, or an applied circuit's scratch, would raise the qubits the simulator holds at once
-    /// above 2^32 - 1, what its counts in [`Stats`] hold. Each register may have up to 2^32 - 1 qubits; a
+    /// above 2^64 - 1, what its `u64` counts in [`Stats`] hold. No host reaches it: storing that many
+    /// qubits takes 2^61 bytes for one configuration, so [`RunError::QubitStorage`] stops the run first. A
     /// run on an external device is not limited so. The state is as it was before the step.
-    #[error("the simulator would hold {live} + {more} qubits at once; it counts at most 4294967295")]
+    #[error("the simulator would hold {live} + {more} qubits at once; it counts at most 18446744073709551615")]
     QubitCount {
         /// The qubits held before the step.
         live: u64,
@@ -204,12 +205,11 @@ pub struct Stats {
     /// Memory bytes that hold qubits now (`docs/DESIGN.md`, "Qubits in memory"). Each is an 8-qubit
     /// register, counted in `live_qubits` too.
     pub memory_qubit_bytes: usize,
-    /// Qubits allocated now, those left over included. The simulator keeps the total within a `u32`
-    /// ([`RunError::QubitCount`]).
-    pub live_qubits: u32,
+    /// Qubits allocated now, those left over included.
+    pub live_qubits: u64,
     /// Qubits left over now: the columns the simulator keeps for registers released by `qfree` while not
     /// zero (`docs/DESIGN.md`, "Releasing a register"). A report of the simulator.
-    pub leftover_qubits: u32,
+    pub leftover_qubits: u64,
     /// Executions of `qfree` (forward) whose register was not zero in some configuration of nonzero
     /// amplitude. A report of the simulator, which no program can read: the release is the partial trace
     /// either way, and a device could not tell (the nonzero part may have arbitrarily small weight).
@@ -222,7 +222,7 @@ pub struct Stats {
     /// own stops and reports"). A report of the simulator, which no program can read.
     pub dropped: Dropped,
     /// Peak allocated qubits, including scratch for simulated applied circuits.
-    pub peak_live_qubits: u32,
+    pub peak_live_qubits: u64,
     /// Basis configurations with nonzero amplitude now.
     pub configurations: usize,
     /// The most basis configurations at once.
@@ -553,12 +553,12 @@ impl<'m> Executor<'m> {
             region_fault_max_weight: self.region_fault_max_weight,
             journal_bytes: self.journal.as_ref().map(Journal::bytes),
             memory_qubit_bytes: self.quantum.cells().len(),
-            live_qubits: counted(self.quantum.live_qubits()),
-            leftover_qubits: counted(self.quantum.leftover_qubits()),
+            live_qubits: self.quantum.live_qubits(),
+            leftover_qubits: self.quantum.leftover_qubits(),
             nonzero_releases: self.quantum.nonzero_releases,
             nonzero_release_weight: self.quantum.nonzero_release_weight,
             dropped: self.quantum.dropped,
-            peak_live_qubits: counted(self.quantum.peak_qubits()),
+            peak_live_qubits: self.quantum.peak_qubits(),
             configurations: self.quantum.configurations(),
             peak_configurations: self.quantum.peak_configurations(),
         }
@@ -644,11 +644,6 @@ impl<'m> Executor<'m> {
             journal.push_word(word);
         }
     }
-}
-
-/// A qubit total of the simulator as `Stats` reports it: `QubitCount` keeps every total within a `u32`.
-fn counted(qubits: u64) -> u32 {
-    u32::try_from(qubits).expect("the simulator admits at most u32::MAX qubits at once")
 }
 
 fn check_arguments(entry: &Function, args: &[u64]) -> Result<(), StartError> {

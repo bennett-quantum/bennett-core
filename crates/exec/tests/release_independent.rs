@@ -63,7 +63,7 @@ fn bell_and_ghz_releases_trace_distinct_registers_in_every_order() {
                 expected[last][last] = C::new(0.5, 0.0);
                 assert_density(&reduced(&e.snapshot().quantum, &keep), &expected);
                 assert_eq!(e.stats().nonzero_releases, dropped.len() as u64);
-                assert_eq!(e.stats().leftover_qubits, dropped.len() as u32);
+                assert_eq!(e.stats().leftover_qubits, dropped.len() as u64);
                 assert!((e.stats().nonzero_release_weight - dropped.len() as f64 / 2.0).abs() < 1e-12);
                 e.reverse().expect("reverse release");
                 assert_same_state(&e.snapshot(), &entry, "Bell/GHZ entry");
@@ -131,7 +131,7 @@ done:
             &reduced(&e.snapshot().quantum, &[0]),
             &[vec![C::new(0.5, 0.0), C::new(coherence, 0.0)], vec![C::new(coherence, 0.0), C::new(0.5, 0.0)]],
         );
-        assert_eq!(e.stats().leftover_qubits, 2 * count as u32);
+        assert_eq!(e.stats().leftover_qubits, 2 * count as u64);
         assert_eq!(e.stats().nonzero_releases, count as u64);
         let weight = f64::from(count) * 0.35f64.sin().powi(2) / 2.0;
         assert!((e.stats().nonzero_release_weight - weight).abs() < 1e-12);

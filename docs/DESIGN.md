@@ -191,10 +191,11 @@ straightforward expansion into ordinary code; none reads or acts on a qubit:
   nodes of the ordered map that holds the configurations, and every other growth of the stored state (a
   gate's new configurations above all), are allocated infallibly: a host that cannot hold them ends the
   process with an allocation failure, no named stop ("Not yet"). A run on an external device stores no columns: the device receives each
-  register as one range of wires. The simulator holds at most 2^32 - 1 qubits at once, what the counts
-  in `Stats` hold; an allocation or an applied circuit's scratch beyond that stops the run
-  (`RunError::QubitCount`), though each register may have up to 2^32 - 1 qubits. Columns for discarded
-  qubits can remain alongside live columns. Tracing them out of the purification gives the live state.
+  register as one range of wires; the simulator stores a range of the device interface, which may be
+  wider than one register, in consecutive columns. The simulator's qubit counts (`Stats`) are `u64`: only
+  a total past 2^64 - 1 would stop the run (`RunError::QubitCount`), and no host gets there, since storing
+  2^64 qubits takes 2^61 bytes for one configuration and `RunError::QubitStorage` stops the run first.
+  Columns for discarded qubits can remain alongside live columns. Tracing them out of the purification gives the live state.
 - **The simulator’s `measure`** samples with a seeded generator and keeps only the configurations that agree with the outcome,
   rescaled. It names a register, or `N` bits at an address (`measure iN [ADDR]`, "Qubits in memory").
   The outcomes, in order, own the half-open intervals between the running sums of their weights, and the
@@ -2830,7 +2831,7 @@ every quantum step faults `quantum_in_region` before any stop could arise, so no
 |---|---|---|
 | Amplitudes of magnitude at most `f64::EPSILON` are dropped after a gate (one unit of rounding, what cancellation leaves) | `quantum.rs`, `NEGLIGIBLE_AMPLITUDE` | A dropped configuration is never an outcome, and no instruction reads amplitudes. Each dropped amplitude is at most `f64::EPSILON` (weight about 5e-32); over many configurations and gates the losses add up with the other `f64` rounding, unbounded by that figure. The simulator counts what it drops (`Dropped`: the configurations of nonzero amplitude dropped and their summed weight, over the whole run, reversal included, in `Stats::dropped` and `bennett run --stats`, with `--reverse` after the reversal; a configuration cancelled to exactly zero is not counted, and one of nonzero amplitude is counted whatever its weight: when its weight underflows binary64 to zero, `Dropped::underflowed` counts it and the report says the weight is a lower bound), and each step report says what it had dropped before its `apply` (below): a budget measured on the simulator covers the configurations it kept. The state is approximate in `f64` throughout (the tests compare amplitudes and weights with hand-worked values to tolerances from 1e-9 to 1e-20, most at 1e-12): evidence, not proof |
 | The limit on stored basis configurations | `Options::max_configurations`, `RunError::ConfigurationLimit` | A stop: the run ends with no result, the state as before the gate |
-| At most 2^32 - 1 qubits held at once, what the counts in `Stats` hold | `RunError::QubitCount` | A stop before the allocation, the applied circuit, or the first of a gate's memory bytes to become qubits (all its new bytes are counted at once), the state as before the step; a device is not limited so |
+| At most 2^64 - 1 qubits held at once, what the `u64` counts in `Stats` hold (no host reaches it before `QubitStorage`) | `RunError::QubitCount` | A stop before the allocation, the applied circuit, or the first of a gate's memory bytes to become qubits (all its new bytes are counted at once), the state as before the step; a device is not limited so |
 | The host's memory for stored qubits | `RunError::QubitStorage` | A stop: an allocation whose columns (or the record of a release) the host cannot hold ends the run with no result, the state as before the step; on another host or a device the same program runs on. Other growth of the stored state is not a named stop ("Not yet") |
 | The stop at an `apply` of the register form faulting for some values of its arguments (strict mode, below) | `RunError::RegionFault`, `region.rs` | A stop; an `apply` to a block never stops so, its faults are values in its fault register. With `allow_region_faults` the fault code is the program's, in its fault register: that is the meaning, not a report |
 | Amplitudes, the register table and cells in snapshots, and the distance `bennett run --reverse` prints | `snapshot.rs`, `crates/cli/src/run.rs` | Data for tests and reports; no device observation, read by no instruction |

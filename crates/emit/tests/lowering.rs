@@ -86,7 +86,7 @@ fn simulate(module: &ValidModule, input_width: u64) -> QuantumSnapshot {
     let mut executor =
         Executor::new(module, module.function_named("main").expect("entry"), &[], Options::default()).expect("started");
     assert_eq!(executor.run(), Outcome::Returned(None));
-    assert_eq!(executor.stats().live_qubits, input_width as u32);
+    assert_eq!(executor.stats().live_qubits, input_width);
     assert_eq!(executor.stats().nonzero_releases, 0);
     executor.snapshot().quantum
 }

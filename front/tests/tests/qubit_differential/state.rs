@@ -278,7 +278,7 @@ fn compare_retained(
     retained_bits: u32,
 ) -> Result<(), String> {
     let spare_bits: u32 = snapshot.registers[outputs..].iter().filter_map(|r| r.width).map(Width::bits).sum();
-    if (stats.nonzero_releases, stats.leftover_qubits, spare_bits) != (1, retained_bits, retained_bits) {
+    if (stats.nonzero_releases, stats.leftover_qubits, spare_bits) != (1, u64::from(retained_bits), retained_bits) {
         return Err(format!(
             "retained state: expected only the release of {retained_bits} qubits, found {} nonzero releases with {} released and {spare_bits} spare qubits",
             stats.nonzero_releases, stats.leftover_qubits

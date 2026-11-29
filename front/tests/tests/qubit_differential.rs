@@ -256,7 +256,7 @@ fn compare(
                 ));
             }
             let bits = case.expectation.retained_bits();
-            if bits != 0 && (stats.nonzero_releases, stats.leftover_qubits) != (1, bits) {
+            if bits != 0 && (stats.nonzero_releases, stats.leftover_qubits) != (1, u64::from(bits)) {
                 return Err(format!(
                     "packet {column}, measurement seed {seed}, register={input}: expected one release keeping {bits} qubits, got {} releases keeping {} qubits",
                     stats.nonzero_releases, stats.leftover_qubits

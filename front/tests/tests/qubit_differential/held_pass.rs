@@ -492,7 +492,7 @@ packet entry(unsigned prep, unsigned n, unsigned column) {
             let module = bennett_ir::load(&text).map_err(|error| error.to_string())?;
             compare(&case, &module, table, &mut 0)?;
             let (_, stats) = run_with_stats(&module, "entry", &[0, trips, 0], 0);
-            if (stats.nonzero_releases, u64::from(stats.leftover_qubits)) != (trips, 8 * trips) {
+            if (stats.nonzero_releases, stats.leftover_qubits) != (trips, 8 * trips) {
                 return Err(format!(
                     "{trips} exchanges: {} nonzero releases, {} qubits kept",
                     stats.nonzero_releases, stats.leftover_qubits,

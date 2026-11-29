@@ -32,9 +32,16 @@ pub(crate) const COLUMN_QUBITS: u32 = u64::BITS;
 /// The widths of the columns that store a register of `qubits` qubits, least significant first: 64 each
 /// but the last.
 pub(crate) fn column_widths(qubits: Qubits) -> impl Iterator<Item = Width> {
-    let count = qubits.count();
-    (0..count.div_ceil(COLUMN_QUBITS))
-        .map(move |k| Width::new((count - k * COLUMN_QUBITS).min(COLUMN_QUBITS)).expect("1 to 64 qubits"))
+    wire_widths(u64::from(qubits.count()))
+}
+
+/// The widths of the columns that store `count` qubits allocated together, least significant first: 64
+/// each but the last.
+fn wire_widths(count: u64) -> impl Iterator<Item = Width> {
+    let column = u64::from(COLUMN_QUBITS);
+    (0..count.div_ceil(column)).map(move |k| {
+        Width::new(u32::try_from((count - k * column).min(column)).expect("at most 64")).expect("1 to 64 qubits")
+    })
 }
 
 /// The columns of the register of `qubits` qubits whose head is `head`: consecutive, 64 qubits each.
@@ -192,7 +199,7 @@ impl QuantumState {
     }
 
     /// Fails with `QubitCount` if holding `more` qubits besides those held now would take the simulator's
-    /// total past what its counts hold.
+    /// total past what its `u64` counts hold.
     pub(crate) fn admit(&self, more: u64) -> Result<(), RunError> {
         admitted(self.live_qubits(), more)
     }
@@ -202,8 +209,15 @@ impl QuantumState {
     /// the wire table's masks and every configuration grow fallibly: if the host cannot hold them the result
     /// is `QubitStorage`, with the state unchanged. Returns the first column.
     pub(crate) fn reserve_columns(&mut self, qubits: Qubits) -> Result<usize, RunError> {
-        let count = qubits.count().div_ceil(COLUMN_QUBITS) as usize;
-        self.reserve_run(count, column_widths(qubits), u64::from(qubits.count()))
+        self.reserve_wires(u64::from(qubits.count()))
+    }
+
+    /// Reserves the columns for `qubits` wires of the device interface allocated together, as
+    /// `reserve_columns`; a range of wires is not a register and may be wider than one.
+    pub(crate) fn reserve_wires(&mut self, qubits: u64) -> Result<usize, RunError> {
+        let count = usize::try_from(qubits.div_ceil(u64::from(COLUMN_QUBITS)))
+            .map_err(|_| RunError::QubitStorage { qubits })?;
+        self.reserve_run(count, wire_widths(qubits), qubits)
     }
 
     /// Reserves `count` consecutive free columns of the given widths, as `reserve_columns`; `qubits` is what
@@ -659,13 +673,11 @@ fn pick(weights: &[f64], draw: f64) -> Option<usize> {
     last
 }
 
-/// Whether the simulator may hold `more` qubits besides `live`: its qubit counts in `Stats` are `u32`, and
-/// registers of up to 2^32 - 1 qubits each could total more.
+/// Whether the simulator may hold `more` qubits besides `live`: its qubit counts are `u64`, so only a total
+/// past 2^64 - 1 is refused. No host reaches it: 2^64 qubits take 2^58 columns, a word each in every
+/// configuration, 2^61 bytes for one configuration, and the storage stop (`QubitStorage`) comes first.
 fn admitted(live: u64, more: u64) -> Result<(), RunError> {
-    match live.checked_add(more) {
-        Some(total) if total <= u64::from(u32::MAX) => Ok(()),
-        Some(_) | None => Err(RunError::QubitCount { live, more }),
-    }
+    live.checked_add(more).map(|_| ()).ok_or(RunError::QubitCount { live, more })
 }
 
 /// The qubits of columns of these widths: a `u64`, since registers of up to 2^32 - 1 qubits each can total
@@ -701,15 +713,28 @@ mod tests {
         assert_eq!(qubit_total(column_widths(widest).chain(column_widths(one))), 1 << 32);
     }
 
-    /// The simulator holds at most 2^32 - 1 qubits at once, its counts' limit, and stops by name past it.
+    /// The simulator's counts are `u64`: totals past 2^32 - 1 are admitted (they stopped the run while the
+    /// counts were `u32`), and only a total past 2^64 - 1 is refused by name.
     #[test]
-    fn holding_more_qubits_than_the_counts_hold_is_refused_by_name() {
-        let most = u64::from(u32::MAX);
-        assert_eq!(admitted(most - 1, 1), Ok(()));
-        assert_eq!(admitted(0, most), Ok(()));
-        assert_eq!(admitted(most, 1), Err(RunError::QubitCount { live: most, more: 1 }));
-        assert_eq!(admitted(1, most), Err(RunError::QubitCount { live: 1, more: most }));
+    fn totals_past_32_bits_are_admitted_and_only_a_64_bit_overflow_is_refused() {
+        let widest = u64::from(u32::MAX);
+        assert_eq!(admitted(widest, 1), Ok(()));
+        assert_eq!(admitted(1, widest), Ok(()));
+        assert_eq!(admitted(widest, widest), Ok(()));
+        assert_eq!(admitted(u64::MAX - 1, 1), Ok(()));
+        assert_eq!(admitted(0, u64::MAX), Ok(()));
         assert_eq!(admitted(u64::MAX, 1), Err(RunError::QubitCount { live: u64::MAX, more: 1 }));
+        assert_eq!(admitted(1, u64::MAX), Err(RunError::QubitCount { live: 1, more: u64::MAX }));
+    }
+
+    /// A range of device wires wider than one register is stored in consecutive columns: the widths of
+    /// 2^32 + 1 wires are 2^26 full columns and one of one qubit, generated lazily.
+    #[test]
+    fn a_wire_range_wider_than_a_register_has_column_widths() {
+        let count = (1u64 << 32) + 1;
+        assert_eq!(wire_widths(count).count() as u64, (1 << 26) + 1);
+        assert_eq!(wire_widths(count).last().map(Width::bits), Some(1));
+        assert_eq!(qubit_total(wire_widths(count)), count);
     }
 
     /// A register of several columns takes the first run of free columns long enough, beyond the table if

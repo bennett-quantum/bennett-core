@@ -244,7 +244,6 @@ fn large_allocations_stop_by_name_with_the_state_unchanged() {
         return;
     }
     let max = u64::from(u32::MAX);
-    let live = 129 + 8;
     for width in [(1 << 31) + 1, max - 512, max - 120, max] {
         let top = width - 1;
         let program = module(&format!(
@@ -262,11 +261,8 @@ entry:
  ret
 }}"
         ));
-        let stop = if live + width > max {
-            RunError::QubitCount { live, more: width }
-        } else {
-            RunError::QubitStorage { qubits: width }
-        };
+        // Past 2^32 - 1 qubits in all the step reaches the reservation too (the simulator counts in `u64`).
+        let stop = RunError::QubitStorage { qubits: width };
         let mut reference = run_until_stop(&program, BUDGET, 5, stop);
         while reference.finish.is_none() {
             reference.step(None);

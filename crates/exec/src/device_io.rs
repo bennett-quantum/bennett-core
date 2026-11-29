@@ -99,8 +99,7 @@ impl Device for Simulator<'_> {
             None => {
                 let count = wires.end - wires.start;
                 self.state.admit(count)?;
-                let qubits = u32::try_from(count).ok().and_then(Qubits::new).expect("admitted");
-                self.state.reserve_columns(qubits)?
+                self.state.reserve_wires(count)?
             }
         };
         self.state.bind(head, wires);

@@ -9,11 +9,11 @@
 //! - The controller: `qalloc`, `x` (controlled or not) and `qfree` of whole registers and `x` on one memory
 //!   byte or one controlled by another, in a generated program run step by step, stepped back and run
 //!   forward again. The model is the live registers and bytes holding qubits with their values, and the
-//!   qubits kept by releases that were not zero; and, next to a register of about 2^32 qubits, the
-//!   simulator's qubit count: the step that would pass it stops with the model's state unchanged.
+//!   qubits kept by releases that were not zero; and, next to a register of about 2^32 qubits, totals
+//!   past 2^32 - 1, which the simulator counts in `u64` (it stopped there while its counts were `u32`).
 //!
-//! The default run is a few hundred sequences; the ignored tests run many more, and the programs at the
-//! qubit count.
+//! The default run is a few hundred sequences; the ignored tests run many more, and the programs past
+//! 2^32 - 1 qubits.
 
 mod common;
 
@@ -294,7 +294,7 @@ struct RegisterModel {
 
 /// What the run reports after a step, as the model counts it: qubits held (those kept included), qubits
 /// kept, bytes holding qubits.
-type Counts = (u32, u32, usize);
+type Counts = (u64, u64, usize);
 
 impl RegisterModel {
     fn held(&self) -> u64 {
@@ -303,7 +303,7 @@ impl RegisterModel {
     }
 
     fn counts(&self) -> Counts {
-        (u32::try_from(self.held()).expect("within the count"), self.kept, self.cells.len())
+        (self.held(), u64::from(self.kept), self.cells.len())
     }
 
     /// The value of a memory byte: its qubits' value if it holds qubits, else the memory's (0).
@@ -316,14 +316,12 @@ impl RegisterModel {
 const CELLS: Range<u64> = 1000..1006;
 const PROBES: u64 = 2000;
 
-/// A generated program: its text, the model's counts after each step, the memory bytes expected at the end,
-/// and the stop the step after the last counted one must make, if the program reaches the simulator's
-/// qubit count.
+/// A generated program: its text, the model's counts after each step and the memory bytes expected at the
+/// end.
 struct Program {
     text: String,
     counts: Vec<Counts>,
     expected: Vec<(u64, u8)>,
-    stop: Option<RunError>,
 }
 
 fn pick_width(rng: &mut ChaCha8Rng) -> u32 {
@@ -336,17 +334,13 @@ fn pick_width(rng: &mut ChaCha8Rng) -> u32 {
     }
 }
 
-/// The most qubits the simulator holds at once (`RunError::QubitCount`).
-const MOST_QUBITS: u64 = u32::MAX as u64;
-
 /// A program of `length` steps of `qalloc`, `x` (on registers, on one memory byte, or on one byte controlled
 /// by another) and `qfree`, then probes that copy chosen bits of every live register into fresh qubits,
 /// measure them and store them at `PROBES` on, and measure every byte holding qubits in place.
 ///
 /// With `wide`, the program first allocates a register of that many qubits, which it never touches again,
-/// and its other registers are narrow: the steps after it approach the simulator's qubit count, and the
-/// first step that would pass it (an allocation, or a gate whose memory bytes need more qubits than are
-/// left) is where the program ends, the model expecting the stop with nothing changed.
+/// and its other registers are narrow: the steps after it take the total past 2^32 - 1 qubits. Those
+/// programs end by measuring the bytes only.
 fn register_program(seed: u64, length: usize, wide: Option<u32>) -> Program {
     let mut rng = ChaCha8Rng::seed_from_u64(seed);
     let mut model = RegisterModel::default();
@@ -356,20 +350,14 @@ fn register_program(seed: u64, length: usize, wide: Option<u32>) -> Program {
     if let Some(width) = wide {
         let _ = writeln!(text, "    %wide = qalloc {width}");
         model.kept = 0;
-        counts.push((width, 0, 0));
+        counts.push((u64::from(width), 0, 0));
     }
-    let mut stop = None;
-    while counts.len() < length && stop.is_none() {
-        let held = model.held() + u64::from(wide.unwrap_or(0));
-        let past_count = |more: u64| (held + more > MOST_QUBITS).then_some(RunError::QubitCount { live: held, more });
+    while counts.len() < length {
         let choice = rng.random_range(0..14);
         if model.registers.is_empty() || choice < 3 || (choice < 5 && model.registers.len() < 3) {
             let width = if wide.is_some() { rng.random_range(1..=6) } else { pick_width(&mut rng) };
             let _ = writeln!(text, "    %r{slots} = qalloc {width}");
-            stop = past_count(u64::from(width));
-            if stop.is_none() {
-                model.registers.push(Register { slot: slots, width, set: BTreeSet::new() });
-            }
+            model.registers.push(Register { slot: slots, width, set: BTreeSet::new() });
             slots += 1;
         } else if choice < 7 {
             let index = rng.random_range(0..model.registers.len());
@@ -388,7 +376,6 @@ fn register_program(seed: u64, length: usize, wide: Option<u32>) -> Program {
             });
             let bytes: BTreeSet<u64> =
                 [Some(target.0), control.map(|(address, _)| address)].into_iter().flatten().collect();
-            let fresh = bytes.iter().filter(|address| !model.cells.contains_key(address)).count() as u64;
             match control {
                 Some((address, bit)) => {
                     let _ = writeln!(text, "    x [{}:{}] ctrl [{address}:{bit}]", target.0, target.1);
@@ -397,15 +384,12 @@ fn register_program(seed: u64, length: usize, wide: Option<u32>) -> Program {
                     let _ = writeln!(text, "    x [{}:{}]", target.0, target.1);
                 }
             }
-            stop = past_count(8 * fresh);
-            if stop.is_none() {
-                let flips = control.is_none_or(|(address, bit)| model.byte(address) >> bit & 1 == 1);
-                for &address in &bytes {
-                    model.cells.entry(address).or_default();
-                }
-                if flips {
-                    *model.cells.entry(target.0).or_default() ^= 1 << target.1;
-                }
+            let flips = control.is_none_or(|(address, bit)| model.byte(address) >> bit & 1 == 1);
+            for &address in &bytes {
+                model.cells.entry(address).or_default();
+            }
+            if flips {
+                *model.cells.entry(target.0).or_default() ^= 1 << target.1;
             }
         } else {
             let target = rng.random_range(0..model.registers.len());
@@ -423,40 +407,39 @@ fn register_program(seed: u64, length: usize, wide: Option<u32>) -> Program {
                 }
             }
         }
-        if stop.is_none() {
-            let (held, kept, cells) = model.counts();
-            counts.push((held + wide.unwrap_or(0), kept, cells));
-        }
+        let (held, kept, cells) = model.counts();
+        counts.push((held + u64::from(wide.unwrap_or(0)), kept, cells));
     }
     let mut expected = Vec::new();
-    if stop.is_none() {
-        let mut probe = 0;
-        for register in &model.registers {
-            let mut bits: BTreeSet<u32> = [0, 1, 62, 63, 64, 65, register.width.saturating_sub(2), register.width - 1]
-                .into_iter()
-                .filter(|&bit| bit < register.width)
-                .collect();
-            bits.extend(register.set.iter().copied());
-            bits.extend((0..4).map(|_| rng.random_range(0..register.width)));
-            for bit in bits {
-                let address = PROBES + probe;
-                let _ = write!(
-                    text,
-                    "    %p{probe} = qalloc 1\n    x %p{probe}[0] ctrl %r{}[{bit}]\n    %m{probe} = measure %p{probe}\n    \
-                     %z{probe} = zext i1 %m{probe} to i8\n    store i8 %z{probe}, {address}\n",
-                    register.slot
-                );
-                expected.push((address, u8::from(register.set.contains(&bit))));
-                probe += 1;
-            }
-        }
-        for (&address, &value) in &model.cells {
-            let _ = writeln!(text, "    %c{address} = measure i8 [{address}]");
-            expected.push((address, value));
+    let mut probe = 0;
+    // Next to the wide register every gate copies a configuration of 2^26 words, so its programs only
+    // measure the bytes; the narrow programs probe every register.
+    let probed = if wide.is_some() { &[][..] } else { &model.registers[..] };
+    for register in probed {
+        let mut bits: BTreeSet<u32> = [0, 1, 62, 63, 64, 65, register.width.saturating_sub(2), register.width - 1]
+            .into_iter()
+            .filter(|&bit| bit < register.width)
+            .collect();
+        bits.extend(register.set.iter().copied());
+        bits.extend((0..4).map(|_| rng.random_range(0..register.width)));
+        for bit in bits {
+            let address = PROBES + probe;
+            let _ = write!(
+                text,
+                "    %p{probe} = qalloc 1\n    x %p{probe}[0] ctrl %r{}[{bit}]\n    %m{probe} = measure %p{probe}\n    \
+                 %z{probe} = zext i1 %m{probe} to i8\n    store i8 %z{probe}, {address}\n",
+                register.slot
+            );
+            expected.push((address, u8::from(register.set.contains(&bit))));
+            probe += 1;
         }
     }
+    for (&address, &value) in &model.cells {
+        let _ = writeln!(text, "    %c{address} = measure i8 [{address}]");
+        expected.push((address, value));
+    }
     text.push_str("    ret\n}\n");
-    Program { text, counts, expected, stop }
+    Program { text, counts, expected }
 }
 
 fn flip(set: &mut BTreeSet<u32>, bit: u32) {
@@ -467,10 +450,10 @@ fn flip(set: &mut BTreeSet<u32>, bit: u32) {
 
 /// Runs the programs of `seeds` step by step against the model. Without `wide`, it also steps back now
 /// and then, compares the states passed, and runs forward again; with it (whose states are too large to copy
-/// at every step), it checks the counts only, and the stop.
+/// at every step), it checks the counts only.
 fn check_register_programs(seeds: Range<u64>, length: usize, wide: Option<u32>) {
     for seed in seeds {
-        let Program { text, counts, expected, stop } = register_program(seed, length, wide);
+        let Program { text, counts, expected } = register_program(seed, length, wide);
         let module = common::load(&text);
         let options = Options { reversible: true, ..common::bounded() };
         let mut executor = common::executor(&module, "main", &[], options);
@@ -515,13 +498,6 @@ fn check_register_programs(seeds: Range<u64>, length: usize, wide: Option<u32>) 
                 }
             }
         }
-        if let Some(stop) = stop {
-            // The step past the count stops by name, with the model's state unchanged.
-            let outcome = executor.step();
-            check(&executor, counts.len());
-            assert_eq!(outcome, Some(bennett_exec::Outcome::Stopped(stop)), "seed {seed}\n{text}");
-            continue;
-        }
         assert_eq!(executor.run(), bennett_exec::Outcome::Returned(None), "seed {seed}\n{text}");
         let memory = executor.snapshot().classical.memory;
         for (address, value) in expected {
@@ -541,22 +517,21 @@ fn registers_agree_with_the_model_forward_and_back_long() {
     check_register_programs(1000..1400, 80, None);
 }
 
-/// Programs that reach the simulator's qubit count: a register of 2^32 - 1 - m qubits for m from 0 to
-/// 23, then allocations and gates on memory bytes until one would pass the count. Among them, gates on
-/// two ordinary bytes with room for one only, which must stop before either byte holds qubits.
+/// Programs past 2^32 - 1 qubits, which stopped the run while the simulator's counts were `u32`: a register
+/// of 2^32 - 1 - m qubits for m from 0 to 23, then allocations, releases and gates on memory bytes, each
+/// run to its end against the model's counts and values.
 #[test]
-#[ignore = "holds a register of about 2^32 qubits (about 2.5 GB, a few seconds per program); run with --include-ignored"]
-fn registers_agree_with_the_model_at_the_qubit_count() {
-    let mut partly_room = 0;
+#[ignore = "holds a register of about 2^32 qubits (about 2.5 GB; 18 minutes in all in a debug build, most of it \
+            counting the 2^26 columns at each step); run with --include-ignored"]
+fn registers_agree_with_the_model_past_32_bit_qubit_totals() {
+    let mut past = 0;
     for margin in 0..24 {
         let wide = u32::MAX - margin;
         check_register_programs(u64::from(margin)..u64::from(margin) + 1, 12, Some(wide));
-        let stop = register_program(u64::from(margin), 12, Some(wide)).stop;
-        if let Some(RunError::QubitCount { live, more: 16 }) = stop
-            && MOST_QUBITS - live >= 8
-        {
-            partly_room += 1;
+        let program = register_program(u64::from(margin), 12, Some(wide));
+        if program.counts.iter().any(|&(held, _, _)| held > u64::from(u32::MAX)) {
+            past += 1;
         }
     }
-    assert!(partly_room > 0, "no program reached a two-byte gate with room for one byte");
+    assert!(past > 0, "no program passed 2^32 - 1 qubits");
 }

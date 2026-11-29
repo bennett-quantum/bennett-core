@@ -494,14 +494,15 @@ mod tests {
         assert_eq!(alongside.measure(0), Ok(true));
     }
 
-    /// An allocation the simulation refuses adds no qubits: two live qubits and 2^32 - 1 more exceed the
-    /// simulator's qubit count, which it refuses before reserving any storage.
+    /// An allocation the simulation refuses adds no qubits: two live qubits and every other wire but the
+    /// last need 2^58 columns, more than the host can hold, which the simulator refuses before it changes
+    /// anything.
     #[test]
     fn a_refused_allocation_is_not_counted() {
         let mut alongside = CountingAlongside::new(bennett_exec::SimulatedDevice::new(0, None));
         alongside.allocate(0..2).expect("two qubits");
-        let more = 2..2 + Wire::from(u32::MAX);
-        assert!(matches!(alongside.allocate(more), Err(RunError::QubitCount { live: 2, .. })));
+        let more = 2..Wire::MAX;
+        assert!(matches!(alongside.allocate(more), Err(RunError::QubitStorage { qubits }) if qubits == Wire::MAX - 2));
         assert_eq!(alongside.counts().peak_qubits, 2);
         alongside.release_zero(0..2).expect("released");
         assert_eq!(alongside.counts().zero_released_qubits, 2);

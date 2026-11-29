@@ -115,7 +115,8 @@ impl Program<'_> {
             for (input, &wanted) in table.iter().enumerate() {
                 let (found, stats) = run_with_stats(&module, "entry", &[input as u64 + 1, n, 0], 0);
                 let released_nonzero = readout.retained.as_ref().is_some_and(|old| old[input] != 0);
-                let release = (u64::from(released_nonzero), if released_nonzero { retained_bits } else { 0 });
+                let release =
+                    (u64::from(released_nonzero), if released_nonzero { u64::from(retained_bits) } else { 0 });
                 println!(
                     "{name} q={input}: {found:?}, releases={}, kept={}",
                     stats.nonzero_releases, stats.leftover_qubits

@@ -90,7 +90,7 @@ fn a_wide_measurement_projects_onto_the_predicted_configuration() {
             };
             seen[index] = true;
             assert_amplitudes(&executor.snapshot().quantum, &[expected], &context);
-            assert_eq!(executor.stats().live_qubits, width as u32 + 1, "{context}");
+            assert_eq!(executor.stats().live_qubits, width as u64 + 1, "{context}");
             assert_eq!(executor.stats().leftover_qubits, 0, "{context}: the copy was cleared before release");
         }
         assert_eq!(seen, [true, true], "q{width}");
@@ -139,7 +139,7 @@ entry:
             let after_release = executor.snapshot();
             assert_eq!(after_release.quantum.wires.len(), 1, "{context}: only the witness stays bound");
             let stats = executor.stats();
-            assert_eq!((stats.nonzero_releases, stats.leftover_qubits), (1, width as u32), "{context}");
+            assert_eq!((stats.nonzero_releases, stats.leftover_qubits), (1, width as u64), "{context}");
             assert!((stats.nonzero_release_weight - 0.5).abs() < TOLERANCE, "{context}");
             assert_eq!(executor.step(), None);
             assert_amplitudes(&executor.snapshot().quantum, &after_h, &context);
