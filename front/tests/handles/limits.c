@@ -4,6 +4,12 @@
  *   midpoint     a Hadamard qubit measured, the outcome printed (the test picks a seed whose first draw is
  *                1/2, which belongs to the outcome 1)
  *   state        allocates 24 qubits (the test limits the stand-in's memory)
+ *   wide         allocates 25 qubits, more than the stand-in held before it sized the state by the host's memory
+ *                (the test limits the stand-in's memory below the state)
+ *   index        allocates 1 and then 63 qubits: 64 qubits, a basis index wider than the stand-in's uint64_t
+ *   too-wide     allocates 2^32 qubits, beyond the device's widths (bad_width)
+ *   block        an apply over a block of two mebibytes, twice what the stand-in held before it mapped blocks by
+ *                their size; prints "block 1"
  * and applied functions outside the class the stand-in models, which it stops by name:
  *   printf       stdio output to standard output
  *   descriptor   a read of a file the program opened before the apply
@@ -38,6 +44,10 @@ static volatile uint8_t *mapping;
 static void writes_shared(void *p) { struct io *io = p; *mapping = 1; io->y = 1; }
 static void copies(void *p) { struct io *io = p; io->y = io->x; }
 
+/* A block with the in and out bytes first, then two mebibytes of zeros. */
+static struct large { uint8_t x, y; uint8_t rest[2u << 20]; } large;
+static void copies_large(void *p) { struct large *io = p; io->y = io->x; }
+
 int main(int argc, char **argv) {
     const char *check = argc > 1 ? argv[1] : "midpoint";
     bq_fn *outside = NULL;
@@ -49,6 +59,19 @@ int main(int argc, char **argv) {
     } else if (strcmp(check, "state") == 0) {
         bq_alloc(12);
         bq_alloc(12);
+    } else if (strcmp(check, "wide") == 0) {
+        bq_alloc(25);
+    } else if (strcmp(check, "index") == 0) {
+        bq_alloc(1);
+        bq_alloc(63);
+    } else if (strcmp(check, "too-wide") == 0) {
+        bq_alloc(UINT64_C(1) << 32);
+    } else if (strcmp(check, "block") == 0) {
+        bq_reg x = bq_alloc(1), y = bq_alloc(1);
+        bq_x(x, 0);
+        bq_field fields[] = { BQ_IN_ALL(x, struct large, x), BQ_OUT_ALL(y, struct large, y) };
+        bq_apply_scoped(copies_large, BQ_UNBOUNDED, bq_fault(), &large, sizeof large, fields, 2);
+        printf("block %llu\n", (unsigned long long)bq_measure(y, 0, 1));
     } else if (strcmp(check, "printf") == 0) {
         outside = prints;
     } else if (strcmp(check, "descriptor") == 0) {

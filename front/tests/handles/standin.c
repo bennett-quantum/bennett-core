@@ -13,7 +13,10 @@
  * before the apply (the stand-in flushes standard output and error at each apply), and an explicit trap
  * (natively a signal, mapped to out_of_bounds; on the device unreachable).
  *
- * - The state is a pure state vector over every live qubit, at most STANDIN_QUBITS of them.
+ * - The state is a pure state vector over every live qubit, as many as the host can store: a state it
+ *   cannot store stops the run with the limit memory. A basis index is a uint64_t, so the live qubits are
+ *   fewer than its STANDIN_INDEX_BITS bits; a state of 2^64 amplitudes or more would take more bytes than an
+ *   address space has, and is that limit too.
  * - bq_free (the partial trace) is simulated by measuring the register with the run's generator and
  *   dropping its qubits, never showing the outcome. Averaged over outcomes this is the partial trace; a
  *   probability printed later is conditional on that hidden outcome.
@@ -60,11 +63,13 @@
  *   (natively in a shared library, on the device part of the program), a function clang left uncounted (one
  *   whose entry block ends the run without a branch), or an address that names no function. Null and the
  *   primitives are bad_function. The compiled signature of f is not checked.
- * - memory: the simulator's own storage for the state cannot be had.
+ * - memory: the simulator's own storage cannot be had: the state, or an apply's block, its stack or the
+ *   signal stack of its children (all mapped in the parent before any child starts).
  */
 #define _GNU_SOURCE
 #include "bq.h"
 #include <complex.h>
+#include <limits.h>
 #include <linux/audit.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
@@ -91,8 +96,7 @@
 #error "the stand-in's system call filter knows x86-64 and AArch64 only"
 #endif
 
-#define STANDIN_QUBITS 24               /* live qubits: the state vector has at most 2^24 amplitudes */
-#define STANDIN_MAX_BLOCK (1u << 20)    /* the stand-in's memory size: the largest block of an apply  */
+#define STANDIN_INDEX_BITS (CHAR_BIT * sizeof(uint64_t)) /* the bits of a basis index (a uint64_t)        */
 #define STANDIN_PRINT_THRESHOLD 5e-7    /* BQ_PROBS prints outcomes at least this probable            */
 #define STANDIN_FAULT_STATUS 3          /* the exit status of a run ended by a failed check or a stop */
 #define STANDIN_ALT_STACK (1u << 16)    /* the signal stack of a child, in bytes                      */
@@ -103,7 +107,7 @@ typedef double complex amp;
 
 static amp *psi;                        /* 2^nq amplitudes; bit p of an index is the qubit at position p */
 static unsigned nq;
-static struct reg { bool live; unsigned width; unsigned pos[STANDIN_QUBITS]; } *regs;  /* regs[id - 1 - base] */
+static struct reg { bool live; unsigned width; unsigned pos[STANDIN_INDEX_BITS]; } *regs;  /* regs[id - 1 - base] */
 static uint64_t base;                   /* the allocation count at the start of the run */
 static uint64_t nregs;                  /* allocations since then */
 static bool in_child;
@@ -119,7 +123,7 @@ static struct outcome {
     uint64_t steps;
     uint64_t ending;                    /* enum ending */
     uint64_t detail;                    /* FAULTED: the code; LIMIT_SYSTEM_CALL: the number, or -1 (vDSO) */
-    uint64_t outs[STANDIN_QUBITS];      /* RETURNED: the out fields' values */
+    uint64_t outs[STANDIN_INDEX_BITS];  /* RETURNED: the out fields' values (each has a qubit of its own) */
 } *shared;
 static volatile bool counting;
 static uint64_t step_limit;
@@ -306,8 +310,10 @@ static void one_qubit(const amp m[2][2], unsigned target, uint64_t cmask) {
 
 bq_reg bq_alloc(uint64_t bits) {
     ENTER();
-    if (bits < 1 || bits > STANDIN_QUBITS - nq) fault("bad_width", "bq_alloc");
+    if (bits < 1 || bits > UINT32_MAX) fault("bad_width", "bq_alloc");     /* the device's widths (5.3) */
     if (base + nregs == UINT64_MAX) fault("out_of_handles", "bq_alloc");   /* the count is 2^64 - 1 */
+    /* 2^(nq + bits) amplitudes, a basis index of nq + bits bits: from 64 on, more bytes than SIZE_MAX. */
+    if (bits >= STANDIN_INDEX_BITS - nq) limit("memory", "bq_alloc");
     uint64_t old = 1ull << nq, size = 1ull << (nq + bits);
     psi = room(psi, size, sizeof *psi, "bq_alloc");
     memset(psi + old, 0, (size - old) * sizeof *psi);
@@ -325,7 +331,7 @@ void bq_free(bq_reg r) {
     struct reg *g = live(r, "bq_free");
     uint64_t v = measure_positions(g->pos, g->width, false, "bq_free");
     uint64_t gone = scatter(v, g->pos, g->width), gone_mask = scatter(~0ull, g->pos, g->width);
-    unsigned keep[STANDIN_QUBITS], nkeep = 0;
+    unsigned keep[STANDIN_INDEX_BITS], nkeep = 0;
     for (unsigned p = 0; p < nq; p++) if (!((gone_mask >> p) & 1)) keep[nkeep++] = p;
     amp *next = room(NULL, 1ull << nkeep, sizeof *next, "bq_free");
     for (uint64_t j = 0; j < (1ull << nkeep); j++) next[j] = psi[scatter(j, keep, nkeep) | gone];
@@ -428,7 +434,7 @@ void __bennett_exit(int status) {
 
 /* ---- apply --------------------------------------------------------------------------------------------- */
 
-struct field_info { unsigned pos[STANDIN_QUBITS], bits; uint64_t offset; bool out; };
+struct field_info { unsigned pos[STANDIN_INDEX_BITS], bits; uint64_t offset; bool out; };
 
 static char *apply_stack;                       /* the lowest byte of the applied function's stack */
 static bq_fn *child_f;
@@ -499,9 +505,14 @@ static void call_applied(void) {
     child_end(RETURNED, 0);
 }
 
+/* What an apply's children run on, mapped by the parent before the first child (each child has its private
+ * copy): the block, and the applied function's stack with the unmapped guard below it. */
+struct apply_memory { unsigned char *block; char *region; };
+
 /* The child: build the block, run f with the step bound and the filter. */
 static _Noreturn void run_child(bq_fn *f, uint64_t budget, const void *image, uint64_t size,
-                                const struct field_info *fi, uint64_t m, uint64_t index) {
+                                const struct field_info *fi, uint64_t m, uint64_t index,
+                                const struct apply_memory *memory) {
     in_child = true;
     /* Standard output and error unbuffered, standard input without buffered bytes: stdio on them reaches
      * a system call. The parent flushed the two outputs before the fork, so nothing is written here. */
@@ -518,12 +529,8 @@ static _Noreturn void run_child(bq_fn *f, uint64_t budget, const void *image, ui
     struct sigaction sys = { .sa_sigaction = on_sigsys, .sa_flags = SA_SIGINFO | SA_ONSTACK };
     sigaction(SIGSYS, &sys, NULL);
 
-    char *region = mmap(NULL, STANDIN_GUARD + STANDIN_APPLY_STACK, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    unsigned char *block = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (region == MAP_FAILED || block == MAP_FAILED ||
-        mprotect(region + STANDIN_GUARD, STANDIN_APPLY_STACK, PROT_READ | PROT_WRITE) != 0)
-        child_report(BQ_FAULT_OUT_OF_MEMORY);
-    apply_stack = region + STANDIN_GUARD;
+    unsigned char *block = memory->block;
+    apply_stack = memory->region + STANDIN_GUARD;
     memcpy(block, image, size);
     for (uint64_t k = 0; k < m; k++) {          /* in fields: least significant byte first, zero padded */
         if (fi[k].out) continue;
@@ -568,13 +575,14 @@ static void name_system_call(uint64_t nr, char *name, size_t size) {
 /* G on the input carried by basis index `index`: returns the fault code (0: none); the steps used go to *used.
  * A child that went outside what the stand-in models ends the run with a limit. */
 static uint8_t evaluate(bq_fn *f, uint64_t budget, const void *image, uint64_t size, const struct field_info *fi,
-                        uint64_t m, uint64_t index, uint64_t *outs, unsigned nout, uint64_t *used) {
+                        uint64_t m, uint64_t index, uint64_t *outs, unsigned nout, uint64_t *used,
+                        const struct apply_memory *memory) {
     fflush(stdout);
     fflush(stderr);
     memset(shared, 0, sizeof *shared);
     pid_t pid = fork();
     if (pid < 0) limit("process", "bq_apply");
-    if (pid == 0) run_child(f, budget, image, size, fi, m, index);
+    if (pid == 0) run_child(f, budget, image, size, fi, m, index, memory);
     int status;
     if (waitpid(pid, &status, 0) != pid) limit("process", "bq_apply");
     *used = shared->steps;
@@ -638,7 +646,7 @@ void bq_apply(bq_fn *f, uint64_t budget, bq_reg fault_reg, const void *image, ui
     if (!known_entry(f)) limit("function", call);
     struct reg *fr = live(fault_reg, call);
     if (fr->width < BQ_FAULT_BITS) fault("bad_range", call);
-    if (size < 1 || size > STANDIN_MAX_BLOCK || m > UINT64_MAX / sizeof *fields || n > UINT64_MAX / sizeof *controls)
+    if (size < 1 || m > UINT64_MAX / sizeof *fields || n > UINT64_MAX / sizeof *controls)
         fault("bad_argument", call);
     if (!readable(image, size) || !readable(fields, m * sizeof *fields)) fault("bad_argument", call);
     uint64_t cmask = control_mask(controls, n, call);
@@ -676,9 +684,17 @@ void bq_apply(bq_fn *f, uint64_t budget, bq_reg fault_reg, const void *image, ui
     if ((outmask & inmask) || (faultmask & (inmask | outmask)) || (cmask & (outmask | faultmask)))
         fault("bad_argument", call);
     no_shared_mappings(call);
+    /* The block and the stack, for every child: a mapping the host refuses is the stand-in's limit, not a
+     * fault of the program. */
+    struct apply_memory memory;
+    memory.region = mmap(NULL, STANDIN_GUARD + STANDIN_APPLY_STACK, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    memory.block = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (memory.region == MAP_FAILED || memory.block == MAP_FAILED ||
+        mprotect(memory.region + STANDIN_GUARD, STANDIN_APPLY_STACK, PROT_READ | PROT_WRITE) != 0)
+        limit("memory", call);
 
     /* G on every input that has a nonzero amplitude where every control is 1. */
-    unsigned inpos[STANDIN_QUBITS], kin = 0;
+    unsigned inpos[STANDIN_INDEX_BITS], kin = 0;
     for (unsigned p = 0; p < nq; p++) if ((inmask >> p) & 1) inpos[kin++] = p;
     uint64_t keys = 1ull << kin, most = 0, ran_out = 0, inputs = 0;
     uint8_t *done = room(NULL, keys, 1, call), *code = room(NULL, keys, 1, call);
@@ -692,7 +708,7 @@ void bq_apply(bq_fn *f, uint64_t budget, bq_reg fault_reg, const void *image, ui
         done[key] = 1;
         inputs++;
         uint64_t used;
-        code[key] = evaluate(f, budget, image, size, fi, m, i, outs + key * nout, nout, &used);
+        code[key] = evaluate(f, budget, image, size, fi, m, i, outs + key * nout, nout, &used, &memory);
         if (code[key] == BQ_FAULT_BUDGET) ran_out++;
         else if (used > most) most = used;
     }
@@ -719,4 +735,6 @@ void bq_apply(bq_fn *f, uint64_t budget, bq_reg fault_reg, const void *image, ui
     free(code);
     free(outs);
     free(fi);
+    munmap(memory.block, size);
+    munmap(memory.region, STANDIN_GUARD + STANDIN_APPLY_STACK);
 }

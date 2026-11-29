@@ -431,15 +431,31 @@ fn the_stand_in_samples_and_stops_by_name_at_its_limits() {
             assert_eq!(stopped.status, STANDIN_FAULT_STATUS, "{level} {args:?}: {stopped:?}");
             assert_eq!(std::fs::read_to_string(&file).expect("read"), "A", "{level} {args:?}");
         }
-        // The state of 24 qubits under a memory limit of half its bytes.
-        let state_kib = (1u64 << 24) * 16 / 1024;
-        let limited = format!("ulimit -v {} && exec \"$0\" state", state_kib / 2);
-        let state = run_with(Command::new("sh").arg("-c").arg(limited).arg(&executable));
-        assert_eq!(
-            (state.stderr.as_str(), state.status),
-            ("bq: limit memory in bq_alloc\n", STANDIN_FAULT_STATUS),
-            "{state:?}"
-        );
+        // The states of 24 and 25 qubits under a memory limit of half their bytes (16 per amplitude): the
+        // stand-in's own limit. 25 qubits were the program's fault bad_width while the stand-in held at most 24.
+        for (check, qubits) in [("state", 24), ("wide", 25)] {
+            let state_kib = (1u64 << qubits) * 16 / 1024;
+            let limited = format!("ulimit -v {} && exec \"$0\" {check}", state_kib / 2);
+            let state = run_with(Command::new("sh").arg("-c").arg(limited).arg(&executable));
+            assert_eq!(
+                (state.stderr.as_str(), state.status),
+                ("bq: limit memory in bq_alloc\n", STANDIN_FAULT_STATUS),
+                "{level} {check}: {state:?}"
+            );
+        }
+        // 64 live qubits: a basis index past the stand-in's uint64_t, its memory limit; 2^32 qubits in one
+        // register: past the device's widths, the program's fault.
+        for (check, message) in
+            [("index", "bq: limit memory in bq_alloc\n"), ("too-wide", "bq: fault bad_width in bq_alloc\n")]
+        {
+            let stopped = run(&executable, 1, &[check]);
+            assert_eq!((stopped.stderr.as_str(), stopped.status), (message, STANDIN_FAULT_STATUS), "{level} {check}");
+        }
+        // A block of two mebibytes, which was the program's fault bad_argument while the stand-in's blocks were
+        // at most one.
+        let block = run(&executable, 1, &["block"]);
+        assert_eq!(block.results(), ["block 1"], "{level}: {block:?}");
+        assert_eq!((block.stderr.as_str(), block.status), ("", 0), "{level}: {block:?}");
     }
 }
 
