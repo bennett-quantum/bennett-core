@@ -311,8 +311,10 @@ entry:
     let width = u64::from(u32::MAX);
     let mut device = Wires::default();
     let entry = module.function_named("main").expect("entry");
-    let run = Executor::run_on(&module, entry, &[width], Some(5), &mut device).expect("starts");
+    let steps = 5; // Allocate, subtract, apply X, free and return.
+    let run = Executor::run_on(&module, entry, &[width], Some(steps), &mut device).expect("starts");
     assert_eq!(run.outcome, Outcome::Returned(None));
+    assert_eq!(run.steps, steps);
     assert_eq!(device.allocated.len(), 1);
     let wires = &device.allocated[0];
     assert_eq!(wires.end - wires.start, width);

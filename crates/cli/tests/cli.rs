@@ -35,12 +35,19 @@ fn run_reports_result_console_and_steps() {
 
 #[test]
 fn run_reverse_reports_the_return_to_entry_and_the_journal() {
-    let output = bennett(&["run", "sum.bn", "--arg", "10", "--reverse", "--stats", "--budget", "1000"]);
+    let n = 10;
+    // sum.bn has two entry steps, four per pass and one final return.
+    let steps = 2 + 4 * n + 1;
+    // Leave one step unused so the reported budget is distinct from the executed count.
+    let budget = steps + 1;
+    let output =
+        bennett(&["run", "sum.bn", "--arg", &n.to_string(), "--reverse", "--stats", "--budget", &budget.to_string()]);
     let text = stdout(&output);
     assert!(text.contains("result: 45\n"), "{text}");
+    assert!(text.contains(&format!("steps: {steps}\n")), "{text}");
     assert!(text.contains("returned to entry: classical state identical"), "{text}");
     assert!(text.contains("bytes per step"), "{text}");
-    assert!(text.contains("bounds: step budget 1000, basis configurations none"), "{text}");
+    assert!(text.contains(&format!("bounds: step budget {budget}, basis configurations none")), "{text}");
 }
 
 #[test]

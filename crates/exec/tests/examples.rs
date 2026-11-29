@@ -6,7 +6,7 @@ use std::f64::consts::FRAC_1_SQRT_2;
 
 use bennett_exec::{Options, Outcome, ReverseError, RunError};
 use bennett_ir::Fault;
-use common::{TOLERANCE, allowing_region_faults, assert_reverses, bounded, executor, load, run};
+use common::{TOLERANCE, allowing_region_faults, assert_reverses, assert_same_state, bounded, executor, load, run};
 use num_complex::Complex64;
 
 const SUM: &str = include_str!("../../../examples/sum.bn");
@@ -28,8 +28,22 @@ fn sum_counts_and_reverses() {
 #[test]
 fn a_run_that_faults_keeps_its_journal_and_reverses_to_entry() {
     let module = load(SUM);
-    let outcome = assert_reverses(&module, "main", &[1000], Options { budget: Some(100), ..bounded() });
-    assert_eq!(outcome, Outcome::Faulted(Fault::Budget));
+    let n = 1_000;
+    // sum.bn has two entry steps and four per pass. Keep the original journal
+    // interruption after 24 complete passes and the next two additions (100 steps).
+    let original_interruption = 2 + 4 * 24 + 2;
+    // Also interrupt after the additions halfway through the loop and just before the return.
+    let during_loop = 2 + 4 * (n / 2) + 2;
+    let before_return = 2 + 4 * n;
+    for budget in [original_interruption, during_loop, before_return] {
+        let options = Options { budget: Some(budget), reversible: true, ..bounded() };
+        let mut exec = executor(&module, "main", &[n], options);
+        let entry = exec.snapshot();
+        assert_eq!(exec.run(), Outcome::Faulted(Fault::Budget), "budget {budget}");
+        assert_eq!(exec.stats().steps, budget, "steps at budget fault");
+        assert_eq!(exec.reverse(), Ok(budget), "every completed step is undone");
+        assert_same_state(&exec.snapshot(), &entry, &format!("sum.bn after budget {budget}"));
+    }
 }
 
 #[test]
