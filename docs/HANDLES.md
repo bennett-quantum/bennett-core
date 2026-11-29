@@ -501,7 +501,9 @@ It obtains it from a run that reports the steps an `apply` used:
   2^-110, and the simulator evaluates one input where the native stand-in (below), which drops only exact zeros,
   evaluates two. So the report of each `apply` also says what the simulator had dropped in the run when the
   `apply` read its inputs: how many configurations and their total weight (`ApplyReport::dropped`; `bennett run
-  --stats` adds it to the report line when it is not zero and prints the run's total among its counts). When it
+  --stats` adds it to the report line when it is not zero and prints the run's total among its counts). Every
+  dropped configuration of nonzero amplitude is counted; below an amplitude of about 2^-537 its weight underflows
+  binary64 to zero, and the report then says the weight is a lower bound and how many added nothing to it. When it
   shows nothing, no configuration was left out by dropping. When it shows some, one of them may have been an input
   of that `apply`, and the budget does not cover it; measuring on a state where that input has a larger amplitude,
   such as the uniform superposition above, covers it.

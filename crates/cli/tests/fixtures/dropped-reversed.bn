@@ -1,0 +1,9 @@
+; Ry(2^-54) from 0: the simulator drops the amplitude of about 2^-55 on 1, and undoing the rotation from the
+; configuration it kept leaves another such amplitude, dropped too (crates/cli/tests/apply_report.rs).
+memory 256
+func @main() -> i64 {
+entry:
+    %q = qalloc i64 1
+    rotate(10, 0x3c90000000000000) %q[0] ctrl list(0,0)
+    ret 0
+}

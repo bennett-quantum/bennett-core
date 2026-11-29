@@ -1,0 +1,17 @@
+; Ry(2^-600) leaves an amplitude of about 2^-601 on 1, which the simulator drops; its weight, about
+; 2^-1202, underflows binary64 to zero, and the report says the weight is a lower bound.
+memory 1024
+data 64 = i64 1, i64 0, i64 1, i64 0, i64 1
+applied func @visit(i64 %p) {
+entry:
+    ret
+}
+func @main() -> i64 {
+entry:
+    %q = qalloc i64 1
+    %e = qalloc i64 5
+    rotate(10, 0x1a70000000000000) %q[0] ctrl list(0,0)
+    apply 1 budget 10, fault %e, image(0,1), fields(64,1), ctrl list(0,0)
+    %v = measure i64 %e[0,5]
+    ret %v
+}

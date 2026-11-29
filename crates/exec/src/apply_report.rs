@@ -64,7 +64,7 @@ mod tests {
     #[test]
     fn the_largest_count_leaves_out_inputs_the_budget_ended() {
         let runs = [RunSteps::Finished(7), RunSteps::Finished(9), RunSteps::Exhausted, RunSteps::Finished(3)];
-        let dropped = Dropped { configurations: 1, weight: 1e-33 };
+        let dropped = Dropped { configurations: 1, weight: 1e-33, underflowed: 0 };
         let report = ApplyReport::new(2, FuncId(1), 20, &runs, dropped);
         let expected = ApplyReport {
             position: 2,

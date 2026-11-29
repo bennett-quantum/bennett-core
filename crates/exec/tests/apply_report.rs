@@ -206,6 +206,10 @@ fn reversing_a_run_adds_no_report() {
 /// The bits of the angle 2^-54: `Ry` by it leaves an amplitude of about 2^-55 on 1, below `f64::EPSILON`.
 const TINY_ANGLE_BITS: u64 = 0x3c90_0000_0000_0000;
 
+/// The bits of the angle 2^-600: `Ry` by it leaves an amplitude of about 2^-601 on 1, whose square, about
+/// 2^-1202, underflows binary64 to zero.
+const UNDERFLOW_ANGLE_BITS: u64 = 0x1a70_0000_0000_0000;
+
 /// A rotation by 0.5 leaves both amplitudes far above `f64::EPSILON`.
 const HALF_ANGLE_BITS: u64 = 0x3fe0_0000_0000_0000;
 
@@ -255,6 +259,7 @@ entry:
 /// After `Ry(2^-54)` the ideal state has two configurations, the second of weight sin(2^-55)^2, about
 /// 2^-110; the simulator drops the second (its amplitude is at most `f64::EPSILON`), so the `apply` evaluates
 /// one input, and its report and the run's counts show one dropped configuration of that weight. After
+/// `Ry(2^-600)` the dropped configuration's weight underflows to zero and it is counted all the same. After
 /// `Ry(0.5)` nothing is dropped and both inputs are evaluated.
 #[test]
 fn the_report_says_what_the_simulator_dropped_before_the_apply() {
@@ -267,7 +272,16 @@ fn the_report_says_what_the_simulator_dropped_before_the_apply() {
         assert_eq!((report.inputs, report.at_budget), (1, 0), "{form}: {report:?}");
         assert_eq!(report.dropped.configurations, 1, "{form}: {report:?}");
         assert!((report.dropped.weight - tiny_weight).abs() <= tiny_weight * 1e-12, "{form}: {report:?}");
+        assert_eq!(report.dropped.underflowed, 0, "{form}: {report:?}");
         assert_eq!(executor.stats().dropped, report.dropped, "{form}: the run's count");
+
+        // A dropped amplitude whose weight underflows is counted, its weight adding nothing.
+        let module = common::load(&program(UNDERFLOW_ANGLE_BITS));
+        let (_, executor) = reported(&module, &[], bounded());
+        let [report] = executor.apply_reports() else { panic!("{form}: one report") };
+        let underflowed = Dropped { configurations: 1, weight: 0.0, underflowed: 1 };
+        assert_eq!((report.inputs, report.dropped), (1, underflowed), "{form}: {report:?}");
+        assert_eq!(executor.stats().dropped, underflowed, "{form}: the run's count");
 
         let module = common::load(&program(HALF_ANGLE_BITS));
         let (_, executor) = reported(&module, &[], bounded());

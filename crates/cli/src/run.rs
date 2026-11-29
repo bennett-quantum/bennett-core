@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use bennett_emit::{ApplyMode, CountingDevice, LowerControls, compile_apply_with, seeded_bits};
 use bennett_exec::{
-    ApplyCompiler, ApplyError, ApplyInput, ApplyReport, Executor, Options, Outcome, ReverseError, RunError,
+    ApplyCompiler, ApplyError, ApplyInput, ApplyReport, Dropped, Executor, Options, Outcome, ReverseError, RunError,
     SimulatedDevice, Snapshot, Stats,
 };
 use bennett_ir::{Const, FuncId, Type, ValidModule};
@@ -166,7 +166,8 @@ fn run_simulator(module: &ValidModule, entry: FuncId, values: &[u64], args: &Run
 
     let reverse = args.reverse.then(|| reverse_and_report(&mut executor, &entry_state, &stats));
     if args.stats {
-        report_stats(&stats, forward, reverse.flatten());
+        // What the simulator dropped is counted over the whole run, the reversal included.
+        report_stats(&stats, executor.stats().dropped, forward, reverse.flatten());
         report_applies(module, executor.apply_reports());
     }
     Ok(ExitCode::from(outcome_status(outcome)))
@@ -183,8 +184,9 @@ fn report_applies(module: &ValidModule, reports: &[ApplyReport]) {
             String::new()
         } else {
             format!(
-                "; the simulator had dropped {} configurations of weight {:e} before it",
-                dropped.configurations, dropped.weight
+                "; the simulator had dropped {} configurations before it, {}",
+                dropped.configurations,
+                dropped_weight(dropped)
             )
         };
         println!(
@@ -195,6 +197,18 @@ fn report_applies(module: &ValidModule, reports: &[ApplyReport]) {
             report.inputs,
             report.at_budget
         );
+    }
+}
+
+/// The weight of what the simulator dropped, said to be a lower bound when some of it underflowed binary64.
+fn dropped_weight(dropped: &Dropped) -> String {
+    if dropped.underflowed == 0 {
+        format!("weight {:e} in all", dropped.weight)
+    } else {
+        format!(
+            "weight at least {:e} in all ({} of them too small for binary64, counted as 0)",
+            dropped.weight, dropped.underflowed
+        )
     }
 }
 
@@ -333,7 +347,7 @@ impl std::fmt::Display for Timed {
     }
 }
 
-fn report_stats(stats: &Stats, forward: Timed, reverse: Option<Timed>) {
+fn report_stats(stats: &Stats, dropped: Dropped, forward: Timed, reverse: Option<Timed>) {
     let bound = |limit: Option<String>| limit.unwrap_or_else(|| "none".to_owned());
     println!("stats:");
     println!(
@@ -361,7 +375,8 @@ fn report_stats(stats: &Stats, forward: Timed, reverse: Option<Timed>) {
     );
     println!("  basis configurations: {} now, {} peak", stats.configurations, stats.peak_configurations);
     println!(
-        "  dropped by the simulator: {} configurations of amplitude at most f64::EPSILON, weight {:e} in all",
-        stats.dropped.configurations, stats.dropped.weight
+        "  dropped by the simulator: {} configurations of amplitude at most f64::EPSILON, {}",
+        dropped.configurations,
+        dropped_weight(&dropped)
     );
 }

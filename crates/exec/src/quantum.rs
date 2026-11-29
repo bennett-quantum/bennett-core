@@ -64,14 +64,18 @@ const NEGLIGIBLE_AMPLITUDE: f64 = f64::EPSILON;
 /// What the simulator has dropped from the stored state so far: the configurations whose nonzero amplitude
 /// was at most `NEGLIGIBLE_AMPLITUDE` after a gate, and their total weight (squared amplitude). A report of
 /// the simulator, read by no instruction (`docs/DESIGN.md`, "The simulator's own stops and reports").
-/// A configuration whose amplitude cancelled to exactly zero is not counted: nothing of it was stored.
+/// A configuration whose amplitude cancelled to exactly zero is not counted: nothing of it was stored. One
+/// of nonzero amplitude is counted whatever its weight: below about 2^-537 its square underflows binary64 to
+/// zero, so `weight` is then a lower bound, and `underflowed` says how many of them added nothing to it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Dropped {
     /// The configurations dropped, one for each drop: a configuration dropped again after a later gate
     /// recreated it is counted again.
     pub configurations: u64,
-    /// Their weight, summed.
+    /// Their weight, summed in binary64.
     pub weight: f64,
+    /// Those of them whose weight underflowed binary64 to zero, so added nothing to `weight`.
+    pub underflowed: u64,
 }
 
 /// The state of one register id.
@@ -534,9 +538,11 @@ impl QuantumState {
         let mut dropped = Dropped::default();
         next.retain(|_, amplitude| {
             let kept = amplitude.norm() > NEGLIGIBLE_AMPLITUDE;
-            if !kept && amplitude.norm_sqr() > 0.0 {
+            if !kept && *amplitude != Complex64::new(0.0, 0.0) {
+                let weight = amplitude.norm_sqr();
                 dropped.configurations += 1;
-                dropped.weight += amplitude.norm_sqr();
+                dropped.weight += weight;
+                dropped.underflowed += u64::from(weight == 0.0);
             }
             kept
         });
@@ -545,6 +551,7 @@ impl QuantumState {
         }
         self.dropped.configurations += dropped.configurations;
         self.dropped.weight += dropped.weight;
+        self.dropped.underflowed += dropped.underflowed;
         self.replace_amplitudes(next);
         Ok(())
     }
