@@ -822,6 +822,17 @@ to check the C row and compare the gates with the executor on all 256 inputs at 
 budgets, including immediately before, at, and after every return cutoff. A budget one full pass
 beyond the last return produces the same gate list.
 
+The same function in the handle interface (`front/tests/handles/collatz.c`: `bq_apply` of a private block whose
+in field is the 8-bit value and whose out field is the step count) gets the step machine, not saved decisions: the
+emitter tries saved decisions only for an applied function without memory, and an `apply` to a block always has
+memory, the block. That is a cost debt, not a wrong result. At `-O0` the longest return takes 1,153 steps and the
+circuit at that budget is 7,720 one-qubit, 136,223 two-qubit and 150,974 Toffoli gates, peak 62,193 qubits, depth
+99,217; at `-O2` 1,151 steps and 8,224, 133,355, 145,304, peak 60,879, depth 99,089. A step machine grows with the
+budget, so the old check of a budget one pass beyond the last return is a check of that budget's circuit. The
+circuits agree with the device's direct evaluation of the `apply`, amplitude by amplitude, and bit by bit on all
+256 inputs with zero and patterned destinations, at 250 budgets at each level. Run
+`front/test.sh --test handles_collatz -- --include-ignored --nocapture`.
+
 The next counts use the same convention and include the argument, eight result and five fault
 qubits in the peak. The ordinary loop adds the three-bit input on odd inputs and subtracts it
 on even inputs, three times. The unequal routes reach a shared return after two or three steps.
