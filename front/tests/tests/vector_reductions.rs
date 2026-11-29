@@ -2,9 +2,10 @@
 //! accumulator ended by `llvm.vector.reduce.*`, and the `__builtin_reduce_*` builtins at 3, 5 and 7 lanes of 8- to
 //! 64-bit integers and of floating-point values, give the native results, at `-O0` and at `-O2` with the
 //! vectorisers on, as clang's default `-O2` compiles (the SQLite amalgamation's checksum is the first such loop met);
-//! so do `fmaximum` and `fminimum` from LLVM IR, with NaNs and signed zeros.
+//! so do `fmaximum` and `fminimum` from LLVM IR, with NaNs and signed zeros. A floating-point runtime's reductions
+//! are expanded too: an integer one gives the native result, a floating-point one is refused by name.
 use bennett_exec::Outcome;
-use bennett_front_tests::{CLANG_FLAGS, c_dir, clang, lower, native_build, out_dir, run};
+use bennett_front_tests::{CLANG_FLAGS, c_dir, clang, lower, lower_text, native_build, out_dir, run};
 use std::process::Command;
 
 /// clang's default `-O2`, with its vectorisers, and the tests' debug and name options.
@@ -134,17 +135,7 @@ fn fmaximum_and_fminimum_give_the_native_results() {
 /// front expands the reductions the runtime brings, and `a != b` gives the native result.
 #[test]
 fn a_runtimes_own_reductions_are_expanded() {
-    let runtime = out_dir().join("vector_reductions_runtime.ll");
-    let compiled = Command::new(clang())
-        .args(["-O2", "-S", "-emit-llvm"])
-        .arg(c_dir().join("vector_reductions_runtime.c"))
-        .arg("-o")
-        .arg(&runtime)
-        .output()
-        .unwrap_or_else(|e| panic!("clang: {e}"));
-    assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
-    let text = std::fs::read_to_string(&runtime).unwrap_or_else(|e| panic!("{runtime:?}: {e}"));
-    assert!(text.contains("call i32 @llvm.vector.reduce.add.v4i32("), "the runtime has no reduction");
+    let runtime = runtime_at_o2("vector_reductions_runtime", "call i32 @llvm.vector.reduce.add.v4i32(");
     // 1 and 2, 1 and 1, a NaN twice, +0 and -0, 1.5 and -1.5.
     let pairs: [[u64; 2]; 5] = [
         [0x3f80_0000, 0x4000_0000],
@@ -170,4 +161,46 @@ fn a_runtimes_own_reductions_are_expanded() {
             assert_eq!(outcome, Outcome::Returned(Some(expected)), "{name}: entry{pair:x?}");
         }
     }
+}
+
+/// A floating-point runtime's floating-point reductions: the maximum of two floats from C at `-O2`
+/// (`llvm.vector.reduce.fmax.v2f32`) and an ordered sum over `<2 x float>` from LLVM IR are expanded as the
+/// program's are, and the runtime's own lowering then refuses the floating-point operation the expansion leaves by
+/// name, as it refuses any in a runtime, for the program at `-O0` and at `-O2`. Before, the front crashed on the
+/// maximum and refused the sum as a reduction over a vector of scalable length.
+#[test]
+fn a_runtimes_floating_point_reductions_are_refused_by_name() {
+    let maximum = runtime_at_o2("vector_reductions_runtime_fmax", "call float @llvm.vector.reduce.fmax.v2f32(");
+    let sum = c_dir().join("vector_reductions_runtime_fadd.ll");
+    let source = c_dir().join("vector_reductions_caller.c");
+    for (kind, runtime, routine) in [("fmax", maximum, "@fmaxf"), ("fadd", sum, "@__addsf3")] {
+        let runtime = runtime.to_str().expect("a UTF-8 path");
+        for (level, flags) in [("O0", CLANG_FLAGS), ("O2", VECTORISED_O2)] {
+            let name = format!("vector_reductions_caller_{kind}.{level}");
+            let refusal = lower_text(&source, &name, flags, &["--float-runtime", runtime])
+                .expect_err("a floating-point operation in the runtime is refused");
+            let expected = format!(
+                "not handled yet: an operation in the floating-point runtime that needs {routine} (the runtime must \
+                 be integer code)"
+            );
+            assert!(refusal.contains(&expected), "{name}: {refusal}");
+        }
+    }
+}
+
+/// `{name}.c` of the C tests compiled at clang's `-O2` to LLVM text, which must contain `call`: a runtime for
+/// `--float-runtime`.
+fn runtime_at_o2(name: &str, call: &str) -> std::path::PathBuf {
+    let runtime = out_dir().join(format!("{name}.ll"));
+    let compiled = Command::new(clang())
+        .args(["-O2", "-S", "-emit-llvm"])
+        .arg(c_dir().join(format!("{name}.c")))
+        .arg("-o")
+        .arg(&runtime)
+        .output()
+        .unwrap_or_else(|e| panic!("clang: {e}"));
+    assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
+    let text = std::fs::read_to_string(&runtime).unwrap_or_else(|e| panic!("{runtime:?}: {e}"));
+    assert!(text.contains(call), "{name}: the runtime has no reduction");
+    runtime
 }

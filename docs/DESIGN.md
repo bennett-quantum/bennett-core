@@ -1460,20 +1460,25 @@ and utilities where they exist (`Abi.h`, `Normalise.h`):
   allows, which may round otherwise than a native build's tree of shuffles. fmax and fmin become `maxnum` and
   `minnum` (a quiet NaN element is ignored), fmaximum and fminimum `maximum` and `minimum` (a NaN propagates, -0 is
   below +0), each lowered as the floating-point section says. A reduction over a vector of scalable length is
-  refused by name. The expansion runs again after the floating-point runtime is linked, for the reductions a
-  runtime given with `--float-runtime` brings (a floating-point reduction there would be refused by name as a
-  floating-point operation after the lowering). Before this, such input was refused at the `insertelement`, or the front crashed on a
-  floating-point maximum. Tests (`front/tests/tests/vector_reductions.rs`), at `-O0` and at clang's default `-O2`,
-  equal to native, the `-O2` input checked to carry each reduction: the loops' seven integer reductions over
-  run-time trip counts; the builtins at 3, 5 and 7 lanes of signed and unsigned 8-, 16-, 32- and 64-bit integers;
-  float and double maxima and minima at 3, 4, 5 and 7 lanes with a NaN lane; float sums and double products,
-  ordered and with `reassoc`, over small integers (exact in every order: at most 16 factors of at most 9/2);
-  `fmaximum` and `fminimum` from LLVM IR with NaNs and signed zeros; a float `!=` through a runtime of the test's
-  own whose `__nesf2` sums four byte differences with a reduction. Not built: a `bool` vector, which clang reduces through a bitcast of `<3 x i1>` to
-  `i3`, is refused by name at its `insertelement`. Measured with an earlier form of the expansion (LLVM's
-  ExpandReductions just before the Scalarizer, which covered the power-of-two integer reductions SQLite has):
-  Grover over SQLite with the amalgamation at clang's default `-O2` links (457 s wall, 674 MiB peak resident
-  memory) and prints the native result with seed 1.
+  refused by name. The expansion runs again on the floating-point runtime, for the reductions a runtime given with
+  `--float-runtime` brings: once the runtime is linked and before its own lowering, which, like the program's, would
+  take a reduction for an element-wise operation. An integer reduction there then computes as any integer code; a
+  floating-point one leaves a floating-point operation, which a runtime cannot compute for itself, and is refused by
+  name with the routine it would need, as any floating-point operation in a runtime is. Before this, such input was
+  refused at the `insertelement`, or the front crashed on a floating-point maximum (in a runtime too, where a
+  two-float sum was refused as a reduction over a vector of scalable length). Tests
+  (`front/tests/tests/vector_reductions.rs`), at `-O0` and at clang's default `-O2`, equal to native, the `-O2`
+  input checked to carry each reduction: the loops' seven integer reductions over run-time trip counts; the builtins
+  at 3, 5 and 7 lanes of signed and unsigned 8-, 16-, 32- and 64-bit integers; float and double maxima and minima at
+  3, 4, 5 and 7 lanes with a NaN lane; float sums and double products, ordered and with `reassoc`, over small
+  integers (exact in every order: at most 16 factors of at most 9/2); `fmaximum` and `fminimum` from LLVM IR with
+  NaNs and signed zeros; a float `!=` through a runtime of the test's own whose `__nesf2` sums four byte differences
+  with a reduction; refusals naming `fmaxf` and `__addsf3` for runtimes whose `__nesf2` takes a two-float maximum
+  (from C) and an ordered two-float sum (from LLVM IR). Not built: a `bool` vector, which clang reduces through a
+  bitcast of `<3 x i1>` to `i3`, is refused by name at its `insertelement`. Measured with an earlier form of the
+  expansion (LLVM's ExpandReductions just before the Scalarizer, which covered the power-of-two integer reductions
+  SQLite has): Grover over SQLite with the amalgamation at clang's default `-O2` links (457 s wall, 674 MiB peak
+  resident memory) and prints the native result with seed 1.
 - **Computed goto** numbers the blocks whose address is taken and makes each `indirectbr` a `switch`, as
   LLVM's IndirectBrExpand does. **Empty inline assembly** (an optimisation barrier) is removed, its outputs
   set as the operand constraints say; any other assembly is refused.

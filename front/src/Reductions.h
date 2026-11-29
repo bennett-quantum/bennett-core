@@ -25,9 +25,9 @@ namespace bennett {
 // A reduction over a vector of scalable length is refused by name (no target of the front makes one).
 //
 // bennett-front runs it twice: before the floating-point lowering, on the program and the complex helpers linked
-// into it, and again after, on what the floating-point runtime brought (`--float-runtime` takes any bitcode). A
-// floating-point reduction there would become floating-point operations after the lowering, which the front then
-// refuses by name ("after rewriting floating-point values as integers").
+// into it, and in the lowering (SoftFloat.cpp), on what the floating-point runtime brought (`--float-runtime` takes
+// any bitcode), once it is linked and before the runtime's own lowering. A floating-point reduction there becomes
+// floating-point operations, which a runtime cannot compute for itself: the runtime's lowering refuses each by name.
 void expandReductions(llvm::Module &module);
 
 } // namespace bennett

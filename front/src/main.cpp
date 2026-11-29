@@ -166,9 +166,6 @@ int main(int argc, char **argv) {
   verify(*module, "after lowering floating-point operations");
   // Both runtimes are linked: whether the program uses the handle interface is decided on the linked module.
   marks.require(*module);
-  // Again, for what the floating-point runtime brought (`--float-runtime` takes any bitcode).
-  bennett::expandReductions(*module);
-  verify(*module, "after expanding the runtime's vector reductions");
   // A module of the handle interface skips the old layer's classification (HandleProgram.h).
   bool classifies = bennett::runsQubitClassification(*module, inputMarked);
   if (reportClassification) {

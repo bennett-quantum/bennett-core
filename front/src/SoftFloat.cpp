@@ -5,6 +5,7 @@
 #include "FpClass.h"
 #include "Markers.h"
 #include "Passes.h"
+#include "Reductions.h"
 #include "UnitMark.h"
 
 #include <llvm/ADT/StringSet.h>
@@ -1420,6 +1421,12 @@ bool lowerFloatOperations(Module &module, const std::string &runtimePath, Linked
     program.lowerFunction(*function);
   }
   bool linked = runtime.link();
+  // What the runtime brought is expanded as the program's was, before the runtime's own lowering, which would
+  // take a reduction for an element-wise operation (Reductions.h); a floating-point operation left by the
+  // expansion is then refused there by name, as any in the runtime is.
+  if (linked) {
+    expandReductions(module);
+  }
   removeUnreadFlags(module);
   Lowerer inRuntime(module, nullptr);
   for (Function &function : module) {
