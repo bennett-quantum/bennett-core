@@ -108,6 +108,10 @@ static int last_type(const char *path) {
     if(end-begin==2 && path[begin]=='.' && path[begin+1]=='.') return 2;
     return 0;
 }
+/* Whether canonical path `path` lies below canonical path `ancestor` (neither is the root here). */
+static int below(const char *path,const char *ancestor) {
+    size_t n=strlen(ancestor); return !strncmp(path,ancestor,n) && path[n]=='/';
+}
 static int trailing_slash(const char *path) { size_t n=strlen(path); return n && path[n-1]=='/'; }
 /* Whether a path's last component (before any trailing slashes) is longer than NAME_MAX. */
 static int last_too_long(const char *path) {
@@ -420,6 +424,11 @@ long __bennett_rt_vfs_meta(long nr,long a,long b,long c,long d,long e) {
             create_name(full,S_IFDIR|((nr==SYS_mkdir?b:c)&07777&~creation_mask),BRT_DIRECTORY); full=0;
         }
     } else if(!n) result=-ENOENT;
+    /* After both lookups, Linux's lock_rename finds whether one name is an ancestor of the other (without links a
+     * canonical path's prefixes are its ancestors): the old name over the new is EINVAL, the new over the old
+     * ENOTEMPTY, both before the trailing-slash and type checks (__start_renaming). */
+    else if(nr==SYS_rename && below(dest,full)) result=-EINVAL;
+    else if(nr==SYS_rename && below(full,dest)) result=-ENOTEMPTY;
     else if(nr==SYS_rename && n->inode->kind!=BRT_DIRECTORY && (trailing_slash(path) || trailing_slash(new_path))) result=-ENOTDIR;
     else if(nr==SYS_readlink || nr==SYS_readlinkat) result=-EINVAL; /* no symlinks in this namespace yet */
     else if(nr==SYS_stat || nr==SYS_lstat || nr==SYS_newfstatat) result=fill_stat(n->inode,(void *)(nr==SYS_newfstatat?c:b));
@@ -448,7 +457,6 @@ long __bennett_rt_vfs_meta(long nr,long a,long b,long c,long d,long e) {
         }
     } else if(nr==SYS_rename) {
         if(!strcmp(full,dest)) result=0;
-        else if(n->inode->kind==BRT_DIRECTORY && !strncmp(dest,full,strlen(full)) && dest[strlen(full)]=='/') result=-EINVAL;
         else if((result=parent_directory(dest))==0) {
             struct name *existing=lookup(dest);
             if(existing && existing->inode->kind==BRT_DIRECTORY && n->inode->kind!=BRT_DIRECTORY) result=-EISDIR;

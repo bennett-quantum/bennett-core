@@ -507,6 +507,15 @@ fn rename_checks_in_linux_order() {
     assert_agrees("efault-path", "rename-order", false);
 }
 
+/// Witness of the ancestor checks of `rename`: after both walks, `EBUSY` and both lookups, an old name that is an
+/// ancestor of the new one is `EINVAL` and a new name that is an ancestor of the old one `ENOTEMPTY` (Linux's
+/// `__start_renaming`), before the trailing-slash `ENOTDIR` of a non-directory and the type checks. Device before:
+/// `EISDIR` or `ENOTDIR` in the 7 of the 27 rows of `rename-ancestor` that rename a file onto a directory holding it.
+#[test]
+fn rename_onto_an_ancestor_is_refused_before_the_type_checks() {
+    assert_agrees("efault-path", "rename-ancestor", false);
+}
+
 /// Witness of scalar arguments taken whole: Linux converts each argument to the type its call declares, so a
 /// descriptor, a vector count, a clock id, a signal number, `how`, a flag, a mode or a command with its upper 32
 /// bits set acts as its low bits (`rt/musl/arguments.h`). Device before: `EBADF` or `EINVAL` for every wide

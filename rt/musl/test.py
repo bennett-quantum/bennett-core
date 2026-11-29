@@ -225,6 +225,7 @@ EFAULT_CASES_AGREE = [
     *[("efault-path", case, False) for case in ("path-low8", "path-wrap8", "path-above-top")],
     ("efault-path", "path-edge-agree", True),
     ("efault-path", "rename-order", False),
+    ("efault-path", "rename-ancestor", False),
 ]
 # Agreeing cases run on the device with a small stack (--stack-bytes): each call's copies live in its own frame.
 # A native case that needs a file system the host lacks (tmpfs at /dev/shm for the cases near LONG_MAX) prints a

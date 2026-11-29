@@ -190,7 +190,9 @@ change, the outputs written.
   memory is read up to it. `rename` checks in Linux's order (`filename_renameat2`): the old name's copy and the
   walk to its parent, the new name's copy and the walk to its parent, a last component `.`, `..` or the root
   (`EBUSY`), the old name's last component (longer than `NAME_MAX`, then missing), the new name's (longer than
-  `NAME_MAX`), then the rest. Linux copies both names first, the device the new one after the old walk, so that
+  `NAME_MAX`), then one name an ancestor of the other (`__start_renaming`: the old name over the new `EINVAL`, the
+  new name over the old `ENOTEMPTY`, so a file renamed onto a directory that holds it is `ENOTEMPTY`), then the
+  trailing slash of a name that is not a directory (`ENOTDIR`), then the rest. Linux copies both names first, the device the new one after the old walk, so that
   a new name past device memory stops the run only where Linux's answer is its `EFAULT`.
 
 ## Files and deterministic inputs
