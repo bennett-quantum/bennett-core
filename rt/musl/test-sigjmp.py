@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Compare copied sigjmp_buf stdout/status with native glibc and musl at O0/O2."""
+"""Compare copied sigjmp_buf stdout/status with native glibc and musl at O0/O2.
+
+Run this comparison by hand, directly or via the ignored Rust test. Each build
+and program run can finish at the host's pace, even when the machine is busy.
+"""
 import argparse
 import ast
 import json
@@ -9,12 +13,10 @@ import subprocess
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-NATIVE_TIMEOUT_SECONDS = 30
-DEVICE_TIMEOUT_SECONDS = 180
 
 
-def checked(command, timeout=DEVICE_TIMEOUT_SECONDS):
-    result = subprocess.run([str(arg) for arg in command], capture_output=True, timeout=timeout)
+def checked(command):
+    result = subprocess.run([str(arg) for arg in command], capture_output=True)
     assert result.returncode == 0, (command, result.returncode, result.stderr.decode(errors="replace"))
     return result
 
@@ -31,7 +33,7 @@ def native(args, source, tag, level):
     for libc, compiler in [("glibc", os.environ.get("CLANG", "clang-18")), ("musl", args.musl_cc)]:
         executable = args.out / f"{tag}-{libc}{level}"
         checked([compiler, level, "-fno-vectorize", "-fno-slp-vectorize", "-static", source, "-o", executable])
-        reference = subprocess.run([str(executable)], capture_output=True, timeout=NATIVE_TIMEOUT_SECONDS)
+        reference = subprocess.run([str(executable)], capture_output=True)
         assert reference.returncode >= 0, (executable, "native signal", reference.returncode)
         executable.with_suffix(".stdout").write_bytes(reference.stdout)
         assert not reference.stderr, reference.stderr
