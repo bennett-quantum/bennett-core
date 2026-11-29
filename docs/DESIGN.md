@@ -1727,7 +1727,29 @@ oracle (base 4 in the applied function) and asserts that the printed checks pass
 The budgets measured on the device, at `-O0` and `-O2`: `negate` 17 and 17 steps, `is_marked` 21 and 21, `modexp`
 100 and 99 (the stand-in counts its own steps, `docs/HANDLES.md`, section 7).
 
-Every `apply` of the three programs runs on the simulator's direct evaluation. The counter, the OpenQASM writer and
+**Grover over SQLite on the device** (`front/tests/tests/handles_sqlite.rs`). The example
+(`examples/handles/grover_sqlite.c`) and the pinned SQLite 3.54.1 amalgamation (its SHA-256 checked) are two units
+of one link by `rt/musl/link.py`, every unit through `bennett-cc`, with SQLite's default Unix VFS, musl's normal
+allocator and `SQLITE_THREADSAFE=0`, `SQLITE_OMIT_LOAD_EXTENSION`, at `-O0` and at clang's default `-O2` (its
+vectorisers on), the two levels one after the other. As for the milestone programs, a measuring build with the one
+budget `query` unbounded gives `B`, the most steps an input of any `apply` used, bind, step, read and reset and every
+call they make together; the result build with `B` prints what the measuring build prints with three seeds, with no
+input of any `apply` at the budget and no fault counted; a build with `B - 1` ends an input of the first `apply` at
+the budget and counts faults. On the result build, at every `apply` (six per run, 16 inputs each), a replay with the
+same seed checks that all of ordinary memory after the `apply` step equals what it was before, byte for byte, and
+that the fault register given to it holds 0 with certainty; after the first, the ID register and the flag hold each
+of the 16 IDs with probability 1/16 and the flag the query gives it (only ID 15, the Higgs boson, matches). Just
+before the final measurement of the ID register its distribution equals the native stand-in's within 10^-6, and
+the line printed is the stand-in's, seed by seed, at both levels. Measured: `B` = 5,718 steps at `-O0` and 6,432 at
+`-O2`; the whole test took 2,101 s wall and 2.3 GB peak resident memory. It needs the amalgamation and half an
+hour, so it is in the heavy tier (`SQLITE_DIR=<dir> front/test.sh --test handles_sqlite -- --ignored`). The
+default run makes the same checks on a witness of the same shape without SQLite (`front/tests/handles/query_grover.c` and
+`query_witness.c`, two units: a table of 16 rows on the heap, a statement whose bind, step, read and reset are
+reached through a table of function pointers in ordinary memory, a checksum that clang `-O2` vectorises into a
+reduction, a floating-point comparison; only ID 11 matches), `B` = 327 at `-O0` and 282 at `-O2`, in about
+3.5 minutes; with the truth table changed to ID 12 the test fails at the first `apply`.
+
+Every `apply` of these programs runs on the simulator's direct evaluation. The counter, the OpenQASM writer and
 `--apply-circuit` stop at the first one by name ("apply to a block is evaluated by the simulator only"). The Toffoli
 and qubit counts of these programs wait on two things: the gate emitter's D17, and the counter's synthetic
 measurement bits. Each program measures its fault register after every `apply` (`bq_faults_check`); the counter
