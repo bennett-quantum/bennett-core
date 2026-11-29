@@ -170,6 +170,19 @@ the new chain lookup measurement and the full coherent suite stay ignored. The r
 lookup branch and checks that each word instance is classified exactly once and only copy-Irreducible words
 move to Recomputed.
 
+The same lookups in the handle interface (`front/tests/handles/lookups.c`: `bq_apply` of each lookup, private
+block, to an 8-bit register in uniform superposition) are measured by the same classification:
+
+```sh
+CARGO_BUILD_JOBS=3 CMAKE_BUILD_PARALLEL_LEVEL=3 front/test.sh --test handles_journal_content -- --include-ignored --nocapture --test-threads=1
+```
+
+It checks, just after the `apply`, that every value of the register holds the native result, and prints the same
+`table` lines for the four lookups at reps 1, 2, 4 and 8 (the `chain-*` and `tape-*` rows with
+`--include-ignored`). Remeasured on the handle form, every slope equals the old form's within 0.002 words per
+step: tape 0.308/0.033/0.331/0.345 and live 0.848/0.341/0.606/0.640 (binary search/hash/B-tree/writes). The
+independent checker below replays a register-form `apply` only, so it reads the old form's program.
+
 The independent checker runs separately:
 
 ```sh
