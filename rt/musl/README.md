@@ -87,8 +87,12 @@ anonymous mapping is accepted over arena pages already handed out and gives fres
 grows over them again, and `MADV_DONTNEED` zeros whole pages; the hints `MADV_NORMAL`, `RANDOM`,
 `SEQUENTIAL` and `WILLNEED` are accepted, other advice traps. Protections `PROT_NONE`, `PROT_READ` and
 read/write are accepted by `mmap` and `mprotect` but not enforced: a program that passes natively never
-touches memory it may not, and one that does would fault natively where the device goes on. Executable,
-file-backed and shared mappings trap. This is a bounded allocation backend, not a host virtual-memory
+touches memory it may not, and one that does would fault natively where the device goes on. Other protection
+bits are answered as Linux answers them: `mmap` ignores every bit but read, write and execute
+(`calc_vm_prot_bits`); `mprotect` answers in Linux's order (`do_mprotect_pkey`): both `PROT_GROWSDOWN` and
+`PROT_GROWSUP` `EINVAL`, an unaligned address `EINVAL`, a zero length 0, a length that wraps once rounded to pages
+`ENOMEM`, a bit other than read, write, execute and `PROT_SEM` (which does nothing on x86-64) `EINVAL`, then the
+range, then one grow bit `EINVAL` (no mapping here grows). Executable, file-backed and shared mappings trap. This is a bounded allocation backend, not a host virtual-memory
 implementation.
 
 Signals are the ones a program sends itself (`raise`, `kill` or `tkill` of process and thread 1; as in Linux,
@@ -201,7 +205,16 @@ The initial namespace has `/`, `/tmp` (mode 01777), `/dev`, `/dev/random`, `/dev
 
 Errors follow Linux's order of checks where several apply (arguments before the path walk, earlier
 components before later ones, a last component `.`, `..` or the root refused by kind before lookup), with
-`PATH_MAX` and `NAME_MAX` enforced. The working directory and directory descriptors are inodes: they follow
+`PATH_MAX` and `NAME_MAX` enforced. Flags a call does not define are answered as Linux v7.0 answers them
+(`tests/flag-bits.c`): `open` and `openat` drop every flag outside Linux's `VALID_OPEN_FLAGS` (`build_open_how`;
+only `openat2` refuses them), and `O_SYNC` without `O_DSYNC` gains it; `fcntl` answers `EINVAL` for a command
+Linux's `do_fcntl` does not know, after `EBADF`, and `F_SETFL` changes only `O_APPEND` and `O_NONBLOCK` and ignores
+the other bits (`setfl`); `newfstatat` answers `EINVAL` for a flag outside `AT_SYMLINK_NOFOLLOW`,
+`AT_NO_AUTOMOUNT`, `AT_EMPTY_PATH` and the two `AT_STATX` sync bits, before the name's copy error, the directory
+descriptor and the walk (`vfs_statx`), and `unlinkat` for one other than `AT_REMOVEDIR`, before it reads the name;
+`AT_NO_AUTOMOUNT` and the sync bits change nothing here. Flags Linux defines that the model does not trap by
+name: `O_ASYNC`, `O_DIRECT` and `O_NOATIME` in `open` and `F_SETFL`, `O_PATH` in `open`, `AT_EMPTY_PATH`, and the `fcntl` commands for locks, owners, signals, leases, notification, pipes,
+seals, hints and delegations. The working directory and directory descriptors are inodes: they follow
 renames, and once removed they name nothing (relative names then give `ENOENT`; Linux would still find `.`
 and `..` there, a recorded debt). `O_ACCMODE` opens for neither reading nor writing, directories accept
 `fsync`, and `SEEK_DATA`/`SEEK_HOLE` report the model's unwritten 4096-byte pages as holes, as ext4 and tmpfs

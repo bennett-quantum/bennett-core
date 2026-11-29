@@ -537,3 +537,19 @@ fn vectors_check_the_position_plus_the_capped_total() {
 fn appending_writes_stop_at_the_largest_file_size() {
     assert_agrees("efault-iov", "append-at-limit", false);
 }
+
+/// Witness of argument bits a call does not define, each answered as Linux v7.0 answers it: `mmap` ignores every
+/// protection bit but read, write and execute; `mprotect` answers `EINVAL` for one outside read, write, execute and
+/// `PROT_SEM`, after both grow bits, the alignment, a zero length and a wrapping length, and for a grow bit on a
+/// mapping that does not grow; `open` and `openat` drop flags outside `VALID_OPEN_FLAGS` (and `O_SYNC` without
+/// `O_DSYNC` gains it); `fcntl` answers `EINVAL` for a command it does not know, after `EBADF`, and `F_SETFL` keeps
+/// only `O_APPEND` and `O_NONBLOCK` of the bits tried; `newfstatat` answers `EINVAL` for a flag outside its five
+/// before the name's copy error, the directory descriptor and the walk, and accepts `AT_NO_AUTOMOUNT` and the sync
+/// bits; `unlinkat` answers `EINVAL` for a flag other than `AT_REMOVEDIR` before it reads the name (a name past
+/// device memory is then not read). Device before: the named stop `unreachable` at the first row of each case.
+#[test]
+fn argument_bits_a_call_does_not_define_are_answered_as_linux_answers_them() {
+    for case in ["protections", "open-flags", "path-flags"] {
+        assert_agrees("flag-bits", case, true);
+    }
+}

@@ -17,6 +17,8 @@
 #define BENNETT_ARENA_BYTES (1 << 20)
 #endif
 #define PAGE 4096
+/* Linux's PROT_SEM (include/uapi/asm-generic/mman-common.h), which musl does not define. */
+#define LINUX_PROT_SEM 0x8
 _Static_assert(BENNETT_ARENA_BYTES >= PAGE && BENNETT_ARENA_BYTES % PAGE == 0,
                "the arena is a positive whole number of 4096-byte pages");
 
@@ -64,8 +66,10 @@ static int arena_in_use(uintptr_t address, size_t length)
 
 static long map(long address, size_t length, long prot, long flags)
 {
-    /* Protection is recorded nowhere: a program that passes natively never touches memory it may not. */
-    if (prot & ~(long)(PROT_READ | PROT_WRITE)) __builtin_trap();
+    /* Protection is recorded nowhere: a program that passes natively never touches memory it may not. Linux
+     * checks no protection bit here: read, write and execute make the mapping's permissions, and every other bit
+     * is ignored (calc_vm_prot_bits). Executable mappings are not modelled. */
+    if (prot & PROT_EXEC) __builtin_trap();
     if ((flags & ~(long)MAP_FIXED) != (MAP_PRIVATE | MAP_ANONYMOUS)) __builtin_trap();
     if (!length) return -EINVAL;
     if (flags & MAP_FIXED) {
@@ -213,10 +217,21 @@ long __bennett_syscall(long number, long a1, long a2, long a3, long a4, long a5,
             return 0; /* hints that change no contents */
         }
         __builtin_trap();
-    case SYS_mprotect:
-        if ((a1 & (PAGE - 1)) || !arena_range(a1, page_up(a2))) return -EINVAL;
-        if (a3 & ~(long)(PROT_READ | PROT_WRITE)) __builtin_trap();
+    case SYS_mprotect: {
+        /* Linux's order (do_mprotect_pkey): both grow bits, the alignment, a zero length (0), a length that wraps
+         * once rounded to pages (ENOMEM), a bit other than read, write, execute and PROT_SEM (which does nothing on
+         * x86-64), then the range. A grow bit is EINVAL on any mapping that does not grow, and none does here. */
+        long grows = a3 & (PROT_GROWSDOWN | PROT_GROWSUP), prot = a3 & ~grows;
+        if (grows == (PROT_GROWSDOWN | PROT_GROWSUP)) return -EINVAL;
+        if (a1 & (PAGE - 1)) return -EINVAL;
+        if (!a2) return 0;
+        if ((uintptr_t)a1 + page_up(a2) <= (uintptr_t)a1) return -ENOMEM;
+        if (prot & ~(long)(PROT_READ | PROT_WRITE | PROT_EXEC | LINUX_PROT_SEM)) return -EINVAL;
+        if (!arena_range(a1, page_up(a2))) return -EINVAL;
+        if (grows) return -EINVAL;
+        if (prot & PROT_EXEC) __builtin_trap(); /* executable memory is not modelled */
         return 0; /* not enforced, as for map */
+    }
     case SYS_mremap:
         return -ENOMEM;
     /* Linux's order for the signal calls: the set's size, each input copied whole (copy.h), the values, the

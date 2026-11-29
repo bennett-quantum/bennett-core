@@ -197,8 +197,16 @@ static void truncate_inode(struct bennett_inode *i,uint64_t size) {
     }
     i->size=size;
 }
+/* Linux's VALID_OPEN_FLAGS (include/linux/fcntl.h). */
+#define LINUX_OPEN_FLAGS (O_ACCMODE|O_CREAT|O_EXCL|O_NOCTTY|O_TRUNC|O_APPEND|O_NONBLOCK|O_SYNC|O_DSYNC|O_ASYNC| \
+    O_DIRECT|O_LARGEFILE|O_DIRECTORY|O_NOFOLLOW|O_NOATIME|O_CLOEXEC|O_PATH|O_TMPFILE)
 long __bennett_rt_vfs_open(const char *path,int flags,unsigned mode,int at) {
-    if(flags & ~(O_ACCMODE|O_CREAT|O_EXCL|O_TRUNC|O_APPEND|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY|O_NOFOLLOW|O_LARGEFILE|O_NOCTTY|O_SYNC|O_DSYNC|O_TMPFILE)) __builtin_trap();
+    /* open and openat drop every flag outside VALID_OPEN_FLAGS before they look at one (build_open_how; only
+     * openat2 refuses them). Of the valid flags, O_ASYNC, O_DIRECT, O_NOATIME and O_PATH are not modelled. O_SYNC
+     * without O_DSYNC gains it (build_open_flags), so F_GETFL shows O_SYNC whole. */
+    flags &= LINUX_OPEN_FLAGS;
+    if(flags & (O_ASYNC|O_DIRECT|O_NOATIME|O_PATH)) __builtin_trap();
+    if(flags & (O_SYNC&~O_DSYNC)) flags |= O_DSYNC;
     /* Flag errors precede the path walk, as in Linux's build_open_flags. O_ACCMODE itself is a valid mode. */
     if((flags&(O_DIRECTORY|O_CREAT))==(O_DIRECTORY|O_CREAT)) return -EINVAL;
     if((flags&(O_TMPFILE&~O_DIRECTORY)) && ((flags&O_TMPFILE)!=O_TMPFILE || (flags&O_ACCMODE)==O_RDONLY)) return -EINVAL;
@@ -303,6 +311,20 @@ long __bennett_rt_vfs_seek(struct bennett_file *f,int64_t offset,int whence,uint
     if(offset<0 ? magnitude>base : magnitude>(uint64_t)LONG_MAX-base) return -EINVAL;
     f->pos=offset<0?base-magnitude:base+magnitude; return f->pos;
 }
+/* Whether Linux's do_fcntl (v7.0, x86-64) knows command `cmd`; it answers EINVAL for any other. The 64-bit lock
+ * commands 12 to 14, F_CANCELLK and the file read/write hints 1037 and 1038 are not in its switch. */
+static int linux_fcntl_command(long cmd) {
+    switch(cmd) {
+    case F_DUPFD: case F_GETFD: case F_SETFD: case F_GETFL: case F_SETFL: case F_GETLK: case F_SETLK: case F_SETLKW:
+    case F_SETOWN: case F_GETOWN: case F_SETSIG: case F_GETSIG: case F_SETOWN_EX: case F_GETOWN_EX:
+    case F_GETOWNER_UIDS: case F_OFD_GETLK: case F_OFD_SETLK: case F_OFD_SETLKW:
+    case F_SETLEASE: case F_GETLEASE: case F_NOTIFY: case F_DUPFD_CLOEXEC: case F_SETPIPE_SZ: case F_GETPIPE_SZ:
+    case F_ADD_SEALS: case F_GET_SEALS: case F_GET_RW_HINT: case F_SET_RW_HINT:
+    case 1027: case 1028: case 1039: case 1040: /* F_DUPFD_QUERY, F_CREATED_QUERY, F_GETDELEG, F_SETDELEG */
+        return 1;
+    }
+    return 0;
+}
 /* The status is written whole once it is known (copy.h). */
 static long fill_stat(struct bennett_inode *i,void *user) {
     struct stat st; memset(&st,0,sizeof st); st.st_dev=1; st.st_ino=i->number; st.st_nlink=i->links;
@@ -326,10 +348,13 @@ long __bennett_rt_vfs_meta(long nr,long a,long b,long c,long d,long e) {
         if(b==F_SETFD) { fd->cloexec=!!(c&FD_CLOEXEC); return 0; }
         if(b==F_GETFL) return fd->file->flags;
         if(b==F_SETFL) {
-            if(c & ~(long)(O_ACCMODE|O_APPEND|O_NONBLOCK|O_LARGEFILE|O_SYNC|O_DSYNC)) __builtin_trap();
+            /* Linux's setfl stores O_APPEND, O_NONBLOCK, O_DIRECT and O_NOATIME, and O_ASYNC through the file's
+             * fasync, and ignores every other bit; the last three are not modelled. */
+            if(c & (O_DIRECT|O_NOATIME|O_ASYNC)) __builtin_trap();
             fd->file->flags=(fd->file->flags&~(O_APPEND|O_NONBLOCK))|(c&(O_APPEND|O_NONBLOCK)); return 0;
         }
-        __builtin_trap();
+        if(linux_fcntl_command(b)) __builtin_trap(); /* a command Linux knows that the device does not model */
+        return -EINVAL; /* do_fcntl's answer to a command it does not know */
     }
     if(nr==SYS_fsync || nr==SYS_fdatasync) {
         struct bennett_file *f=__bennett_rt_vfs_file(a); if(!f) return -EBADF;
@@ -353,7 +378,13 @@ long __bennett_rt_vfs_meta(long nr,long a,long b,long c,long d,long e) {
         cwd=f->inode; return 0; /* also a removed directory, as on Linux */
     }
     if((nr==SYS_readlink && c<=0) || (nr==SYS_readlinkat && d<=0)) return -EINVAL;
-    if((nr==SYS_newfstatat && (d & ~AT_SYMLINK_NOFOLLOW)) || (nr==SYS_unlinkat && (c & ~AT_REMOVEDIR))) __builtin_trap();
+    /* Flags Linux refuses before it reads the name: unlinkat's other than AT_REMOVEDIR, and newfstatat's outside
+     * its five (vfs_statx: after the name is copied but before the copy's error is reported, so the name need not
+     * be read). AT_NO_AUTOMOUNT and the AT_STATX sync bits change nothing here. AT_EMPTY_PATH is not modelled:
+     * with an empty name and a descriptor Linux answers fstat's result before it checks any other flag. */
+    if(nr==SYS_unlinkat && (c & ~AT_REMOVEDIR)) return -EINVAL;
+    if(nr==SYS_newfstatat && (d & AT_EMPTY_PATH)) __builtin_trap();
+    if(nr==SYS_newfstatat && (d & ~(AT_SYMLINK_NOFOLLOW|AT_NO_AUTOMOUNT|AT_STATX_SYNC_TYPE))) return -EINVAL;
     /* Argument errors Linux reports before the path walk. */
     if(nr==SYS_truncate && b<0) return -EINVAL;
     if((nr==SYS_access && (b&~7L)) || (nr==SYS_faccessat && (c&~7L))) return -EINVAL;
