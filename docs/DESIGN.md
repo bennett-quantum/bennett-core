@@ -2915,6 +2915,8 @@ which check phases as well as weights. The recorded test coverage and its limits
 `docs/RECORDS.md`, "Randomised differential runs". The front already warns when an overwrite
 keeps an old value. The warning for use of a tested-only shape and the missing proofs for gate
 loops, loop updates, applied calls and retained overwrites are tracked in `HANDOFF.md`, "Debts".
+In the handle interface the nine shapes are restated in `docs/HANDLES.md`, section 11.1, each with its status
+there and the handle-form test that backs it.
 
 ## Run arguments at the musl boundary
 

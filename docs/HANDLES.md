@@ -1039,6 +1039,59 @@ argument covers it; the phase rotation is a controlled unitary of the same shape
 a named stop is ordinary code ending in a named fault; the width check removes the layout condition from claim 9(c).
 Open until checked.
 
+### 11.1 The coherent class in handle form
+
+`docs/DESIGN.md`, "What is promised about coherence", lists nine shapes for which coherence is guaranteed (decisions
+of 2026-11-13 and 2026-11-18; the class may grow and may never shrink). They were written for the marker interface,
+and six of them are forms of its code under a qubit. Here each is restated for this interface: what the program
+writes, its status, and what backs it. *Proved* means a claim above covers it, with that claim's premises, or the
+argument written here from such a claim; *tested* means tests check it; *warned* means the toolchain warns where it
+is used. The statements are about the operations of the device program (claims 7 to 9). That a compiled C program
+reaches those operations with the C program's values is claims 3 to 5, with their premises, and is tested against
+native builds. Every proof here was made for the interface without the additions of 2026-11-25 (claim 12, open):
+among them the fixed layouts of 6.1, which every `apply` uses, and the phase rotation. As in DESIGN, rows 2 to 8
+are about inputs on which `G` gives no fault: a fault code is XORed into the fault register (6.4), and releasing a
+fault register can remove interference between inputs that fault and inputs that do not.
+
+| # | Shape (marker interface) | In this interface | Status | Backed by |
+|---|---|---|---|---|
+| 1 | Gates | A gate or rotation call of 5.4, with any control list | proved: claim 8(a), 7(c) | `handles_conformance.rs::gate_codes_rotations_and_full_control_lists`; `crates/exec/tests/control_lists.rs` |
+| 2 | `^=` when the expression does not read the target | An `apply`: the *out* fields are XORed with `G` of the *in* fields, whose qubits are disjoint from them (6.2, check 6) | proved: claims 7(a), 7(b), 9(b) | `handles_superposed.rs` (every row, amplitude by amplitude, against native builds); `crates/exec/tests/apply_block.rs::the_state_after_it_is_that_of_the_earlier_apply` |
+| 3 | In-place bijections listed in `docs/MARKERS.md` | A bijection `f` and its inverse `g`, both plain C: a fresh register `n` gets `n ^= f(x)`, then `x ^= g(n)`, then `bq_free(x)` | proved: claim 7(a) twice, argument below | `handles_inplace.rs`: the fourteen updates of the marker form and a 16-bit byte swap, at `-O0` and `-O2` |
+| 4 | A computation run and then reversed with everything it read unchanged | Two applies of one `G` with the same *in* and *out* fields, and between them only operations that act on neither (they may be controlled by the *out* qubits) | proved: claim 7(a), argument below | `handles_applied.rs::kickback_computes_and_uncomputes_with_two_applies`; `::a_gate_loop_with_a_carried_value_is_a_table_or_a_recomputed_decision_under_a_control_scope` |
+| 5 | A store at a definite address whose old value is known or can be recomputed | Any store inside an applied function, at any address and whatever the old value: it is made on the block's private copy, and the run is undone for every input (6.3) | proved: claims 7(b), 9(b); wider than the marker shape | `handles_applied.rs::apply_restores_an_existing_heap_object_file_and_shared_offset`, `::recursion_jumps_nested_loops_and_faults_inside_an_apply_match_native_for_each_value`; `handles_superposed.rs` (C memory holds no qubits) |
+| 6 | Gate loops under a qubit with an ordinary trip count | Gates, rotations and applies in an ordinary C loop between `bq_push(c, b)` and its `bq_pop` (8.4), or with `c` in each control list | proved: claim 8(d) under its conditions (every call succeeds, allocations pair within the scope), 8(a); was tested only | `handles_rule_r.rs::fixed_and_runtime_trip_counts`, `::applies_keep_their_order_with_respect_to_gates_and_stores`; `handles_conformance.rs::scalar_helpers_and_scopes_use_all_arguments`; the carried-value test of row 4 |
+| 7 | Updates inside loops under a qubit, with the old value known or recomputable | Loops inside an applied function that update its locals and private memory: `G` is one function of the input for the whole run, under one budget (section 7) | proved: claims 7(a), 7(b), 9(b); was tested only | `handles_superposed.rs` (the corpus's loops); `handles_collatz.rs::collatz_in_handle_form_agrees_with_direct_evaluation`; `handles_journal_content.rs` (the writing lookup) |
+| 8 | Applied calls with qubit-dependent arguments | `bq_apply` and the scalar forms of 8.3 with *in* fields in superposition | on the device proved: claims 7, 9(b), 9(c); agreement with the C function on its domain proved under P1, P2, P3, P6 (claim 5); was tested only | `handles_superposed.rs`, `handles_applied.rs`, `handles_shor_baseline.rs` (the amplitude after the oracle against direct evaluation) |
+| 9 | Overwrites that retain the old value, including those in loops | No overwrite of a value that depends on a qubit exists: an *out* field is XORed and an applied function's writes are undone. A kept value is a register the program does not clear; releasing it is the partial trace (5.3), so interference survives exactly between configurations with equal values of the released register | proved: 5.3 and claim 7(c); was tested only. Not warned: the simulator's run statistics count each release of a register that was not 0, with its weight | `handles_conformance.rs::releasing_an_entangled_handle_and_measuring_a_slice`; `handles_applied.rs::kickback_computes_and_uncomputes_with_two_applies` (without the uncompute: one release of weight 1/2, both outcomes) |
+
+**Row 3.** Write `|x⟩|0⟩` for `x` and the fresh `n`, with any other qubits untouched. By claim 7(a) the first `apply`
+gives `|x⟩|f(x)⟩` and the second `|x ⊕ g(f(x))⟩|f(x)⟩ = |0⟩|f(x)⟩`, since `g(f(x)) = x`, on every basis
+configuration, so by linearity on every state. The register `x` then holds `|0⟩` as a factor of the whole state,
+and its partial trace (5.3) leaves the rest as it was: `n` holds `f` of the start value with the start amplitudes.
+The condition is the program's: `g` must invert `f` on every value `x` takes. If it does not, `x` is not 0 on some
+configuration, and the simulator's run statistics count the release.
+
+**Row 4.** Let `U` be the `apply`, `U|x⟩|y⟩|z⟩ = |x⟩|y ⊕ G(x)⟩|z⟩` on its *in* qubits `x`, *out* qubits `y` and
+the others `z` (claim 7(a)), and let `C` act on `z` alone, as `V_y` when the *out* qubits read `y`. Then
+`U C U |x⟩|y⟩|z⟩ = U C |x⟩|y ⊕ G(x)⟩|z⟩ = U |x⟩|y ⊕ G(x)⟩ V_{y ⊕ G(x)}|z⟩ = |x⟩|y⟩ V_{y ⊕ G(x)}|z⟩`: the *in* and
+*out* qubits are as they were and `z` received `C` controlled by the computed value. With `y = 0` this is the
+compute, use, uncompute of the textbook circuit (kickback is `C` a phase).
+
+**What has no equal here.** Listed by name for the maintainer:
+
+- **Qubits in C memory after a store (row 5).** In the marker interface a qubit-dependent store left the bytes
+  holding qubits in program memory ("Memory written under a qubit"). Program memory never holds qubits here (claims
+  1 and 11): the value such a store held is an *out* field's register. The device forms for qubits at an address
+  stay, with their device tests; no C program of this interface produces them.
+- **The inference.** The marker front end decided which code ran under a qubit and which updates were bijections
+  with known inverses. Here the program says so: the code is an applied function, and the inverse of row 3 is
+  written by the program. The computations of the nine shapes are all expressible; what the program writes for them
+  differs.
+
+**Tested-only shapes.** None of the nine is tested only in this interface, so the warning DESIGN asks for at a
+tested-only shape has no shape to warn at here, while claim 12 stays open.
+
 ## 12. What is not claimed
 
 - Nothing about cost. Every `apply` passes its arguments through memory inside the applied function, so the gate
