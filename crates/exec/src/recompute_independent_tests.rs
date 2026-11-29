@@ -3,7 +3,10 @@
 //!
 //! It shares no code path with the observer (`measure.rs`) or the classifiers (`measure/chains.rs`).
 //! Each branch of each `apply` is replayed by a fresh executor that runs the wrapper to the `apply` and
-//! then enters the callee the way `region::evaluate` does, with the observer off. This module keeps its
+//! then enters the callee the way `region::evaluate` does, with the observer off. An `apply` to a block
+//! (`docs/HANDLES.md` 6.3) is entered the same way after this module sets up the block for the run's
+//! input from the instruction's operands: the image, each *in* field's value, the stack pointer at the
+//! block's base. This module keeps its
 //! own call paths, alignment counts, slot and store provenance and memory-write log, and snapshots the
 //! region's frames, slots and stack pointer after every step. A recipe is evaluated from that replayed
 //! post-step state (and, for the tape, from retained journal words of earlier records), with its own
@@ -22,10 +25,12 @@
 //!
 //! The C lookups run here too (`c_lookups_recompute_soundly`, ignored: minutes and the lowered program).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use bennett_ir::{BlockId, FuncId, Inst, Operand, Slot, Terminator, ValidModule};
+use bennett_ir::{
+    BlockApply, BlockId, FIELD_ENTRY_BYTES, FIELD_IN, FuncId, Inst, Operand, Slot, Terminator, ValidModule,
+};
 
 use crate::executor::{Executor, Frame, Options, Outcome};
 use crate::journal::{Journal, Undo};
@@ -155,13 +160,77 @@ fn snapshot(e: &Executor<'_>, base: usize, shadow: &[Shadow]) -> State {
     }
 }
 
-/// Replays branch `args` of the `apply_index`-th dynamic `apply` of `main(main_args)`.
+/// The members of a field entry (`FIELD_ENTRY_BYTES`): handle, lowest qubit, width, offset, direction.
+const FIELD_MEMBERS: usize = 5;
+const _: () = assert!(FIELD_ENTRY_BYTES as usize == FIELD_MEMBERS * size_of::<u64>());
+
+/// Sets up the block of a block `apply` for the input of run `run`, as `docs/HANDLES.md` 6.3 states it, from the
+/// instruction's operands and the state at the call: the image copied to the block's base, each *in* field's
+/// qubit values written into its bytes (least significant first, unused high bits 0), and the stack pointer at
+/// the base. The runs are one per distinct value of the *in* fields' qubits over the configurations whose
+/// controls are all 1, in configuration order. The base is the observer's own: the callee's one argument.
+/// Returns the callee.
+fn set_up_block(e: &mut Executor<'_>, apply: &BlockApply, run: usize, args: &[u128]) -> FuncId {
+    let callee = e.module.function_at(e.read_word(&apply.function)).expect("an apply target");
+    let size = e.read_word(&apply.size);
+    let image = e.list_bytes(e.read_word(&apply.image), size, 1).expect("a readable image");
+    let entries = e
+        .list_bytes(e.read_word(&apply.fields), e.read_word(&apply.field_count), FIELD_ENTRY_BYTES)
+        .expect("a readable field list");
+    let controls: Vec<_> = e
+        .control_list(e.read_word(&apply.controls), e.read_word(&apply.control_count))
+        .expect("a readable control list")
+        .into_iter()
+        .map(|wire| e.quantum.device_wires.qubit(wire).expect("a bound control"))
+        .collect();
+    let mut ins = Vec::new();
+    for entry in entries.chunks(FIELD_ENTRY_BYTES as usize) {
+        let [handle, low, bits, offset, direction]: [u64; FIELD_MEMBERS] = std::array::from_fn(|k| {
+            let at = k * size_of::<u64>();
+            u64::from_le_bytes(entry[at..at + size_of::<u64>()].try_into().expect("one member"))
+        });
+        if direction == FIELD_IN {
+            let qubits: Vec<_> = (low..low + bits)
+                .map(|bit| e.wire_of(handle, bit).expect("a field qubit"))
+                .map(|wire| e.quantum.device_wires.qubit(wire).expect("a bound field qubit"))
+                .collect();
+            ins.push((offset as usize, qubits));
+        }
+    }
+    let mut seen = HashSet::new();
+    let input = e
+        .quantum
+        .amplitudes()
+        .keys()
+        .filter(|config| controls.iter().all(|control| control.is_set(config)))
+        .map(|config| ins.iter().flat_map(|(_, qubits)| qubits).map(|qubit| qubit.is_set(config)).collect::<Vec<_>>())
+        .filter(|input| seen.insert(input.clone()))
+        .nth(run)
+        .expect("one input per run");
+    let mut bytes = image;
+    let mut bits = input.into_iter();
+    for (offset, qubits) in &ins {
+        bytes[*offset..*offset + qubits.len().div_ceil(8)].fill(0);
+        for k in 0..qubits.len() {
+            if bits.next().expect("one bit per in qubit") {
+                bytes[offset + k / 8] |= 1 << (k % 8);
+            }
+        }
+    }
+    let [base] = args[..] else { panic!("the block's address is the callee's one argument: {args:?}") };
+    let base = u64::try_from(base).expect("an address");
+    e.memory.write(base as usize, &bytes);
+    e.stack_pointer = base;
+    callee
+}
+
+/// Replays run `run` (callee arguments `args`) of the `apply_index`-th dynamic `apply` of `main(main_args)`.
 fn replay(
     module: &ValidModule,
     main: FuncId,
     main_args: &[u64],
     apply_index: usize,
-    args: &[u128],
+    (run, args): (usize, &[u128]),
     paths: &mut Paths,
 ) -> Replay {
     let options = Options { budget: Some(10_000_000), allow_region_faults: true, ..Options::default() };
@@ -169,11 +238,21 @@ fn replay(
     let mut seen = 0;
     let (callee, budget) = loop {
         let top = *e.top();
-        if let Some(Inst::Apply { callee, budget, .. }) = e.function(top.func).block(top.block).insts.get(top.inst) {
-            if seen == apply_index {
-                break (*callee, e.read_word(budget));
+        match e.function(top.func).block(top.block).insts.get(top.inst) {
+            Some(Inst::Apply { callee, budget, .. }) => {
+                if seen == apply_index {
+                    break (*callee, e.read_word(budget));
+                }
+                seen += 1;
             }
-            seen += 1;
+            Some(Inst::ApplyBlock(apply)) => {
+                if seen == apply_index {
+                    let budget = e.read_word(&apply.budget);
+                    break (set_up_block(&mut e, apply, run, args), budget);
+                }
+                seen += 1;
+            }
+            _ => {}
         }
         assert!(e.step().is_none(), "the run reaches apply {apply_index}");
     };
@@ -676,8 +755,12 @@ fn check_measurement(module: &ValidModule, main: FuncId, main_args: &[u64], m: &
     let mut report = Report::default();
     for (index, apply) in m.applies.iter().enumerate() {
         let mut paths = Paths::default();
-        let replays: Vec<Replay> =
-            apply.branches.iter().map(|b| replay(module, main, main_args, index, &b.args, &mut paths)).collect();
+        let replays: Vec<Replay> = apply
+            .branches
+            .iter()
+            .enumerate()
+            .map(|(b, journal)| replay(module, main, main_args, index, (b, &journal.args), &mut paths))
+            .collect();
         validate_replays(apply, &replays, &paths, &mut report);
         for alignment in [Alignment::SiteCount, Alignment::CallPath] {
             let pick = |c: &crate::measure::ApplyClassification| -> Vec<ClassifiedPosition> {
@@ -963,6 +1046,77 @@ fn assert_sound(what: &str, report: &Report) {
     assert!(report.tape_unconfirmed.is_empty(), "{what}: {report:#?}");
 }
 
+/// An `apply` to a block (`docs/HANDLES.md` 6): `x` (handle 1, three qubits) in at byte 0 of the block, `o`
+/// (handle 2) out at byte 1, the image's byte 2 the start of a stack cell, one control qubit (handle 4). The
+/// loop's trip count is `x`; each pass loads, increments through a call and stores the cell, so the runs differ in
+/// the number of records and in the values of the stores' old words.
+const BLOCK: &str = "memory 1024
+data 64 = i64 1, i64 0, i64 3, i64 0, i64 1, i64 2, i64 0, i64 3, i64 1, i64 2
+data 160 = i8 5, i8 0, i8 7, i8 0
+data 256 = i64 4, i64 0
+func @inc(i8 %x) -> i8 {
+entry:
+    %y = add i8 %x, 1
+    ret %y
+}
+applied func @f(i64 %b) {
+entry:
+    %x = load i8 %b
+    %c2 = add i64 %b, 2
+    %k = load i8 %c2
+    %cell = alloca 8
+    store i8 %k, %cell
+    br loop(%x, i8 0)
+loop(i8 %n, i8 %acc):
+    %v = load i8 %cell
+    %w = call @inc(%v)
+    store i8 %w, %cell
+    %acc.next = add i8 %acc, %w
+    %more = icmp ult i8 0, %n
+    %n.next = sub i8 %n, 1
+    br %more, loop(%n.next, %acc.next), done(%acc.next)
+done(i8 %out):
+    %y = and i8 %out, 7
+    %o = add i64 %b, 1
+    store i8 %y, %o
+    ret
+}
+func @main() -> i64 {
+entry:
+    %x = qalloc i64 3
+    %o = qalloc i64 3
+    %e = qalloc i64 5
+    %k = qalloc i64 1
+    h %x[0]
+    h %x[1]
+    h %x[2]
+    h %k[0]
+    %fa = faddr @f
+    apply %fa budget 1000, fault %e, image(160, 4), fields(64, 2), ctrl list(256, 1)
+    %ro = measure i64 %o[0, 3]
+    ret %ro
+}
+";
+
+/// The block `apply` replays one run per input: eight values of `x`, only under the control's 1.
+#[test]
+fn a_block_apply_replays_one_run_per_input() {
+    let module = load(BLOCK);
+    let main = module.function_named("main").expect("main");
+    let options = Options { budget: Some(10_000_000), allow_region_faults: true, ..Options::default() };
+    let mut executor = Executor::new(&module, main, &[], options).expect("starts");
+    executor.measure_journal_content(true);
+    executor.run();
+    let measurement = executor.take_journal_measurement().expect("on");
+    let [apply] = &measurement.applies[..] else { panic!("one apply: {measurement:?}") };
+    let records: Vec<usize> = apply.branches.iter().map(|b| b.records).collect();
+    let distinct: HashSet<usize> = records.iter().copied().collect();
+    assert_eq!((records.len(), distinct.len()), (8, 8), "one run per value of x, each its own length: {records:?}");
+    let report = check_measurement(&module, main, &[], &measurement);
+    assert_eq!(report.records, records.iter().sum::<usize>(), "every record replayed and matched");
+    assert_sound("BLOCK", &report);
+}
+
 #[test]
 fn hand_cases_recompute_soundly_and_completely() {
     let hand = program("HAND");
@@ -978,6 +1132,7 @@ fn hand_cases_recompute_soundly_and_completely() {
         ("ALIAS", alias, "main"),
         ("ALIAS saved first", no_alias, "main"),
         ("ALIAS depth 40", deep, "main"),
+        ("BLOCK", BLOCK.to_owned(), "main"),
     ] {
         let module = load(&text);
         let report = check(&module, main, &[]);
@@ -1213,9 +1368,10 @@ fn random_programs_recompute_soundly() {
 
 const RANDOM_SEEDS: u64 = 200;
 
-/// The C lookups (`front/tests/c/journal_content.c`) as the front lowered them: set
-/// `BENNETT_JC_BN` to the `.bn` file (`target/front-tests/journal_content.bn` after the front tests)
-/// and `BENNETT_JC_RUNS` to `lookup:reps,...` (e.g. `jc_hash_lookup:2`).
+/// The C lookups in the handle interface (`front/tests/handles/lookups.c`, one `apply` to a block of each lookup
+/// over an 8-bit register in uniform superposition) as the front lowered them: set `BENNETT_JC_BN` to the `.bn`
+/// file (`target/front-tests/handles_lookups.bn` after `front/test.sh --test handles_journal_content`) and
+/// `BENNETT_JC_RUNS` to `lookup:reps,...` (e.g. `jc_hash_lookup:2`).
 #[test]
 #[ignore = "needs the lowered lookups; minutes"]
 fn c_lookups_recompute_soundly() {
@@ -1224,7 +1380,7 @@ fn c_lookups_recompute_soundly() {
     let runs = std::env::var("BENNETT_JC_RUNS").unwrap_or_else(|_| "jc_hash_lookup:2".to_owned());
     for run in runs.split(',') {
         let (lookup, reps) = run.split_once(':').expect("lookup:reps");
-        let report = check(&module, &format!("coherent_{lookup}"), &[0, reps.parse().expect("reps")]);
+        let report = check(&module, &format!("superposed_{lookup}"), &[0, reps.parse().expect("reps")]);
         // Both alignments are summed; every count is over positions.
         eprintln!(
             "jc\t{run}\tirreducible live/tape={:?}\trerun={:?}\tA,B [live, tape, rerun live, rerun tape]={:?}\trecords={}\tcredited d1/live/tape={}/{}/{}\tunconfirmed={}/{}/{}/{}\tscalar irreducible d1/live/tape={:?}\tmissed d1/live/tape={}/{}/{}\tmissed with copy witness live/tape={:?}",
