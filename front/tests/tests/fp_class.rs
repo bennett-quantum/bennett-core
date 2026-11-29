@@ -49,25 +49,30 @@ fn module(encodings: &[(u16, u64)]) -> String {
         encodings.iter().map(|&(e, m)| format!("i128 {}", (u128::from(e) << 64) | u128::from(m))).collect();
     let n = encodings.len();
     let mut ir = format!("@enc = global [{n} x i128] [{}], align 16\n", words.join(", "));
-    writeln!(ir, "define i64 @results() {{\n  ret i64 {}\n}}", n as u64 * GROUPS * 2).unwrap();
+    writeln!(ir, "define i64 @results() {{\n  ret i64 {}\n}}", n as u64 * GROUPS * 2)
+        .expect("writing to a String cannot fail");
     for (name, attribute) in [("loose", ""), ("strict", " strictfp")] {
-        writeln!(ir, "define i64 @{name}(i64 %i){attribute} {{\nentry:").unwrap();
-        writeln!(ir, "  %e = udiv i64 %i, {GROUPS}\n  %g = urem i64 %i, {GROUPS}").unwrap();
-        writeln!(ir, "  %p = getelementptr [{n} x i128], ptr @enc, i64 0, i64 %e").unwrap();
-        writeln!(ir, "  %x = load volatile x86_fp80, ptr %p").unwrap();
+        writeln!(ir, "define i64 @{name}(i64 %i){attribute} {{\nentry:").expect("writing to a String cannot fail");
+        writeln!(ir, "  %e = udiv i64 %i, {GROUPS}\n  %g = urem i64 %i, {GROUPS}")
+            .expect("writing to a String cannot fail");
+        writeln!(ir, "  %p = getelementptr [{n} x i128], ptr @enc, i64 0, i64 %e")
+            .expect("writing to a String cannot fail");
+        writeln!(ir, "  %x = load volatile x86_fp80, ptr %p").expect("writing to a String cannot fail");
         let cases: Vec<String> = (1..GROUPS).map(|g| format!("i64 {g}, label %g{g}")).collect();
-        writeln!(ir, "  switch i64 %g, label %g0 [{}]", cases.join(" ")).unwrap();
+        writeln!(ir, "  switch i64 %g, label %g0 [{}]", cases.join(" ")).expect("writing to a String cannot fail");
         for g in 0..GROUPS {
-            writeln!(ir, "g{g}:").unwrap();
+            writeln!(ir, "g{g}:").expect("writing to a String cannot fail");
             let mut sum = "0".to_string();
             for k in 0..64 {
                 let m = g * 64 + k;
-                writeln!(ir, "  %c{m} = call i1 @llvm.is.fpclass.f80(x86_fp80 %x, i32 {m}){attribute}").unwrap();
-                writeln!(ir, "  %z{m} = zext i1 %c{m} to i64\n  %s{m} = shl i64 %z{m}, {k}").unwrap();
-                writeln!(ir, "  %a{m} = or i64 {sum}, %s{m}").unwrap();
+                writeln!(ir, "  %c{m} = call i1 @llvm.is.fpclass.f80(x86_fp80 %x, i32 {m}){attribute}")
+                    .expect("writing to a String cannot fail");
+                writeln!(ir, "  %z{m} = zext i1 %c{m} to i64\n  %s{m} = shl i64 %z{m}, {k}")
+                    .expect("writing to a String cannot fail");
+                writeln!(ir, "  %a{m} = or i64 {sum}, %s{m}").expect("writing to a String cannot fail");
                 sum = format!("%a{m}");
             }
-            writeln!(ir, "  ret i64 {sum}").unwrap();
+            writeln!(ir, "  ret i64 {sum}").expect("writing to a String cannot fail");
         }
         ir.push_str("}\n");
     }
@@ -90,7 +95,12 @@ fn every_class_mask_on_every_long_double_encoding_agrees_with_native() {
         "#include <stdio.h>\nlong long results(void);\nunsigned long long result(long long);\n\
          int main(void) { for (long long i = 0; i < results(); i++) printf(\"%016llx\\n\", result(i)); return 0; }\n",
     );
-    let native = native_build_with(&source, "fp-class", &["-O0", "-Wno-override-module"], &[driver.to_str().unwrap()]);
+    let native = native_build_with(
+        &source,
+        "fp-class",
+        &["-O0", "-Wno-override-module"],
+        &[driver.to_str().expect("the driver path is UTF-8")],
+    );
     let output = Command::new(native).output().expect("native program runs");
     assert!(output.status.success());
     let expected: Vec<u64> = String::from_utf8_lossy(&output.stdout)

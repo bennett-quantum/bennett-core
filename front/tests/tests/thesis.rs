@@ -8,7 +8,7 @@ use bennett_front_tests::{
     CLANG_FLAGS, c_dir, column, entry, lower, lower_text, registers, run, run_with_stats,
     state_before_first_measurement, state_without_fault_registers, write_c,
 };
-use bennett_ir::{Fault, FixedGate, Gate, Inst, ValidModule};
+use bennett_ir::{FixedGate, Gate, Inst, ValidModule};
 use num_complex::Complex64;
 
 /// Seeds per program: measurement outcomes that should not depend on the seed are checked on this many.

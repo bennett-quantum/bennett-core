@@ -417,13 +417,16 @@ fn long_randomized_differential() {
     campaign("qubit-differential-long", seed, limit, Some(LONG_TIME), replay, semantic_cases::enabled_recipes());
 }
 
+/// A case generator and its weight in a campaign.
+type Recipe = (fn(&mut ChaCha8Rng) -> Case, usize);
+
 fn campaign(
     name: &str,
     seed: u64,
     limit: Option<usize>,
     time: Option<Duration>,
     replay: Option<usize>,
-    recipes: Vec<(fn(&mut ChaCha8Rng) -> Case, usize)>,
+    recipes: Vec<Recipe>,
 ) {
     let limit = if replay.is_some() { Some(1) } else { limit };
     let mut original = ChaCha8Rng::seed_from_u64(seed);

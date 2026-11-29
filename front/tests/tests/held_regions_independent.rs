@@ -9,13 +9,13 @@ use bennett_front_tests::{
     CLANG_FLAGS, CLANG_O2_FLAGS, lower, lower_text, native_build, run_with_stats, state_before_first_measurement,
     write_c,
 };
-use bennett_ir::{Inst, ValidModule};
+use bennett_ir::ValidModule;
 use num_complex::{Complex, Complex64};
 
 #[allow(dead_code, reason = "this suite uses the swap construction from the shared test reference")]
 #[path = "../../../crates/exec/tests/compute_copy_reference/mod.rs"]
 mod compute_copy_reference;
-use compute_copy_reference::swap_in::{StoreVector, apply_to_spare, clear_known, exchange, release};
+use compute_copy_reference::swap_in::{StoreVector, apply_to_spare, exchange, release};
 
 const MODES: [(&str, &[&str], &[&str]); 3] =
     [("o0", CLANG_FLAGS, &[]), ("o2", CLANG_O2_FLAGS, &[]), ("taint", CLANG_FLAGS, &["--taint-all"])];

@@ -1100,6 +1100,10 @@ fn overlay(name: &str, original: &Path, copy_text: &str) -> PathBuf {
     write_file(&format!("handles_class_{name}.yaml"), &yaml)
 }
 
+/// A way to carry the claim into a unit: its name, extra clang options, environment variables, the refusal it
+/// gets and the text that refusal names.
+type ClaimCase<'a> = (&'a str, Vec<&'a str>, Vec<(&'a str, &'a str)>, &'a str, &'a str);
+
 /// The advisor's principle for the declaration check, nothing the user or the host controls reaches the baseline,
 /// tested on every member of the class measured on the earlier step (each accepted there with both calls of
 /// `bq_width` deleted at `-O2`): a precompiled header, a `--config` file, a default configuration file, an overlay
@@ -1153,7 +1157,7 @@ fn nothing_the_user_or_the_host_controls_reaches_the_baseline() {
         let config_option = format!("--config={}", path_text(&config));
         let config_dir_option = format!("--config-user-dir={}", path_text(&config_dir));
         let shadow_text = path_text(&shadow);
-        let cases: Vec<(&str, Vec<&str>, Vec<(&str, &str)>, &str, &str)> = vec![
+        let cases: Vec<ClaimCase> = vec![
             (
                 "pch",
                 vec!["-include-pch", path_text(&pch)],

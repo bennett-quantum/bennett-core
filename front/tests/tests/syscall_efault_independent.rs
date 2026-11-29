@@ -427,13 +427,12 @@ fn ranges_below_sixteen_or_wrapping_and_copied_vectors_agree() {
 /// Expected (native Linux): every call `ret=0 errno=0`. Observed on the device before the fix: `StackOverflow`.
 #[test]
 fn small_stack_calls_keep_their_copies_in_their_own_frames() {
-    for suite in ["efault-stack"] {
-        let native = run_native(suite, "small-stack");
-        let module = link_suite(suite, "small-stack", &["--stack-bytes=8192"], &["small-stack"]);
-        let (outcome, device) = run_module(&module);
-        assert_eq!(outcome, Outcome::Returned(Some(0)), "{suite}: device outcome {outcome:?} (native:\n{native})");
-        assert_eq!(device, native, "{suite}: device output differs from native");
-    }
+    let suite = "efault-stack";
+    let native = run_native(suite, "small-stack");
+    let module = link_suite(suite, "small-stack", &["--stack-bytes=8192"], &["small-stack"]);
+    let (outcome, device) = run_module(&module);
+    assert_eq!(outcome, Outcome::Returned(Some(0)), "{suite}: device outcome {outcome:?} (native:\n{native})");
+    assert_eq!(device, native, "{suite}: device output differs from native");
 }
 
 /// Review witnesses of the copy-in step (each observed on the device before its fix):

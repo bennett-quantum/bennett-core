@@ -13,6 +13,8 @@ run_build() {
 }
 run_build cargo test --locked
 run_build cargo clippy --locked --all-targets -- -D warnings
+# The front tests are a workspace member outside the default members; their lint needs no LLVM.
+run_build cargo clippy --locked --workspace --all-targets -- -D warnings
 run_build cargo clippy --workspace --lib -- -D warnings -D clippy::wildcard_enum_match_arm
 cargo fmt --check
 run_build front/test.sh

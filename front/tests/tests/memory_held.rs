@@ -18,6 +18,9 @@ use native::{INITIAL_IMAGE, Native};
 const MODES: [(&str, &[&str], &[&str]); 3] =
     [("o0", CLANG_FLAGS, &[]), ("o2", CLANG_O2_FLAGS, &[]), ("taint", CLANG_FLAGS, &["--taint-all"])];
 
+/// What C computes from the measured values of q and r, packed as the program returns it.
+type Packed = fn(u64, u64) -> u64;
+
 fn returned(outcome: Outcome, context: &str) -> u128 {
     let Outcome::Returned(Some(value)) = outcome else { panic!("{context}: {outcome:?}") };
     value
@@ -231,7 +234,7 @@ fn a_store_and_its_inverse_under_a_qubit_keep_the_interference() {
     for (mode, clang, flags) in MODES {
         let module = lower(&source, &format!("held-undone-{mode}"), clang, flags);
         for seed in 0..16 {
-            assert_eq!(returned(run(&module, "entry", &[], seed), mode), 0x0403_0201_00, "{mode} seed {seed}");
+            assert_eq!(returned(run(&module, "entry", &[], seed), mode), 0x04_0302_0100, "{mode} seed {seed}");
         }
     }
 }
@@ -243,7 +246,7 @@ fn a_store_and_its_inverse_under_a_qubit_keep_the_interference() {
 #[test]
 fn straight_stores_local_arrays_and_kept_old_values_give_the_c_values() {
     // q, r in |+>; the result packs what C computes, so its distribution is exact.
-    let cases: [(&str, &str, fn(u64, u64) -> u64, bool); 4] = [
+    let cases: [(&str, &str, Packed, bool); 4] = [
         (
             "held-straight",
             "g[1] = q + 2 * r;\n    return bennett_measure_bytes(g, 4) | bennett_measure(&q) << 32 | bennett_measure(&r) << 33;",
@@ -339,7 +342,7 @@ fn memory_that_holds_qubits_is_refused_to_ordinary_code_and_the_rest_is_named() 
 /// as in C. Each case gives C's value for each value of the qubits; nothing is kept.
 #[test]
 fn an_earlier_straight_store_and_later_code_under_a_qubit_share_one_shadow() {
-    let cases: [(&str, &str, fn(u64, u64) -> u64); 3] = [
+    let cases: [(&str, &str, Packed); 3] = [
         (
             "held-straight-then-region",
             "g[0] = 3 + 2 * q;\n    if (r) { g[0] = 7; h = 9; }\n    return bennett_measure_bytes(g, 1) | bennett_measure_bytes(&h, 1) << 8 | bennett_measure(&q) << 16 | bennett_measure(&r) << 17;",

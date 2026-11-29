@@ -158,7 +158,7 @@ fn the_nan_payload_rule_allows_exactly_another_nans_payload() {
 #[test]
 fn the_native_reference_archive_is_the_vendored_libgcc_source() {
     let out = bennett_front_tests::out_dir().join("libgcc-archive");
-    let report = libgcc_script("archive.py", &["--out", out.to_str().unwrap()]);
+    let report = libgcc_script("archive.py", &["--out", out.to_str().expect("the output path is UTF-8")]);
     assert_eq!(report.matches("identical to the vendored source").count(), 6, "{report}");
 }
 
@@ -169,7 +169,8 @@ fn the_native_reference_archive_is_the_vendored_libgcc_source() {
 #[test]
 fn the_archive_nan_choices_are_operand_orders_of_the_production_ir() {
     let out = bennett_front_tests::out_dir().join("libgcc-commute");
-    let report = libgcc_script("commute.py", &["--random", "262144", "--out", out.to_str().unwrap()]);
+    let report =
+        libgcc_script("commute.py", &["--random", "262144", "--out", out.to_str().expect("the output path is UTF-8")]);
     let differing: Vec<u64> = report
         .lines()
         .map(|line| {
