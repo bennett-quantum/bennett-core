@@ -11,9 +11,13 @@ use super::calls::Program;
 use super::identity::same_word;
 use super::memory::Memory;
 use super::modular::{self, Factor, Multiplier};
-use super::modular_work::Work;
+use super::modular_work::{Work, argument_bits, euclid_steps, instruction_cells, terminator_cells};
 use super::ranges::{bits, unsigned_max};
 use super::symbolic::{Point, Step};
+
+/// Steps of the loop's entry test: the zero test, which `Shape::recognize` requires to be the entry block's
+/// last instruction, and the block's branch.
+pub(super) const ENTRY_TEST_STEPS: u64 = 2;
 
 pub(super) struct Plan {
     initial: u128,
@@ -99,6 +103,7 @@ impl Product {
                 return None;
             }
             let params = &program.function(child).params;
+            // Each parameter is compared with the three operands of the product.
             work.charge(params.len().checked_mul(3)?)?;
             let substitute = |operand: Operand| match operand {
                 Operand::Const(_) => Some(operand),
@@ -297,24 +302,17 @@ fn replay_exit(
         steps += 1;
         if let Some(inst) = block.insts.get(point.index) {
             match inst {
-                Inst::Binary {
-                    op: BinOp::Mul | BinOp::Udiv | BinOp::Sdiv | BinOp::Urem | BinOp::Srem, width, ..
-                } => {
-                    work.charge(128 * (width.bits() as usize).pow(2))?;
-                }
-                Inst::Load { address, width, .. } | Inst::Store { address, width, .. } => {
-                    work.charge(384 + width.bytes() as usize)?;
+                Inst::Load { address, .. } | Inst::Store { address, .. } => {
                     definite(&program.read(slots, point, address))?;
                 }
                 Inst::Call { .. } | Inst::CallIndirect { .. } => {
                     program.resolved_child(point)?;
-                    work.charge(program.resolved_child_slots(point) * 129)?;
                 }
                 Inst::Binary { .. }
                 | Inst::Cast { .. }
                 | Inst::Compare { .. }
                 | Inst::Select { .. }
-                | Inst::FuncAddr { .. } => work.charge(8192)?,
+                | Inst::FuncAddr { .. } => {}
                 Inst::StackSave { .. }
                 | Inst::StackRestore { .. }
                 | Inst::Alloca { .. }
@@ -334,11 +332,9 @@ fn replay_exit(
                 | Inst::Measure { .. }
                 | Inst::Apply { .. } => return None,
             }
+            work.charge(instruction_cells(program, slots, point, inst, true)?)?;
         } else {
-            if let Terminator::Switch { cases, .. } = &block.term {
-                work.charge(cases.len())?;
-            }
-            work.charge(128)?;
+            work.charge(terminator_cells(program, slots, point, &block.term)?)?;
         }
         let gates = circuit.forward_len();
         let step = program.step_in(&mut circuit, slots, point, &mut memory, ONE).ok()?;
@@ -349,7 +345,7 @@ fn replay_exit(
             return None;
         }
         if let Step::Jump(target) = &step {
-            work.charge(target.args.len() * 128)?;
+            work.charge(argument_bits(program, slots, point, &target.args)?)?;
         }
         let stop = match next_definite(program, slots, point, step) {
             Ok(next) => {
@@ -359,8 +355,10 @@ fn replay_exit(
             Err(stop) => stop,
         };
         let Step::Return(word) = stop else { return None };
+        // Each extracted or returned bit is read, placed in the result and compared with the probe: three
+        // cells per bit, one per byte read.
         let (bytes, bits) = program.extraction_work(work)?;
-        work.charge(bytes.checked_add(bits.checked_mul(3)?)?.checked_add(word.len() * 3)?)?;
+        work.charge(bytes.checked_add(bits.checked_add(word.len())?.checked_mul(3)?)?)?;
         return Some(program.returned(word, &memory));
     }
     None
@@ -551,7 +549,7 @@ impl<'a> Candidate<'a> {
         #[cfg(test)]
         tests::record_attempt();
         let Self { shape, mut slots, checkpoint, prefix_steps, scratch, empty_possible } = self;
-        let loop_budget = input.budget.checked_sub(prefix_steps)?.checked_sub(2)?;
+        let loop_budget = input.budget.checked_sub(prefix_steps)?.checked_sub(ENTRY_TEST_STEPS)?;
         let entry = shape.entry;
         slots[shape.entry_condition] = vec![Bit::Constant(!shape.true_if_zero)];
         let modulus = definite(&program.read(&slots, entry, &shape.update.modulus))?;
@@ -584,7 +582,8 @@ impl<'a> Candidate<'a> {
         }
         let mut factors = Vec::new();
         for _ in &exponent_bits {
-            work.charge(128)?;
+            // The two product checks and the inverse.
+            work.charge(euclid_steps(modulus64).checked_add(2)?)?;
             shape.update.exact_product(modulus - 1, factor)?;
             factors.push(Factor::prove(factor, modulus64)?);
             factor = shape.square.exact_product(factor, factor)? % modulus;
@@ -595,7 +594,8 @@ impl<'a> Candidate<'a> {
         // any conversion in the wrapper, with distinct probe bits.
         let probe_end = scratch.checked_add(residue_width as u64)?;
         // When this exit is impossible the probe only tells whether the
-        // in-place construction was already eligible without the skip.
+        // in-place construction was already eligible without the skip. The
+        // expected word is built and compared, two cells per output bit.
         work.charge(output_width.checked_mul(2)?)?;
         let zero_exit_matches = {
             let mut empty_slots = clone_slots(&slots, work)?;
@@ -646,13 +646,23 @@ impl Plan {
         Self { initial, modulus, exponent, factors, enable, skipped_empty_exit: false }
     }
 
+    /// The gates [`Self::emit`] adds, followed by the copy of the residue out under `controls` distinct
+    /// control wires ([`multiplication_gates`], [`copy_gates`]). The enables are built as `emit` builds them.
+    /// The one quantity this count does not see is the set bits of each addend, which depend on the factor
+    /// and its inverse: each is counted as all `n` bits of the residue, so the count is exact when every
+    /// addend has all its bits set and above the emitted gates otherwise. A factor of 1 and a zero addend
+    /// emit nothing and are counted in full.
     pub(super) fn gate_bound(&self, controls: usize) -> usize {
-        let width = modular::width(self.modulus);
-        // Each stage can do two modular additions per residue bit. For each
-        // addition the ripple passes and controlled copies cost at most 128
-        // native gates per digit, including negative and extra controls.
-        let compute = self.factors.len() * (2 * width * (width + 1) * 128 + 16 * width + 16) + 16 * width;
-        compute.saturating_add(controls.saturating_mul(16))
+        let n = modular::width(self.modulus);
+        let start = self.exponent.iter().filter_map(|bit| bit.wire()).map(|(wire, _)| wire + 1).max().unwrap_or(0);
+        let mut scan = Circuit::new(start);
+        let enables = self.enables(&mut scan);
+        let addends = vec![n; 2 * n];
+        let products = enables.iter().take(self.factors.len()).map(|&enabled| {
+            if enabled.is_zero() { 0 } else { multiplication_gates(n, self.modulus, &addends, enabled) }
+        });
+        let gates = products.fold(scan.forward_len() + self.initial.count_ones() as usize, usize::saturating_add);
+        gates.saturating_add(copy_gates(n, controls))
     }
 
     pub(super) fn passes(&self) -> usize {
@@ -667,7 +677,16 @@ impl Plan {
             }
         }
         let multiplier = Multiplier::new(circuit, self.modulus);
-        let controls = if matches!(self.enable, Enable::Odd) {
+        let controls = self.enables(circuit);
+        for (enabled, &factor) in controls.into_iter().zip(&self.factors) {
+            multiplier.multiply(circuit, &residue, factor, enabled);
+        }
+        residue.into_iter().map(|wire| circuit.value(wire)).collect()
+    }
+
+    // The enable of each pass, from the exponent bits.
+    fn enables(&self, circuit: &mut Circuit) -> Vec<Bit> {
+        if matches!(self.enable, Enable::Odd) {
             self.exponent.clone()
         } else {
             // One backwards scan supplies the remaining-exponent test for
@@ -685,12 +704,40 @@ impl Plan {
             }
             controls.reverse();
             controls
-        };
-        for (enabled, &factor) in controls.into_iter().zip(&self.factors) {
-            multiplier.multiply(circuit, &residue, factor, enabled);
         }
-        residue.into_iter().map(|wire| circuit.value(wire)).collect()
     }
+}
+
+/// Gates of one `xor_into` with a residue or work wire and `enabled` as its controls: an inverted control is
+/// flipped before and after.
+fn controlled_gates(enabled: Bit) -> usize {
+    match enabled.wire() {
+        Some((_, true)) => 3,
+        Some((_, false)) | None => 1,
+    }
+}
+
+/// Gates of one in-place multiplication by a factor other than 1 under `enabled` (`modular.rs`,
+/// `Multiplier::multiply`), given the set bits of its `2n` addends: the factor's residue digits, then the
+/// subtracted residue digits of its inverse. With `s = n + 1` digits of sum and addend, an addition is
+/// `6s - 4` gates (three for each digit in each ripple direction, two fewer at the top digit) and a
+/// subtraction adds `2s` complements. One modular addition of a nonzero `v` is four controlled loads of `v`,
+/// four loads of the modulus, three additions, two subtractions and the two sign copies (the second
+/// inverted, three gates). The swap of the result is three gates per residue bit, the middle one controlled.
+pub(super) fn multiplication_gates(n: usize, modulus: u64, addends: &[usize], enabled: Bit) -> usize {
+    let s = n + 1;
+    let control = controlled_gates(enabled);
+    let modulus_loads = 4 * modulus.count_ones() as usize;
+    let fixed = modulus_loads + 3 * (6 * s - 4) + 2 * (2 * s + 6 * s - 4) + 1 + 3;
+    let additions = addends.iter().filter(|&&bits| bits != 0).map(|&bits| fixed + 4 * bits * control);
+    additions.sum::<usize>() + n * (2 + control)
+}
+
+/// Gates of the copy of an `n`-bit residue out under `controls` distinct control wires (`mod.rs`,
+/// `Copies::write`): one per bit, and the conjunction of the controls computed and cleared, two gates for
+/// each control after the first.
+pub(super) fn copy_gates(n: usize, controls: usize) -> usize {
+    n + 2 * controls.saturating_sub(1)
 }
 
 fn latch_test(compare: &Inst, cond: &Operand, old: Operand, shifted: Slot) -> Option<bool> {

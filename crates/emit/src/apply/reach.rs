@@ -12,7 +12,6 @@ use super::symbolic::{Point, Step};
 
 // This caps classical analysis work. If it is exceeded, no bounds from the
 // partial analysis are used and the circuit is emitted at its original widths.
-const MAX_INPUT_BITS: usize = 8;
 pub(super) const MAX_ATTEMPTS: usize = 1 << 20;
 
 #[derive(Default)]
@@ -26,7 +25,11 @@ pub(super) fn analyze(program: &Program<'_>, input: &ApplyInput<'_>, count: usiz
     let args = arguments(input);
     // Enumerate the physical input qubits, including any overlapping argument slices.
     let wires = args.iter().flatten().filter_map(|bit| bit.wire().map(|(wire, _)| wire)).collect::<BTreeSet<_>>();
-    if wires.len() > MAX_INPUT_BITS {
+    // Each of the 2^k assignments of k input qubits makes at least one attempt when the budget allows a
+    // step, so more assignments than `limit` cannot all finish; with no step allowed, the same test bounds
+    // the number of assignments set up.
+    let assignments = u32::try_from(wires.len()).ok().and_then(|bits| 1usize.checked_shl(bits))?;
+    if assignments > limit {
         return None;
     }
     let wires = wires.into_iter().collect::<Vec<_>>();
@@ -34,14 +37,14 @@ pub(super) fn analyze(program: &Program<'_>, input: &ApplyInput<'_>, count: usiz
     let mut circuit = Circuit::new(input.scratch_start);
     let mut attempts = limit;
     let mut last_attempt = Some(0u64);
-    for assignment in 0..1 << wires.len() {
+    for assignment in 0..assignments {
         let args = args.iter().map(|word| {
             word.iter()
                 .map(|bit| match bit.wire() {
                     None => *bit,
                     Some((wire, inverted)) => {
                         let index = wires.binary_search(&wire).expect("input wire");
-                        Bit::Constant((assignment & (1 << index) != 0) ^ inverted)
+                        Bit::Constant((assignment >> index & 1 != 0) ^ inverted)
                     }
                 })
                 .collect::<Word>()

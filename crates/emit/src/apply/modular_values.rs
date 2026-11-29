@@ -13,13 +13,16 @@ use super::identity::same_word;
 use super::memory::Memory;
 use super::modular::{self, Factor};
 use super::modular_loop::{Enable, Plan};
-use super::modular_work::Work;
+use super::modular_work::{Work, argument_bits, euclid_steps, instruction_cells, terminator_cells};
 use super::symbolic::{Point, Step};
 use super::{ApplyInput, arithmetic, shifts};
 
 // Enumerating the input qubits is only for the proof. They remain qubits on
 // the emitted circuit. The structural proof also serves wider exponents.
-const MAX_INPUT_BITS: usize = 8;
+
+/// The shortest budget in which the proof can hold: the replay of exponent value 1 must square the base (a
+/// product and its remainder), shift the exponent and reach the return, one step each.
+pub(super) const RECURRENCE_STEPS: u64 = 4;
 
 pub(super) struct Entry<'a> {
     slots: Vec<Word>,
@@ -47,14 +50,11 @@ impl<'a> Entry<'a> {
                 super::Argument::Value(_) => None,
             });
             let wires = registers.next()?;
-            if registers.next().is_some() || wires.end - wires.start > MAX_INPUT_BITS as Wire {
+            if registers.next().is_some() {
                 return None;
             }
             wires.clone().map(Bit::input).collect()
         } else {
-            if block_inputs.len() > MAX_INPUT_BITS {
-                return None;
-            }
             ordered(block_inputs)?
         };
         let mut remainder = false;
@@ -71,7 +71,15 @@ impl<'a> Entry<'a> {
         if !(remainder && shift) {
             return None;
         }
-        charge_state(work, slots, memory)?;
+        let state = state_cells(slots, memory)?;
+        work.charge(state)?;
+        // The proof replays each of the 2^k values of the k exponent qubits, and each replay copies the
+        // state and visits at least one instruction or terminator. It refuses here when those replays
+        // cannot all fit the allowance left.
+        let values = u32::try_from(exponent.len()).ok().and_then(|bits| 1usize.checked_shl(bits))?;
+        if !work.affords(values, state.checked_add(1)?) {
+            return None;
+        }
         Some(Self { slots: slots.to_vec(), memory: memory.fork_for_exit(), exponent })
     }
 
@@ -124,8 +132,7 @@ impl<'a> Entry<'a> {
         }
         let mut factors = Vec::new();
         for _ in exponent {
-            // Extended Euclid takes fewer than 128 divisions on 64-bit values.
-            work.charge(128)?;
+            work.charge(euclid_steps(modulus))?;
             factors.push(Factor::prove(factor, modulus)?);
             factor = factor.checked_mul(factor)? % u128::from(modulus);
         }
@@ -140,7 +147,7 @@ impl<'a> Entry<'a> {
         addresses: &mut BTreeMap<Point, u128>,
         work: &mut Work,
     ) -> Option<Word> {
-        charge_state(work, &self.slots, &self.memory)?;
+        work.charge(state_cells(&self.slots, &self.memory)?)?;
         let mut slots = self.slots.clone();
         let mut memory = self.memory.fork_for_exit();
         let mut circuit = Circuit::new(input.scratch_start);
@@ -158,7 +165,7 @@ impl<'a> Entry<'a> {
             let read = |operand| program.read(&slots, point, operand);
             let step = match block.insts.get(point.index) {
                 Some(inst) => {
-                    work.charge(instruction_work(program, point, inst))?;
+                    work.charge(instruction_cells(program, &slots, point, inst, false)?)?;
                     match inst {
                         Inst::Binary { op: BinOp::Mul, dst, lhs, rhs, width } => {
                             let left = trace.atom(read(lhs))?;
@@ -257,24 +264,26 @@ impl<'a> Entry<'a> {
                 }
                 None => match &block.term {
                     Terminator::Return(value) if point.copy == 0 => {
+                        // Each extracted or returned bit is read, placed in the result and compared
+                        // with the residue: three cells per bit, one per byte read.
                         let (bytes, bits) = program.extraction_work(work)?;
-                        let register_work = usize::from(value.is_some()) * 3 * WORD_WORK;
-                        work.charge(bytes.checked_add(bits.checked_mul(3)?)?.checked_add(register_work)?)?;
                         let word = value.as_ref().map_or_else(Word::new, read);
+                        let returned = bits.checked_add(word.len())?.checked_mul(3)?;
+                        work.charge(bytes.checked_add(returned)?)?;
                         return Some(program.returned(word, &memory));
                     }
                     Terminator::Branch { cond, if_true, if_false } => {
-                        work.charge(1)?;
+                        work.charge(terminator_cells(program, &slots, point, &block.term)?)?;
                         Step::Jump(if trace.number(&read(cond))? != 0 { if_true } else { if_false })
                     }
                     Terminator::Switch { value, cases, default, .. } => {
-                        work.charge(cases.len() + WORD_WORK)?;
+                        work.charge(terminator_cells(program, &slots, point, &block.term)?)?;
                         let value = trace.number(&read(value))?;
                         Step::Jump(cases.iter().find(|case| case.value == value).map_or(default, |case| &case.target))
                     }
                     Terminator::Jump(target) => Step::Jump(target),
                     Terminator::Return(_) => {
-                        work.charge(WORD_WORK)?;
+                        work.charge(terminator_cells(program, &slots, point, &block.term)?)?;
                         program.step(&mut circuit, &slots, point).ok()?
                     }
                     Terminator::Exit(_) | Terminator::Fault(_) | Terminator::Longjmp { .. } => return None,
@@ -289,7 +298,7 @@ impl<'a> Entry<'a> {
                     next
                 }
                 Step::Jump(target) => {
-                    work.charge(target.args.len() * WORD_WORK)?;
+                    work.charge(argument_bits(program, &slots, point, &target.args)?)?;
                     program.jump(&mut slots, point, target)
                 }
                 Step::Transfer(next, writes) => {
@@ -326,23 +335,10 @@ fn fixed_address(addresses: &mut BTreeMap<Point, u128>, point: Point, address: &
     (*addresses.entry(point).or_insert(address) == address).then_some(())
 }
 
-const WORD_WORK: usize = u128::BITS as usize;
-
-fn charge_state(work: &mut Work, slots: &[Word], memory: &Memory<'_>) -> Option<()> {
-    work.charge(slots.len())?;
+/// The cells of a copy of the replay state: each slot, each bit of its word, and the private bytes.
+fn state_cells(slots: &[Word], memory: &Memory<'_>) -> Option<usize> {
     let bits = slots.iter().map(Vec::len).sum::<usize>();
-    work.charge(bits.checked_add(memory.proof_copy_work())?)
-}
-
-fn instruction_work(program: &Program<'_>, point: Point, inst: &Inst) -> usize {
-    if matches!(inst, Inst::Call { .. } | Inst::CallIndirect { .. }) {
-        return program.resolved_child_slots(point) * (1 + WORD_WORK);
-    }
-    if let Inst::Load { width, .. } | Inst::Store { width, .. } = inst {
-        return 5 * WORD_WORK + width.bytes() as usize;
-    }
-    // Operand reads, literal resolution, and the produced word.
-    8 * WORD_WORK
+    slots.len().checked_add(bits)?.checked_add(memory.proof_copy_work())
 }
 
 #[derive(Clone, Copy)]
@@ -589,7 +585,7 @@ impl<'a> Trace<'a> {
                 return None;
             }
         } else {
-            let (low, high) = output.split_at(output.len().min(WORD_WORK));
+            let (low, high) = output.split_at(output.len().min(u128::BITS as usize));
             if high.iter().any(|bit| !bit.is_zero()) {
                 return None;
             }

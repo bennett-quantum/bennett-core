@@ -300,7 +300,8 @@ fn compile_local(
         block_inputs = inputs;
     }
     let values_checkpoint = circuit.checkpoint();
-    let values_entry = if try_modular && input.entry_fault.is_none() && input.budget > 2 {
+    let values_entry = if try_modular && input.entry_fault.is_none() && input.budget >= modular_values::RECURRENCE_STEPS
+    {
         modular_values::Entry::capture(&input, &program, &slots, &memory, &block_inputs, &mut modular_work)
     } else {
         None
@@ -332,11 +333,12 @@ fn compile_local(
             }
             Status::Running(_) if spent == input.budget => status = Status::Faulted(Fault::Budget),
             Status::Running(point) => {
-                let entry = if try_modular && candidate.is_none() && input.budget - spent > 2 {
-                    modular_loop::Candidate::remember(&program, &slots, point, spent, &circuit, &mut modular_work)
-                } else {
-                    None
-                };
+                let entry =
+                    if try_modular && candidate.is_none() && input.budget - spent > modular_loop::ENTRY_TEST_STEPS {
+                        modular_loop::Candidate::remember(&program, &slots, point, spent, &circuit, &mut modular_work)
+                    } else {
+                        None
+                    };
                 let step = program.step_in(&mut circuit, &slots, point, &mut memory, ONE)?;
                 memory.commit(&mut circuit);
                 if let Some(entry) = entry {

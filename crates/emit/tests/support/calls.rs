@@ -9,6 +9,56 @@ use super::{
     RunError, apply_input, compare_controls, compile_apply_with, control_example, load,
 };
 
+const NINE_BIT_COUNT: &str = r#"
+memory 1024
+func @f(i9 %x) -> i8 {
+entry:
+    %r = call @count(%x)
+    %result = add i8 %r, 4
+    ret %result
+}
+func @count(i9 %x) -> i8 {
+entry:
+    %large = icmp ugt i9 %x, 1
+    br %large, loop(%x, i8 0), finish(i8 0)
+loop(i9 %remaining, i8 %n):
+    %odd = trunc i9 %remaining to i1
+    %step = zext i1 %odd to i8
+    %inc = add i8 %n, %step
+    %next = sub i9 %remaining, 1
+    %more = icmp ugt i9 %next, 1
+    br %more, loop(%next, %inc), finish(%inc)
+finish(i8 %out):
+    ret %out
+}
+"#;
+
+/// The width analysis of saved decisions over nine argument qubits. The loop counts the odd values from
+/// `x` down to 2 in six steps a pass after six fixed steps, so at `B = 30` four passes return and longer
+/// counts exhaust the budget. The 2^9 inputs fit the analysis allowance, so the count is traced at two
+/// bits instead of eight. Before the input limit followed the allowance, nine qubits were above a fixed
+/// limit of eight and the loop kept its declared widths.
+#[test]
+fn saved_loop_widths_are_traced_over_nine_argument_qubits() {
+    let module = control_example(NINE_BIT_COUNT, 9, "");
+    let budget = 30;
+    let (construction, _) = compare_controls(&module, budget, ApplyMode::Automatic, |x| {
+        let passes = x.saturating_sub(1);
+        if budget < 6 + 6 * passes { (0, 1) } else { (4 + passes / 2, 0) }
+    });
+    assert_eq!(construction, Construction::SavedDecisions { decisions: 6 });
+    let args = [Argument::Register(0..9)];
+    // The call needs a stack; allow the program's whole declared memory.
+    let input = ApplyInput { stack_available: 1024, ..apply_input(&module, &args, 9, budget) };
+    let compiled = compile_apply_with(input, ApplyMode::Automatic).expect("saved decisions over nine qubits");
+    assert_eq!(compiled.construction, Construction::SavedDecisions { decisions: 6 });
+    let mut device = CountingDevice::default();
+    device.allocate(0..22).expect("interface");
+    compiled.send(&mut device).expect("count the circuit");
+    let counts = device.counts();
+    println!("nine-qubit saved decisions, B={budget}: {counts:?}");
+}
+
 #[test]
 fn saved_loop_after_a_copied_call_and_early_exit_shares_one_budget() {
     let module = control_example(

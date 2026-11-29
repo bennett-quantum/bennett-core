@@ -356,3 +356,70 @@ done(i8 %result):
     assert!(super::Shape::recognize(&program, entry, &mut modular_work::Work::default()).is_some());
     assert_eq!((arguments_charged, parameters_charged), (true, true), "argument and parameter discovery work");
 }
+
+/// `Plan::gate_bound` against the gates `Plan::emit` adds and the copy of the residue out. The count
+/// formulas are exact when given each addend's set bits (found here from the factor and its inverse); the
+/// bound counts every addend as all `n` bits and stays at or above the emitted gates. No budget is
+/// involved: the plan is built directly.
+#[test]
+fn modular_gate_count_matches_the_emitted_plan() {
+    use super::{Enable, Plan, copy_gates, multiplication_gates};
+    use crate::apply::Copies;
+    use crate::apply::bits::{Bit, Circuit, ONE};
+    use crate::apply::modular::{self, Factor};
+
+    let mut checked = 0;
+    for (modulus, base, initial) in [(15u64, 7u128, 1u128), (21, 2, 1), (17, 3, 5), (8, 3, 1), (35, 4, 9)] {
+        let n = modular::width(modulus);
+        for enable in [Enable::Odd, Enable::Even, Enable::EveryPass] {
+            for controls in 0..3u64 {
+                let passes = 3u64;
+                let exponent = (0..passes).map(Bit::input).collect::<Vec<_>>();
+                let control_bits = (passes..passes + controls).map(Bit::input).collect::<Vec<_>>();
+                let out = passes + controls..passes + controls + n as u64;
+                let fault = out.end..out.end + 5;
+                let mut values = Vec::new();
+                let mut factor = base;
+                for _ in 0..passes {
+                    values.push(factor as u64);
+                    factor = factor * factor % u128::from(modulus);
+                }
+                let factors = values.iter().map(|&value| Factor::prove(value.into(), modulus).expect("unit")).collect();
+                let plan = Plan::new(initial, modulus, exponent, factors, enable);
+
+                let mut circuit = Circuit::new(fault.end);
+                let residue = plan.emit(&mut circuit);
+                Copies { returned: vec![(ONE, residue)], faulted: Vec::new() }.write(
+                    &mut circuit,
+                    out,
+                    fault.clone(),
+                    &control_bits,
+                );
+                let emitted = circuit.forward_len();
+
+                let mut scan = Circuit::new(fault.end);
+                let enables = plan.enables(&mut scan);
+                let mut expected =
+                    scan.forward_len() + initial.count_ones() as usize + copy_gates(n, controls as usize);
+                for (&enabled, &value) in enables.iter().zip(&values) {
+                    if enabled.is_zero() || value == 1 {
+                        continue;
+                    }
+                    let inverse = (1..modulus).find(|&x| u128::from(value) * u128::from(x) % u128::from(modulus) == 1);
+                    let inverse = u128::from(inverse.expect("inverse"));
+                    let digit = |factor: u128, bit: usize| (factor << bit) % u128::from(modulus);
+                    let addends = (0..n)
+                        .map(|bit| digit(value.into(), bit))
+                        .chain((0..n).map(|bit| (u128::from(modulus) - digit(inverse, bit)) % u128::from(modulus)))
+                        .map(|addend| addend.count_ones() as usize)
+                        .collect::<Vec<_>>();
+                    expected += multiplication_gates(n, modulus, &addends, enabled);
+                }
+                assert_eq!(emitted, expected, "N={modulus}, base {base}, controls {controls}");
+                assert!(plan.gate_bound(controls as usize) >= emitted, "N={modulus}, base {base}");
+                checked += 1;
+            }
+        }
+    }
+    assert_eq!(checked, 5 * 3 * 3);
+}

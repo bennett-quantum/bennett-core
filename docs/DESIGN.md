@@ -777,13 +777,15 @@ from contributing again. A still-running input with no remaining affordable retu
 exhaust the budget, because the skipped instructions cannot fault. Compilation reports the
 construction and its reason.
 
-For saved decisions, the compiler can enumerate all definite values of at most eight distinct
-argument qubits and trace the instructions under the whole function's budget. This gives
+For saved decisions, the compiler can enumerate all definite values of the distinct argument
+qubits and trace the instructions under the whole function's budget. This gives
 an upper bound on the unsigned value written to each result slot. For low-bit arithmetic and
 selections the compiler omits gates for bits proved zero, while keeping the declared word width
 for later instructions. When every input stops, the schedule ends at the last reached return or
-fault attempt. The analysis has a work limit. Above eight argument qubits, or if the trace would
-exceed that limit, the compiler uses the original widths and the full remaining budget.
+fault attempt. The analysis has a work limit of $2^{20}$ attempts. Each of the $2^k$ values of $k$
+argument qubits makes at least one attempt, so the analysis is not started when $2^k$ exceeds the
+limit; if it is started and the trace would exceed the limit, the compiler uses the original
+widths and the full remaining budget.
 
 A pass count proved from the program may be used at any nesting depth. For example, a
 logical right shift of a `w`-bit loop variable by one on each pass makes it zero after at most
@@ -947,8 +949,10 @@ exponent bit and pass the old residue through the other route. The exponent shif
 right by one each pass, and the base is squared and reduced by the same modulus.
 The test can sit before the body or at its end.
 
-For up to eight independent input qubits carrying the exponent, the compiler can
-prove the recurrence over every definite input. It follows the copied calls and
+For independent input qubits carrying the exponent, the compiler can
+prove the recurrence over every definite input when the replays fit the allowance below: each of the
+$2^k$ values of $k$ exponent qubits copies the replay state and visits at least one instruction, and
+the proof is not started when that much no longer fits what is left. It follows the copied calls and
 returns and transfers the values on each feasible edge, including distinct entries
 to the loop and iterations with multiple updates. The block form supplies the
 private object's fixed base and its input bytes at entry. Loads and stores must
@@ -973,6 +977,19 @@ residue bits. Their last version must match all returned bits in order, includin
 every output field and any untouched image bytes. A return that reaches no
 update must give the same initial residue. The proof requires exact conversions,
 a nonfaulting route, and an inverse for each scheduled multiplier.
+
+**Emitter work.** One unit of emitter work is one cell visited or one gate emitted. A cell is a
+slot, an instruction or terminator, one bit of a word read, built or compared, one byte (with its
+eight bits), or one gate that a construction visits and folds to a constant. The proofs replay
+definite values and emit no gate, so they are charged the cells they visit: an instruction its
+operand and result bits and, for a ripple addition of $w$ bits, the $5w - 3$ gates it folds (a
+product by a definite factor is at most $w$ such additions); a call the callee's slots with at most
+128 bits each; a load or store its address bits and bytes; a terminator the bits it reads, one per
+switch case; a jump the bits of its arguments; a factor check the division steps of extended Euclid,
+at most twice the modulus's bit count because the remainder halves at least every two steps. An
+in-place modular plan is charged its gates before it is emitted: the exact count of the
+construction (`modular_loop.rs`, `multiplication_gates`; checked against the emitted gates) with
+each addend's set bits counted as all bits of the residue, plus the copy of the residue out.
 
 The compiler charges a fixed allowance per applied call, independent of its
 step budget, for fact visits, copied slots and byte versions, factor checks,
@@ -3279,7 +3296,8 @@ The handle interface's front end ("The declaration check" above; the old layer s
   `crates/emit/tests/block_apply.rs`, with a recursive function of the pointer's type beside it, "recursive call
   frames"; the simulator gives 7). Route: memory facts in the constant analysis along control flow, the image's
   known bytes carried across edges, met at joins and removed by any store or call that may change them.
-- **The modular value proof enumerates up to eight independent exponent qubits.** Wider inputs, or
+- **The modular value proof enumerates every value of the independent exponent qubits.** Inputs whose
+  replays do not fit the proof allowance, or
   recurrences that cannot be followed with exact value transfers and fixed-address memory operations,
   use the existing lowering. Route: reuse common facts along edges without enumerating the entire
   exponent domain.
