@@ -181,20 +181,28 @@ It checks, just after the `apply`, that every value of the register holds the na
 `table` lines for the four lookups at reps 1, 2, 4 and 8 (the `chain-*` and `tape-*` rows with
 `--include-ignored`). Remeasured on the handle form, every slope equals the old form's within 0.002 words per
 step: tape 0.308/0.033/0.331/0.345 and live 0.848/0.341/0.606/0.640 (binary search/hash/B-tree/writes). The
-independent checker below replays a register-form `apply` only, so it reads the old form's program.
+same file's ignored `journal_content_of_everything_else_that_runs_coherently` measures every other handle-form
+program of the front tests that applies except the in-place updates (2^16 and 2^17 inputs per apply: 11 GB at
+2^16), and the device examples that apply
+(`front/tests/tests/handles_journal/workloads.rs`); `handles_journal_check.rs` is the handle form's JC-1 sensitivity
+check over the lookups and the same programs, and checks the B-tree's displayed slope from the handle form's lookups
+(1.274584, shown as 1.27). The
+independent checker below replays both forms of `apply`; it reads the handle form's lookups program.
 
 The independent checker runs separately:
 
 ```sh
 CARGO_BUILD_JOBS=3 cargo test -p bennett-exec --lib recompute_independent
-BENNETT_JC_BN="$PWD/target/front-tests/journal_content.bn" \
+BENNETT_JC_BN="$PWD/target/front-tests/handles_lookups.bn" \
 BENNETT_JC_RUNS=jc_binary_search:1,jc_binary_search:2,jc_binary_search:4,jc_binary_search:8,jc_hash_lookup:1,jc_hash_lookup:2,jc_hash_lookup:4,jc_hash_lookup:8,jc_btree_lookup:1,jc_btree_lookup:2,jc_btree_lookup:4,jc_btree_lookup:8,jc_write_lookup:1,jc_write_lookup:2,jc_write_lookup:4,jc_write_lookup:8 \
 CARGO_BUILD_JOBS=3 cargo test --release -p bennett-exec --lib c_lookups_recompute_soundly -- --ignored --nocapture
 ```
 
-The first measurement command writes the lowered C lookup program the heavy checker needs. That
+The handle form's measurement command writes the lowered C lookup program the heavy checker needs. That
 checker independently replays every journal record on every branch, verifies credited recipes and
-requires zero missed recoveries and exact agreement with its own greedy tape rerun.
+requires zero missed recoveries and exact agreement with its own greedy tape rerun. For an `apply` to a block it
+sets up the block for each input itself (the image, the *in* fields, the stack pointer at the block's base). On the
+handle form's lookups all 16 runs pass (about half an hour in release mode on the shared laptop).
 
 The case small enough to check by hand is `HAND/@f` in `crates/exec/tests/journal_content.rs`: 14 positions,
 11 Same and 3 copy-Irreducible. One of the three is a branch-only store overwriting literal 40 with 41.

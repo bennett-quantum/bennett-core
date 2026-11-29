@@ -7,7 +7,9 @@
 //! The tables come from one command, which prints them as tab-separated lines starting with `table`:
 //! `front/test.sh --test handles_journal_content -- --include-ignored --nocapture --test-threads=1`.
 //! The old form's measurement (`journal_content.rs`) ran the same lookups through an applied call of the marker
-//! interface; the classification here is the same code over the handle form's journals.
+//! interface; the classification here is the same code over the handle form's journals. The ignored
+//! `journal_content_of_everything_else_that_runs_coherently` measures every other program of these tests that
+//! applies (`handles_journal/workloads.rs`) the same way.
 
 use std::collections::BTreeMap;
 use std::process::Command;
@@ -17,8 +19,11 @@ use bennett_exec::{
     ApplyClassification, ClassifiedPosition, Executor, JournalMeasurement, Options, Outcome, Snapshot, Undo, WordClass,
     WordRole, classify, classify_with_chains, classify_with_recompute,
 };
-use bennett_front_tests::{CLANG_FLAGS, REGION_BUDGET, STACK_BYTES, front, native_build, options, out_dir, root};
+use bennett_front_tests::{entry, native_build, options, root};
 use bennett_ir::ValidModule;
+
+#[path = "handles_journal/workloads.rs"]
+mod workloads;
 
 /// The lookups of `lookups.c`, each applied to all 256 values of x.
 const LOOKUPS: [&str; 4] = ["jc_binary_search", "jc_hash_lookup", "jc_btree_lookup", "jc_write_lookup"];
@@ -43,27 +48,7 @@ fn lookups_source() -> std::path::PathBuf {
 
 fn lookups_module() -> &'static ValidModule {
     static MODULE: OnceLock<ValidModule> = OnceLock::new();
-    MODULE.get_or_init(|| {
-        let bitcode = out_dir().join("handles_lookups.bc");
-        let device = out_dir().join("handles_lookups.bn");
-        let run = |command: &mut Command| {
-            let output = command.output().unwrap_or_else(|e| panic!("cannot run {command:?}: {e}"));
-            assert!(output.status.success(), "{command:?}:\n{}", String::from_utf8_lossy(&output.stderr));
-        };
-        run(Command::new(front().with_file_name("bennett-cc"))
-            .args(CLANG_FLAGS)
-            .arg("-o")
-            .arg(&bitcode)
-            .arg(lookups_source()));
-        run(Command::new(front())
-            .arg(&bitcode)
-            .arg("-o")
-            .arg(&device)
-            .arg(format!("--region-budget={REGION_BUDGET}"))
-            .arg(format!("--stack-bytes={STACK_BYTES}")));
-        let text = std::fs::read_to_string(&device).unwrap_or_else(|e| panic!("cannot read {device:?}: {e}"));
-        bennett_ir::load(&text).unwrap_or_else(|e| panic!("invalid device program: {e}"))
-    })
+    MODULE.get_or_init(|| workloads::compile(&lookups_source(), "handles_lookups", &[]))
 }
 
 /// The native results: `native[(x, reps)]` = [binary search, hash, B-tree, write].
@@ -532,4 +517,46 @@ fn journal_content_of_chains() {
         .map(|(lookup, reps)| ((lookup, reps), lookup_run(lookup, reps, true)))
         .collect();
     print_lookup_tables(&runs, 2..4);
+}
+
+/// Runs `name(args)` to the end with the measurement on and raw records kept, every step budget unbounded. Region
+/// faults are allowed: a device example that reads its fault register runs on (`fault.bn`), as in the marker form.
+fn measure_run(module: &ValidModule, name: &str, args: &[u64]) -> JournalMeasurement {
+    let options = Options { budget: None, allow_region_faults: true, ..options(0) };
+    let mut executor =
+        Executor::new(module, entry(module, name), args, options).unwrap_or_else(|e| panic!("@{name}: {e}"));
+    executor.measure_journal_content(true);
+    let outcome = executor.run();
+    assert!(matches!(outcome, Outcome::Returned(_)), "@{name}{args:?}: {outcome:?}");
+    executor.take_journal_measurement().unwrap_or_else(|| panic!("@{name}: the measurement is on"))
+}
+
+/// Every program of these tests that applies ordinary code with `bq_apply` besides the lookups, and the
+/// hand-written device examples that apply (`handles_journal/workloads.rs`): each run's applies, classified in the
+/// four modes, refinement asserted, the per-workload and per-kind tables printed. Minutes: the musl-linked programs
+/// are linked first.
+#[test]
+#[ignore = "the full measurement: minutes, and musl is built and linked; run it with --include-ignored"]
+fn journal_content_of_everything_else_that_runs_coherently() {
+    print_header();
+    let mut roles: [[BTreeMap<String, Tally>; 2]; 4] = Default::default();
+    let mut runs = 0;
+    for program in &workloads::programs() {
+        for (name, args) in &program.runs {
+            let measurement = measure_run(&program.module, name, args);
+            let mut summaries = summaries(&measurement, true);
+            name_blockers(&program.module, &mut summaries);
+            assert_refinement(&summaries);
+            for (mode_index, summary) in summaries.iter().enumerate() {
+                assert!(summary.applies > 0, "{} @{name}: an apply", program.name);
+                print_summary(MODES[mode_index], program.group, &format!("{} {name}", program.name), summary);
+                merge_roles(&mut roles[mode_index], &summary.by_role);
+            }
+            runs += 1;
+        }
+    }
+    for (mode, roles) in MODES.iter().zip(&roles) {
+        print_roles(mode, "rest", roles);
+    }
+    println!("table\truns\t{runs}");
 }
