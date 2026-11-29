@@ -239,43 +239,46 @@ void ModuleWriter::layoutGlobals() {
   staticEnd = address;
 }
 
-std::optional<uint64_t> ModuleWriter::constantValue(const Constant *constant) const {
+std::optional<APInt> ModuleWriter::constantValue(const Constant *constant) const {
+  // The width of an integer or address value of `type`, 0 for other types. Addresses are as wide as the
+  // input's pointers, which the writer checked are the device's 64-bit addresses.
+  auto bitsOf = [&](const Type *type) -> unsigned {
+    return type->isPointerTy() ? layout().getPointerSizeInBits() : type->isIntegerTy() ? type->getIntegerBitWidth() : 0;
+  };
+  auto address = [&](uint64_t value) { return APInt(layout().getPointerSizeInBits(), value); };
   if (const auto *integer = dyn_cast<ConstantInt>(constant)) {
-    if (integer->getBitWidth() > 64) {
-      return std::nullopt;
-    }
-    return integer->getZExtValue();
+    return integer->getValue();
   }
   if (isa<ConstantPointerNull>(constant) || isa<UndefValue>(constant)) {
-    return 0; // an undefined value may be any value; 0 refines it
+    // An undefined value may be any value; 0 refines it. A type without an integer width gets the zero of
+    // one bit, which is the same number at every width.
+    unsigned bits = bitsOf(constant->getType());
+    return APInt(bits == 0 ? 1 : bits, 0);
   }
   if (const auto *global = dyn_cast<GlobalVariable>(constant)) {
     auto found = addresses.find(global);
-    return found == addresses.end() ? std::nullopt : std::optional<uint64_t>(found->second);
+    return found == addresses.end() ? std::nullopt : std::optional<APInt>(address(found->second));
   }
   if (const auto *function = dyn_cast<Function>(constant)) {
     checkFunctionAddress(function);
     auto found = indices.find(function);
     // A function's address is its index plus one (bennett_ir::FuncId::address).
-    return found == indices.end() ? std::nullopt : std::optional<uint64_t>(found->second + 1);
+    return found == indices.end() ? std::nullopt : std::optional<APInt>(address(found->second + 1));
   }
   if (const auto *alias = dyn_cast<GlobalAlias>(constant)) {
     return constantValue(alias->getAliasee());
   }
   if (const auto *expr = dyn_cast<ConstantExpr>(constant)) {
     if (const auto *gep = dyn_cast<GEPOperator>(expr)) {
-      APInt offset(64, 0);
-      std::optional<uint64_t> base = constantValue(cast<Constant>(gep->getPointerOperand()));
+      APInt offset(layout().getIndexTypeSizeInBits(gep->getType()), 0);
+      std::optional<APInt> base = constantValue(cast<Constant>(gep->getPointerOperand()));
       if (!base || !gep->accumulateConstantOffset(layout(), offset)) {
         return std::nullopt;
       }
-      return *base + offset.getZExtValue();
+      return *base + offset.sextOrTrunc(base->getBitWidth());
     }
-    // The other constant expressions, evaluated at their width now that every address is known. A shift
-    // by the width or more is poison, and 0 refines it.
-    auto bitsOf = [](const Type *type) -> unsigned {
-      return type->isPointerTy() ? 64 : type->isIntegerTy() ? type->getIntegerBitWidth() : 0;
-    };
+    // The other constant expressions, evaluated at their own width, whatever it is, now that every address
+    // is known. A shift by the width or more is poison, and 0 refines it.
     unsigned bits = bitsOf(expr->getType());
     // A one-element vector as the integer it holds (GCC's vector extensions over a pointer-sized value).
     if (expr->getOpcode() == Instruction::BitCast) {
@@ -286,22 +289,22 @@ std::optional<uint64_t> ModuleWriter::constantValue(const Constant *constant) co
       }
     }
     unsigned operandBits = expr->getNumOperands() > 0 ? bitsOf(expr->getOperand(0)->getType()) : 0;
-    if (bits == 0 || bits > 64 || operandBits == 0 || operandBits > 64) {
+    if (bits == 0 || operandBits == 0) {
       return std::nullopt;
     }
     std::vector<APInt> operands;
     for (const Use &use : expr->operands()) {
-      std::optional<uint64_t> value = constantValue(cast<Constant>(use.get()));
+      std::optional<APInt> value = constantValue(cast<Constant>(use.get()));
       if (!value) {
         return std::nullopt;
       }
-      operands.emplace_back(operandBits, *value);
+      operands.push_back(value->zextOrTrunc(operandBits));
     }
-    auto shift = [&](auto op) -> std::optional<uint64_t> {
+    auto shift = [&](auto op) -> std::optional<APInt> {
       if (operands[1].uge(operandBits)) {
-        return 0;
+        return APInt(bits, 0);
       }
-      return op(operands[0], unsigned(operands[1].getZExtValue())).getZExtValue();
+      return op(operands[0], unsigned(operands[1].getZExtValue()));
     };
     switch (expr->getOpcode()) {
     case Instruction::PtrToInt:
@@ -310,21 +313,21 @@ std::optional<uint64_t> ModuleWriter::constantValue(const Constant *constant) co
     case Instruction::AddrSpaceCast:
     case Instruction::Trunc:
     case Instruction::ZExt:
-      return operands[0].zextOrTrunc(bits).getZExtValue();
+      return operands[0].zextOrTrunc(bits);
     case Instruction::SExt:
-      return operands[0].sext(bits).getZExtValue();
+      return operands[0].sext(bits);
     case Instruction::Add:
-      return (operands[0] + operands[1]).getZExtValue();
+      return operands[0] + operands[1];
     case Instruction::Sub:
-      return (operands[0] - operands[1]).getZExtValue();
+      return operands[0] - operands[1];
     case Instruction::Mul:
-      return (operands[0] * operands[1]).getZExtValue();
+      return operands[0] * operands[1];
     case Instruction::And:
-      return (operands[0] & operands[1]).getZExtValue();
+      return operands[0] & operands[1];
     case Instruction::Or:
-      return (operands[0] | operands[1]).getZExtValue();
+      return operands[0] | operands[1];
     case Instruction::Xor:
-      return (operands[0] ^ operands[1]).getZExtValue();
+      return operands[0] ^ operands[1];
     case Instruction::Shl:
       return shift([](const APInt &x, unsigned n) { return x.shl(n); });
     case Instruction::LShr:
@@ -332,7 +335,7 @@ std::optional<uint64_t> ModuleWriter::constantValue(const Constant *constant) co
     case Instruction::AShr:
       return shift([](const APInt &x, unsigned n) { return x.ashr(n); });
     case Instruction::ICmp:
-      return uint64_t(ICmpInst::compare(operands[0], operands[1], ICmpInst::Predicate(expr->getPredicate())));
+      return APInt(bits, ICmpInst::compare(operands[0], operands[1], ICmpInst::Predicate(expr->getPredicate())));
     default:
       return std::nullopt;
     }
@@ -414,9 +417,9 @@ void encode(const ModuleWriter &writer, const GlobalVariable &global, const Cons
     }
     return;
   }
-  if (type->isIntOrPtrTy() && layout.getTypeStoreSize(type).getFixedValue() <= 8) {
-    if (std::optional<uint64_t> value = writer.constantValue(constant)) {
-      put(APInt(64, *value));
+  if (type->isIntOrPtrTy()) {
+    if (std::optional<APInt> value = writer.constantValue(constant)) {
+      put(*value);
       return;
     }
   }
@@ -570,15 +573,12 @@ std::string BodyWriter::slot(const Value *value) {
 
 std::string BodyWriter::operand(const Value *value) {
   value = resolve(value);
-  if (const auto *integer = dyn_cast<ConstantInt>(value); integer && integer->getBitWidth() > 64) {
-    return toString(integer->getValue(), 10, false);
-  }
   if (const auto *constant = dyn_cast<Constant>(value)) {
-    std::optional<uint64_t> number = module.constantValue(constant);
+    std::optional<APInt> number = module.constantValue(constant);
     if (!number) {
       notHandled("the constant " + printed(constant), current);
     }
-    return std::to_string(*number);
+    return toString(*number, 10, false);
   }
   return slot(value);
 }

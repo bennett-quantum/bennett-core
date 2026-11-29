@@ -14,6 +14,8 @@
 #include <string>
 #include <vector>
 
+#include <llvm/ADT/APInt.h>
+
 namespace llvm {
 class BasicBlock;
 class Constant;
@@ -64,9 +66,10 @@ public:
   // Refuses to take the address of `function` if LLVM may assume more alignment of it than its device
   // address (its index plus 1) has.
   void checkFunctionAddress(const llvm::Function *function) const;
-  // The integer an LLVM constant denotes: integers, null, addresses of globals and functions, and constant
-  // expressions over them. Undefined values denote 0.
-  std::optional<uint64_t> constantValue(const llvm::Constant *constant) const;
+  // The integer an LLVM constant denotes, at the constant's own width (addresses at the pointer width):
+  // integers, null, addresses of globals and functions, and constant expressions over them. Undefined
+  // values denote 0.
+  std::optional<llvm::APInt> constantValue(const llvm::Constant *constant) const;
   // Adds a generated function; `body` is its text after the name. Returns "@name". A body equal to one added
   // before gives that function: one computation in C is one generated function however often it is applied.
   std::string addFunction(const std::string &hint, const std::string &body);
