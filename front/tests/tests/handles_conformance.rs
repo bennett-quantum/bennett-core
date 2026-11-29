@@ -1067,11 +1067,7 @@ fn apply_block_placement_precedes_a_zero_budget() {
     }
 }
 
-// Reproduce: front/test.sh --test handles_conformance -- applied_pointer_call_faults_on_the_call_step --ignored --exact
-// At -O0 and -O2 the indirect call is step 5. With budget 5 the simulator returns code 1
-// (budget), while HANDLES.md §5.7 requires code 8 (quantum_in_region). Code 8 arrives at budget 6.
 #[test]
-#[ignore = "indirect quantum primitive reports its fault one step late"]
 fn applied_pointer_call_faults_on_the_call_step() {
     let c = r#"
     static void (*volatile gate)(uint64_t, bq_reg, uint64_t, const bq_bit *, uint64_t) = bq_gate;
@@ -1082,40 +1078,130 @@ fn applied_pointer_call_faults_on_the_call_step() {
         bq_apply(inner, budget, fault, &image, 1, 0, 0, 0, 0);
         return bq_measure(fault, 0, 5);
     }"#;
-    let mut wrong = Vec::new();
     for (label, program) in compile("pointer_budget", c) {
-        let mut prefix = Device::new(&program, entry(&program, "inner"), &[0], BUDGET);
-        let call = loop {
-            assert!(prefix.finish.is_none(), "{label}: the call must be reached");
-            let frame = prefix.frame();
-            let block = program.function(frame.function).block(frame.block);
-            if let Some(bennett_ir::Inst::CallIndirect { target: bennett_ir::Operand::Slot(slot), .. }) =
-                block.insts.get(frame.position)
-            {
-                assert_eq!(
-                    frame.slots[slot.index()],
-                    u128::from(entry(&program, "bq_gate.address").address()),
-                    "{label}: the run-time call reaches the gate"
-                );
-                break prefix.steps + 1;
-            }
-            prefix.step(None);
-        };
-        for (budget, code) in [(call - 1, 1), (call, 8)] {
+        let call = primitive_call_step(&program, "inner", &[0], "bq_gate.address");
+        for (budget, code) in [(call - 1, 1), (call, 8), (call + 1, 8)] {
             let reference_program = module(&format!(
                 "memory 256\nfunc @probe() -> i64 {{\nentry:\n %f = qalloc 5\n x %f[{}]\n ret {code}\n}}",
                 if code == 1 { 0 } else { 3 },
             ));
             let want = reference(&reference_program, &[], &[], 0);
             let mut run = executor(&program, &[budget], 0);
-            let outcome = run.run();
+            run.run();
             let context = format!("{label}: indirect call at step {call}, budget {budget}");
-            if budget == call && outcome != Outcome::Returned(Some(code)) {
-                wrong.push(format!("{context}: {outcome:?}"));
-            } else {
-                compare(&run.snapshot(), &want, &context);
+            compare(&run.snapshot(), &want, &context);
+        }
+    }
+}
+
+/// Runs the ordinary ABI prefix and verifies which indirect instruction the pointer reaches.
+fn primitive_call_step(program: &ValidModule, caller: &str, args: &[u128], target: &str) -> u64 {
+    let mut prefix = Device::new(program, entry(program, caller), args, BUDGET);
+    loop {
+        assert!(prefix.finish.is_none(), "{caller}: the indirect call must be reached");
+        let frame = prefix.frame();
+        let block = program.function(frame.function).block(frame.block);
+        if let Some(bennett_ir::Inst::CallIndirect { target: bennett_ir::Operand::Slot(slot), .. }) =
+            block.insts.get(frame.position)
+        {
+            assert_eq!(
+                frame.slots[slot.index()],
+                u128::from(entry(program, target).address()),
+                "{caller}: the run-time call reaches {target}"
+            );
+            return prefix.steps + 1;
+        }
+        prefix.step(None);
+    }
+}
+
+#[test]
+fn primitive_pointer_budget_boundaries_agree_with_the_device_reference() {
+    let c = r#"
+    static __typeof__(&bq_alloc) volatile allocate = bq_alloc;
+    static __typeof__(&__bennett_effect) volatile emit = __bennett_effect;
+    static __typeof__(&__bennett_exit) volatile stop = __bennett_exit;
+    static __typeof__(&__bennett_out_of_memory) volatile no_memory = __bennett_out_of_memory;
+    static __typeof__(&__bennett_bad_argument) volatile bad_argument = __bennett_bad_argument;
+
+    static void quantum(void *p) { (void)p; allocate(0); }
+    static void output(void *p) { (void)p; emit('x'); }
+    static void exit_run(void *p) { (void)p; stop(73); }
+    static void oom(void *p) { (void)p; no_memory(); }
+    static void argument(void *p) { (void)p; bad_argument(); }
+
+    int outer_oom(void) { no_memory(); return 0; }
+    int outer_argument(void) { bad_argument(); return 0; }
+
+    uint64_t probe(uint64_t which, uint64_t budget) {
+        bq_fn *const callbacks[] = { output, quantum, exit_run, oom, argument };
+        bq_reg fault = bq_alloc(5);
+        uint8_t image = 0;
+        bq_apply(callbacks[which], budget, fault, &image, 1, 0, 0, 0, 0);
+        return bq_measure(fault, 0, 5);
+    }
+    "#;
+    let cases = [
+        ("output", "__bennett_effect.address", Fault::EffectInRegion),
+        ("quantum", "bq_alloc.address", Fault::QuantumInRegion),
+        ("exit_run", "__bennett_exit.address", Fault::ExitInRegion),
+        ("oom", "__bennett_out_of_memory.address", Fault::OutOfMemory),
+        ("argument", "__bennett_bad_argument.address", Fault::BadArgument),
+    ];
+    for (label, program) in compile("primitive_pointer_budgets", c) {
+        for (which, (caller, target, fault)) in cases.into_iter().enumerate() {
+            let call = primitive_call_step(&program, caller, &[0], target);
+            for budget in [call - 1, call, call + 1] {
+                let context = format!("{label}: {caller}, indirect call at step {call}, budget {budget}");
+                let expected = if budget < call { Fault::Budget } else { fault };
+                let code = u128::from(expected.code());
+                let which = which as u64;
+                let want = reference(&program, &[which.into(), budget.into()], &[code], 0);
+                assert_eq!(want.finish, Some(Finish::Returned(Some(code))), "{context}: reference result");
+                let mut run = executor(&program, &[which, budget], 0);
+                run.keep_apply_reports();
+                run.run();
+                let snapshot = run.snapshot();
+                compare(&snapshot, &want, &context);
+                assert_eq!(snapshot.classical.steps, want.steps, "{context}: controller steps");
+                assert_eq!(snapshot.classical.memory, want.memory, "{context}: memory");
+                let [report] = run.apply_reports() else { panic!("{context}: expected one apply report") };
+                assert_eq!(want.apply_reports, [(*report, true)], "{context}: reference apply report");
+                assert_eq!(report.callee, entry(&program, caller), "{context}: applied function");
+                assert_eq!(report.inputs, 1, "{context}: inputs evaluated");
+                assert_eq!(
+                    (report.budget, report.largest, report.at_budget),
+                    (budget, (budget >= call).then_some(call), u64::from(budget < call)),
+                    "{context}"
+                );
+                println!("{context}: code {code}, largest {:?}, at budget {}", report.largest, report.at_budget);
+            }
+        }
+
+        for (caller, target, fault) in [
+            ("outer_oom", "__bennett_out_of_memory.address", Fault::OutOfMemory),
+            ("outer_argument", "__bennett_bad_argument.address", Fault::BadArgument),
+        ] {
+            let call = primitive_call_step(&program, caller, &[], target);
+            let callee = entry(&program, caller);
+            for budget in [call - 1, call, call + 1] {
+                let context = format!("{label}: {caller}, indirect call at step {call}, budget {budget}");
+                let expected = if budget < call { Fault::Budget } else { fault };
+                let mut want = Device::new(&program, callee, &[], budget);
+                while want.finish.is_none() {
+                    want.step(None);
+                }
+                assert_eq!(want.finish, Some(Finish::Faulted(expected)), "{context}: reference outcome");
+                let opts = Options { budget: Some(budget), ..Options::default() };
+                let mut run = Executor::new(&program, callee, &[], opts).expect("controller starts");
+                run.run();
+                let snapshot = run.snapshot();
+                compare(&snapshot, &want, &context);
+                assert_eq!(snapshot.classical.steps, want.steps, "{context}: completed steps");
+                assert_eq!(snapshot.classical.steps, call - 1, "{context}: only the prefix completes");
+                assert_eq!(snapshot.classical.frames.len(), 1, "{context}: caller's frame");
+                println!("{context}: code {}, completed steps {}", expected.code(), want.steps);
             }
         }
     }
-    assert!(wrong.is_empty(), "expected quantum_in_region (8) on the indirect call step: {wrong:?}");
 }

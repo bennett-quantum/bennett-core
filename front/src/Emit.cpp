@@ -5,6 +5,7 @@
 #include "Diagnostic.h"
 #include "Jumps.h"
 #include "HandleCalls.h"
+#include "HandleProgram.h"
 #include "Markers.h"
 
 #include <llvm/ADT/MapVector.h>
@@ -645,7 +646,8 @@ std::string BodyWriter::header(const Function &function) {
     bind(&arg, name);
     params += (params.empty() ? "" : ", ") + intType(widthOf(arg.getType(), &function)) + " " + name;
   }
-  std::string text = std::string(isApplyTarget(function) ? "applied " : "") + "func " +
+  const char *kind = isPrimitiveAddress(function) ? "primitive " : isApplyTarget(function) ? "applied " : "";
+  std::string text = std::string(kind) + "func " +
                      module.functionName(&function) + "(" + params + ")";
   if (!function.getReturnType()->isVoidTy()) {
     text += " -> " + intType(widthOf(function.getReturnType(), &function));

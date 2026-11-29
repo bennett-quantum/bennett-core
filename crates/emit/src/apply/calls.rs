@@ -28,9 +28,14 @@ struct Copy<'a> {
 }
 
 enum Site<'a> {
-    Call(usize, &'a [Operand]),
+    Call(Result<usize, Fault>, &'a [Operand]),
     BadAddress,
-    Indirect { target: &'a Operand, args: &'a [Operand], targets: Vec<(u64, usize)>, invalid_possible: bool },
+    Indirect {
+        target: &'a Operand,
+        args: &'a [Operand],
+        targets: Vec<(u64, Result<usize, Fault>)>,
+        invalid_possible: bool,
+    },
 }
 
 pub(super) struct CallEntry {
@@ -90,7 +95,11 @@ impl<'a> Program<'a> {
                 let operation = if call.target.is_some() { "call_indirect" } else { "call" };
                 let mut targets = Vec::new();
                 for &callee in &call.candidates {
-                    let child = program.child(&mut proofs, point, callee, &call, operation, &mut slots)?;
+                    let child = if let Some(entry) = input.module.function(callee).primitive_entry() {
+                        Err(entry.region_fault())
+                    } else {
+                        Ok(program.child(&mut proofs, point, callee, &call, operation, &mut slots)?)
+                    };
                     targets.push((callee.address(), child));
                 }
                 let site = match (targets.as_slice(), call.invalid_possible) {
@@ -221,7 +230,7 @@ impl<'a> Program<'a> {
         if !matches!(self.block(point).insts.get(point.index), Some(Inst::Call { .. })) {
             return None;
         }
-        let Site::Call(index, _) = self.copies[point.copy].sites.get(&(point.block, point.index))? else {
+        let Site::Call(Ok(index), _) = self.copies[point.copy].sites.get(&(point.block, point.index))? else {
             return None;
         };
         self.copies[*index].available_stack?;
@@ -376,9 +385,10 @@ impl<'a> Program<'a> {
         circuit: &mut Circuit,
         slots: &[Word],
         point: Point,
-        index: usize,
+        target: Result<usize, Fault>,
         args: &[Operand],
     ) -> Result<CallEntry, Fault> {
+        let index = target?;
         let child = &self.copies[index];
         child.available_stack.ok_or(Fault::StackOverflow)?;
         let parent = &self.copies[point.copy];

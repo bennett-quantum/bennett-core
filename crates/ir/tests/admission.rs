@@ -70,3 +70,34 @@ fn malformed_programs_have_the_expected_validation_problem() {
         }
     }
 }
+
+#[test]
+fn a_primitive_address_round_trips_and_requires_one_operation() {
+    let text = "memory 256
+primitive func @width(i64 %handle) -> i64 {
+entry:
+ %width = qwidth %handle
+ ret %width
+}
+primitive func @stop() {
+entry:
+ fault bad_argument
+}
+";
+    let module = read(text).expect("primitive entries parse");
+    assert_eq!(read(&write(&module)), Ok(module));
+    load(text).expect("valid primitive entries");
+
+    for body in [
+        "%width = qwidth %handle\nret %handle",
+        "%width = qwidth %handle\n%again = qwidth %handle\nret %again",
+        "%width = add i64 %handle, 0\nret %width",
+        "fault unreachable",
+    ] {
+        let text = format!("memory 256\nprimitive func @invalid(i64 %handle) -> i64 {{\nentry:\n{body}\n}}");
+        let Err(LoadError::Invalid(errors)) = load(&text) else {
+            panic!("expected primitive body error for {body}");
+        };
+        assert_eq!(errors.0.iter().map(|error| &error.problem).collect::<Vec<_>>(), [&Problem::PrimitiveBody]);
+    }
+}

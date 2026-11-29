@@ -155,6 +155,8 @@ pub struct Function {
     /// (`docs/HANDLES.md`, D11); the validator requires one `i64` parameter, the block's address, and no
     /// result.
     pub applied: bool,
+    /// Calls at this address issue the single operation in its body, without entering a frame.
+    pub primitive: bool,
 }
 
 impl Function {

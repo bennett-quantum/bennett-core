@@ -199,7 +199,8 @@ impl<'m> Executor<'m> {
     /// Undoes the `GateAt` or `GateAtPromoted` record on top of the journal: the inverse gate, then the
     /// promotions undone, the latest first.
     pub(crate) fn undo_gate_at(&mut self, promoting: bool) {
-        let inst = self.retreat();
+        let inst = self.retreat_to_operation();
+        let inst = inst.as_ref();
         // The slots of an angle or a kind and the handle table hold what they held when the gate ran: every
         // later step is undone. A control list's bytes may not: the gate may have made one of them qubits, so
         // its controls come from the journal, as the gate read them.

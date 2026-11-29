@@ -13,8 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bennett_exec::{ApplyReport, Dropped};
 use bennett_ir::{
-    BlockId, CastOp, Controls, Fault, FuncId, Gate, GateKind, Inst, MeasureSource, Operand, Qubit, Qubits, Slot,
-    Target, Terminator, Type, ValidModule, gate_code, rotation_code,
+    BlockId, BoundPrimitive, CastOp, Controls, Fault, FuncId, Gate, GateKind, Inst, MeasureSource, Operand, Qubit,
+    Qubits, Slot, Target, Terminator, Type, ValidModule, gate_code, rotation_code,
 };
 
 use cells::little_endian;
@@ -32,9 +32,14 @@ pub enum Finish {
     Faulted(Fault),
 }
 
+pub enum Measurement {
+    Slot(Slot),
+    DiscardedSlice { handle: u64, low: u64, bits: u64 },
+}
+
 pub enum Event {
     Ordinary,
-    Allocated { id: u64, dst: Slot, width: Qubits },
+    Allocated { id: u64, dst: Option<Slot>, width: Qubits },
     Released(u64),
     Measured { outcome: u128, probabilities: BTreeMap<u128, f64> },
 }
@@ -133,19 +138,41 @@ impl<'m> Device<'m> {
         self.module.function(frame.function).block(frame.block).insts.get(frame.position)
     }
 
-    pub fn next_measurement(&self) -> Option<Slot> {
+    pub fn next_measurement(&self) -> Option<Measurement> {
         if self.finish.is_some() || self.steps >= self.budget || self.applied.is_some() {
             return None;
         }
-        match self.instruction()? {
+        let original = self.instruction()?;
+        let bound = match original {
+            Inst::Call { .. } | Inst::CallIndirect { .. } => {
+                let (callee, args) = self.call_target(original).ok()?;
+                let function = self.module.function(callee);
+                Some(function.bind_primitive(args, original.result())?)
+            }
+            _ => None,
+        };
+        let inst = match &bound {
+            Some(BoundPrimitive::Instruction(inst)) => inst,
+            Some(BoundPrimitive::Stop(_)) => return None,
+            None => original,
+        };
+        match inst {
             Inst::Measure { source, dst } => match *source {
-                MeasureSource::Register(reg) => self.register(reg).ok().map(|_| *dst),
+                MeasureSource::Register(reg) => self.register(reg).ok().map(|_| Measurement::Slot(*dst)),
                 MeasureSource::Memory { width, address } => {
-                    self.memory_range(self.read_i64(address), width).ok().map(|_| *dst)
+                    self.memory_range(self.read_i64(address), width).ok().map(|_| Measurement::Slot(*dst))
                 }
             },
-            Inst::MeasureSlice { dst, register, low, bits } => {
-                self.slice_range(*register, *low, *bits).ok().map(|_| *dst)
+            Inst::MeasureSlice { register, low, bits, .. } => {
+                self.slice_range(*register, *low, *bits).ok()?;
+                Some(original.result().map_or_else(
+                    || Measurement::DiscardedSlice {
+                        handle: self.read_i64(*register),
+                        low: self.read_i64(*low),
+                        bits: self.read_i64(*bits),
+                    },
+                    Measurement::Slot,
+                ))
             }
             _ => None,
         }
@@ -156,7 +183,7 @@ impl<'m> Device<'m> {
         let result = if self.steps >= self.budget {
             Err(Fault::Budget)
         } else if let Some(inst) = self.instruction() {
-            self.execute(inst, observed)
+            self.execute(inst, inst.result(), observed)
         } else {
             let frame = self.frame();
             let term = &self.module.function(frame.function).block(frame.block).term;
@@ -284,7 +311,7 @@ impl<'m> Device<'m> {
         (outcome, Event::Measured { outcome, probabilities })
     }
 
-    fn execute(&mut self, inst: &Inst, observed: Option<u128>) -> Result<Event, Fault> {
+    fn execute(&mut self, inst: &Inst, dst: Option<Slot>, observed: Option<u128>) -> Result<Event, Fault> {
         let mut event = Event::Ordinary;
         let value = match *inst {
             Inst::Binary { op, width, lhs, rhs, .. } => Some(binary(op, width, self.read(lhs), self.read(rhs))?),
@@ -322,16 +349,15 @@ impl<'m> Device<'m> {
                 None
             }
             Inst::FuncAddr { func, .. } => Some(u128::from(func.address())),
-            Inst::Call { callee, ref args, dst } => {
-                self.call(callee, args, dst)?;
-                return Ok(event);
-            }
-            Inst::CallIndirect { ref signature, target, ref args, dst } => {
-                let callee = self
-                    .module
-                    .function_at(self.read_i64(target))
-                    .filter(|&id| self.module.function(id).has_signature(signature))
-                    .ok_or(Fault::BadIndirect)?;
+            Inst::Call { .. } | Inst::CallIndirect { .. } => {
+                let (callee, args) = self.call_target(inst)?;
+                let function = self.module.function(callee);
+                if let Some(primitive) = function.bind_primitive(args, dst) {
+                    return match primitive {
+                        BoundPrimitive::Instruction(inst) => self.execute(&inst, dst, observed),
+                        BoundPrimitive::Stop(term) => self.terminate(&term).map(|()| Event::Ordinary),
+                    };
+                }
                 self.call(callee, args, dst)?;
                 return Ok(event);
             }
@@ -356,12 +382,12 @@ impl<'m> Device<'m> {
             {
                 return Err(Fault::QuantumInRegion);
             }
-            Inst::Qalloc { width, dst } => {
+            Inst::Qalloc { width, .. } => {
                 let id = self.quantum.allocate(width)?;
                 event = Event::Allocated { id, dst, width };
                 Some(u128::from(id))
             }
-            Inst::QallocBy { width, dst } => {
+            Inst::QallocBy { width, .. } => {
                 let raw = self.read_i64(width);
                 let width = u32::try_from(raw).ok().and_then(Qubits::new).ok_or(Fault::BadWidth)?;
                 let id = self.quantum.allocate(width)?;
@@ -455,8 +481,8 @@ impl<'m> Device<'m> {
                 Some(0)
             }
         };
-        if let Some(value) = value {
-            self.put(inst.result().expect("value instruction"), value);
+        if let Some((dst, value)) = dst.zip(value) {
+            self.put(dst, value);
         }
         self.advance();
         Ok(event)
@@ -479,6 +505,20 @@ impl<'m> Device<'m> {
             .sum();
         let after_call = u32::try_from(preceding + caller.position + 1).expect("code position fits 32 bits");
         ((u64::from(caller.function.0) + 1) << 32) | u64::from(after_call)
+    }
+
+    fn call_target<'a>(&self, inst: &'a Inst) -> Result<(FuncId, &'a [Operand]), Fault> {
+        match inst {
+            Inst::Call { callee, args, .. } => Ok((*callee, args)),
+            Inst::CallIndirect { signature, target, args, .. } => {
+                let callee = self.module.function_at(self.read_i64(*target)).ok_or(Fault::BadIndirect)?;
+                if !self.module.function(callee).has_signature(signature) {
+                    return Err(Fault::BadIndirect);
+                }
+                Ok((callee, args))
+            }
+            _ => unreachable!("a call instruction"),
+        }
     }
 
     fn call(&mut self, callee: FuncId, args: &[Operand], dst: Option<Slot>) -> Result<(), Fault> {

@@ -4,7 +4,7 @@
 //! stand-in and the device can be compared directly.
 use bennett_exec::{Executor, Outcome};
 use bennett_front_tests::{clang, entry, front, options, out_dir, root, write_c};
-use bennett_ir::{Controls, Fault, GateKind, Inst, Operand, Place, Terminator, ValidModule};
+use bennett_ir::{BoundPrimitive, Controls, Fault, GateKind, Inst, Operand, Place, Terminator, ValidModule};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::OnceLock;
@@ -44,7 +44,7 @@ fn trace(module: &ValidModule, input: u64, seed: u64) -> (Vec<Call<'_>>, Outcome
                 };
                 u64::try_from(bits).expect("an interface operand fits in 64 bits")
             };
-            let call = match block.insts.get(frame.inst) {
+            let classify = |inst: Option<&Inst>, term: &Terminator| match inst {
                 Some(Inst::QallocBy { width, .. }) => Some(Alloc(value(*width))),
                 Some(Inst::Qfree { register }) => Some(Free(value(*register))),
                 Some(Inst::Qwidth { register, .. }) => Some(Width(value(*register))),
@@ -83,12 +83,29 @@ fn trace(module: &ValidModule, input: u64, seed: u64) -> (Vec<Call<'_>>, Outcome
                     | Inst::GateBy { .. }
                     | Inst::Apply { .. },
                 ) => Some(Call::OtherQuantum),
-                None => match block.term {
+                None => match *term {
                     Terminator::Exit(status) => Some(Exit(value(status))),
                     Terminator::Fault(fault) => Some(Call::Fault(fault)),
                     _ => None,
                 },
                 _ => None,
+            };
+            // A call that reaches a primitive's address entry issues the entry's operation at the call.
+            let inst = block.insts.get(frame.inst);
+            let callee = match inst {
+                Some(Inst::Call { callee, args, .. }) => Some((*callee, args)),
+                Some(Inst::CallIndirect { signature, target, args, .. }) => module
+                    .function_at(value(*target))
+                    .filter(|&id| module.function(id).has_signature(signature))
+                    .map(|id| (id, args)),
+                _ => None,
+            };
+            let bound =
+                callee.and_then(|(id, args)| module.function(id).bind_primitive(args, inst.and_then(Inst::result)));
+            let call = match bound {
+                Some(BoundPrimitive::Instruction(operation)) => classify(Some(&operation), &block.term),
+                Some(BoundPrimitive::Stop(stop)) => classify(None, &stop),
+                None => classify(inst, &block.term),
             };
             calls.extend(call);
         }

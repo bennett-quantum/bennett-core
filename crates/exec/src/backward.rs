@@ -1,7 +1,9 @@
 //! Undoing one journaled step. Each undo reads back what the forward step destroyed; everything else it
 //! needs is still in the state, because every later step has already been undone.
 
-use bennett_ir::{BlockId, FuncId, Inst, Qubits, Slot};
+use std::borrow::Cow;
+
+use bennett_ir::{BlockId, BoundPrimitive, FuncId, Inst, Qubits, Slot};
 
 use crate::device_io::DeviceContext;
 use crate::executor::{Executor, Frame};
@@ -58,7 +60,8 @@ impl<'m> Executor<'m> {
                 // The operation is its own inverse, including fault codes written by a gate circuit. Running it
                 // again to undo it is no execution of the run's: it adds no report, and the count of executed
                 // `apply` instructions goes back by one.
-                let inst = self.retreat();
+                let inst = self.retreat_to_operation();
+                let inst = inst.as_ref();
                 if let Inst::Apply { callee, args, out, fault, budget } = inst {
                     let allow = std::mem::replace(&mut self.allow_region_faults, true);
                     let result = self.apply(*callee, args, *out, *fault, budget, None);
@@ -98,12 +101,14 @@ impl<'m> Executor<'m> {
     }
 
     fn undo_definition(&mut self, undo: Undo) {
-        self.retreat();
+        let inst = self.retreat();
         if undo == Undo::Qalloc {
             let entry = self.handles.unallocate();
             self.quantum.unallocate(entry.register, entry.qubits);
         }
-        self.restore_result();
+        if inst.result().is_some() {
+            self.restore_result();
+        }
     }
 
     fn undo_store(&mut self) {
@@ -175,6 +180,21 @@ impl<'m> Executor<'m> {
         top.inst -= 1;
         let frame = *top;
         &self.function(frame.func).block(frame.block).insts[frame.inst]
+    }
+
+    /// At a primitive call, recovers the instruction that ran in the caller. These operations do
+    /// not change the target or argument slots, so they still hold the values from the call.
+    pub(crate) fn retreat_to_operation(&mut self) -> Cow<'m, Inst> {
+        let inst = self.retreat();
+        if let Some((callee, args)) = self.call_target(inst).expect("a call that ran has a valid target") {
+            let function = self.function(callee);
+            let Some(BoundPrimitive::Instruction(body)) = function.bind_primitive(args, inst.result()) else {
+                unreachable!("a primitive instruction ran")
+            };
+            Cow::Owned(body)
+        } else {
+            Cow::Borrowed(inst)
+        }
     }
 
     /// Restores the result slot of the instruction at the top frame's position.

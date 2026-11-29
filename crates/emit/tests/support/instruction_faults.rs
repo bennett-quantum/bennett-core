@@ -351,3 +351,44 @@ entry:
         }
     }
 }
+
+#[test]
+fn an_indirect_primitive_faults_in_the_dispatch_step() {
+    let module = load(&format!(
+        r#"
+memory 512
+primitive func @out_of_memory() {{
+entry:
+    fault out_of_memory
+}}
+primitive func @bad_argument() {{
+entry:
+    fault bad_argument
+}}
+func @f(i1 %a, i1 %b) -> i2 {{
+entry:
+    %x = faddr @out_of_memory
+    %y = faddr @bad_argument
+    %target = select i64 %a, %x, %y
+    call_indirect fn() %target()
+    ret 0
+}}
+{MAIN}
+"#
+    ))
+    .expect("primitive targets");
+    for budget in [3, 4, 5] {
+        for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+            compare(&module, mode, budget, |a, _| {
+                let fault = if budget < 4 {
+                    Fault::Budget
+                } else if a == 1 {
+                    Fault::OutOfMemory
+                } else {
+                    Fault::BadArgument
+                };
+                (0, fault.code())
+            });
+        }
+    }
+}

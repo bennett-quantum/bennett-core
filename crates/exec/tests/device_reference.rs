@@ -518,3 +518,120 @@ entry:
     assert_eq!(result.reference.tape, [0x57, 0, 128, 253, 48, 3, 8, 20, 42]);
     assert_eq!(&result.reference.memory[local..local + 2], [0x57, 0x13]);
 }
+
+#[test]
+fn primitive_address_faults_use_only_the_indirect_call_step() {
+    for (signature, args, body, fault) in [
+        ("fn(i8)", "i8 120", "(i8 %x) {\nentry:\n effect %x\n ret", Fault::EffectInRegion),
+        ("fn(i64) -> i64", "i64 0", "(i64 %w) -> i64 {\nentry:\n %r = qalloc i64 %w\n ret %r", Fault::QuantumInRegion),
+        ("fn(i32)", "i32 73", "(i32 %status) {\nentry:\n exit %status", Fault::ExitInRegion),
+        ("fn()", "", "() {\nentry:\n fault out_of_memory", Fault::OutOfMemory),
+        ("fn()", "", "() {\nentry:\n fault bad_argument", Fault::BadArgument),
+    ] {
+        for budget in [1, 2, 3] {
+            let program = module(&format!(
+                "memory 512
+data 0 = i64 @operation
+func @main() -> i5 {{
+entry:
+ %status = qalloc 5
+ %out = qalloc 1
+ apply @private() -> %out, %status budget {budget}
+ %code = measure %status
+ ret %code
+}}
+func @private() -> i1 {{
+entry:
+ %p = load i64 0
+ call_indirect {signature} %p({args})
+ ret 0
+}}
+primitive func @operation{body}
+}}
+"
+            ));
+            let checked = run(&program, "main", &[], 0, BUDGET);
+            let expected = if budget < 2 { Fault::Budget } else { fault };
+            assert_eq!(checked.reference.finish, Some(Finish::Returned(Some(u128::from(expected.code())))));
+            let [report] = checked.apply_reports.as_slice() else { panic!("one apply report") };
+            assert_eq!(report.largest, (budget >= 2).then_some(2));
+            assert_eq!(report.at_budget, u64::from(budget < 2));
+            println!(
+                "reference {fault:?} budget={budget} code={} largest={:?} at_budget={}",
+                expected.code(),
+                report.largest,
+                report.at_budget
+            );
+        }
+    }
+}
+
+#[test]
+fn successful_primitive_calls_stay_in_the_caller_and_reverse() {
+    // Exactly enough stack for the six slots of main.
+    let program = module(
+        "memory 48
+func @main() -> i64 {
+entry:
+ %alloc = faddr @alloc
+ %gate = faddr @gate
+ %free = faddr @free
+ %width = faddr @width
+ %r = call_indirect fn(i64) -> i64 %alloc(i64 1)
+ call_indirect fn(i64) -> i64 %alloc(i64 2)
+ call_indirect fn(i64, i64, i64) %gate(i64 1, %r, i64 0)
+ call_indirect fn(i64, i64, i64) %gate(i64 1, %r, i64 0)
+ call_indirect fn(i64) -> i64 %width(i64 2)
+ %w = call_indirect fn(i64) -> i64 %width(i64 2)
+ call_indirect fn(i64) %free(%r)
+ ret %w
+}
+primitive func @alloc(i64 %width) -> i64 {
+entry:
+ %r = qalloc i64 %width
+ ret %r
+}
+primitive func @gate(i64 %kind, i64 %r, i64 %bit) {
+entry:
+ gate(%kind) %r[%bit] ctrl list(0, 0)
+ ret
+}
+primitive func @free(i64 %r) {
+entry:
+ qfree %r
+ ret
+}
+primitive func @width(i64 %r) -> i64 {
+entry:
+ %w = qwidth %r
+ ret %w
+}",
+    );
+    let checked = observe::run_and_reverse(&program, "main", &[], 0, BUDGET);
+    assert_eq!(checked.reference.finish, Some(Finish::Returned(Some(2))));
+    assert_eq!(checked.reference.steps, 12);
+}
+
+#[test]
+fn a_discarded_primitive_measurement_crosses_word_boundaries() {
+    let program = module(
+        "memory 256
+func @main() {
+entry:
+ %r = qalloc i64 70
+ x %r[65]
+ %sample = faddr @sample
+ call_indirect fn(i64, i64, i64) -> i64 %sample(%r, i64 63, i64 4)
+ ret
+}
+primitive func @sample(i64 %r, i64 %low, i64 %bits) -> i64 {
+entry:
+ %value = measure i64 %r[%low, %bits]
+ ret %value
+}",
+    );
+    let checked = run(&program, "main", &[], 0, BUDGET);
+    assert_eq!(checked.reference.finish, Some(Finish::Returned(None)));
+    assert_eq!(checked.measurements, [(4, std::collections::BTreeMap::from([(4, 1.0)]))]);
+    assert_eq!(checked.reference.steps, 5);
+}

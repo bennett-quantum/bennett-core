@@ -1609,8 +1609,9 @@ The driver `bennett-cc [clang options] -o OUTPUT UNIT` (`front/src/Driver.cpp`) 
    every call through a pointer in every module (rule 5, sound for all), checks redirection and shape (rule 6),
    and refuses by name a module that uses one of the seven interface functions without the mark ("compile each
    unit with bennett-cc"). In a marked module a primitive whose address the program takes gets a callable device
-   function, `<name>.address`, internal, whose body is the direct call, so a call through a pointer reaches the
-   primitive: `output(c)` through `void (*)(char)` prints `c`. A module without the mark keeps the old layer's
+   address entry, `primitive func @<name>.address`, with the primitive's signature and operation. A call through
+   `void (*)(char)` to the output primitive issues `effect` with its byte at the call step. A module without the
+   mark keeps the old layer's
    behaviour for the effect primitives (the frozen checks of `front/src/Markers.cpp`).
 
 What clang 18 does with a rename after the array, pinned by tests: `#pragma redefine_extname`, `#pragma weak` and a
@@ -1659,8 +1660,8 @@ instruction runs (`front/src/HandleCalls.h`).
 A handle is the one `i64` member of `bq_reg`, which x86-64 passes and returns in one register, so a call's handle
 operand is that integer. The angle is the `double`'s bits after floating-point values become integers (as every
 `double` of a program does). A call through a pointer reaches the primitive's device function `<name>.address`
-("The declaration check", rule 7), whose body is the direct call and so the one instruction. Output and exit keep
-their lowering (`effect`, `exit`).
+("The declaration check", rule 7). A matching call substitutes its operands into the one operation and executes
+it at the call position without a call frame. Output and exit use `effect` and `exit`.
 
 **Apply targets.** Right after the check, on the module as compiled and before any lowering, every defined
 function whose type is one pointer parameter and no result is marked an apply target (D11): `void a(void *)` and
@@ -1671,8 +1672,9 @@ library with that type (`free`) is an apply target like any other. The device ch
 `apply` against the marks (`bad_indirect`) in the same step as the in-region test.
 
 **Inside an applied function** an interface call is the same one instruction, and the device gives
-`quantum_in_region` (8) at it before any check of the call (D14); the two named stops give their own codes, 24 and
-19, as ordinary code does; output and exit give 7 and 13.
+`quantum_in_region` (8) before the operation checks any operand (D14). The two named stops give their own codes,
+24 and 19. Output and exit give 7 and 13. An indirect call checks the address and signature before issuing the
+primitive. The last available private step can issue any of these faults.
 
 The rest of the pipeline is the one every C program takes, less the classification of "What LLVM's passes may not
 change": an input with the mark of `bennett-cc`, read on the input as given before the front links its own
@@ -3115,10 +3117,6 @@ The handle interface's front end ("The declaration check" above; the old layer s
 - **Only the simulator's direct evaluation runs a translated `bq_apply`.** The counter, the OpenQASM writer and
   `--apply-circuit` refuse the device's `apply` to a block by name. Route: the gate emitter's D17
   (`docs/HANDLES.md`, section 14).
-- **A primitive called through a pointer inside an applied function takes one step more** than the direct call:
-  the indirect call enters `<name>.address`, whose instruction then gives the class code. With one step of the
-  budget left at that call the code is `budget` (1), not 8, 7 or 13. Route: the device's D14 for indirect calls
-  (the call step raises the class code when its target is a primitive's device function).
 - **`out_of_handles` is not tested through C.** It needs 2^64 - 1 allocations; the device's own tests cover the
   check. Route: none needed beyond the device's.
 - **A program that uses both interfaces is refused by name.** Cheap to reverse: one test in

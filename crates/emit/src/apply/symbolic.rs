@@ -39,7 +39,7 @@ pub(super) enum Status {
 pub(super) struct IndirectCall<'a> {
     pub(super) address: Word,
     pub(super) args: &'a [Operand],
-    pub(super) targets: Vec<(u64, usize)>,
+    pub(super) targets: Vec<(u64, Result<usize, Fault>)>,
     pub(super) invalid_possible: bool,
 }
 

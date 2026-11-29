@@ -18,6 +18,9 @@ pub(super) fn check(module: &Module, function: &Function, errors: &mut Vec<Valid
         return Vec::new();
     }
     checker.applied_signature();
+    if function.primitive && (function.applied || function.primitive_entry().is_none()) {
+        checker.error(Site::Function, Problem::PrimitiveBody);
+    }
     checker.definitions();
     checker.undefined_uses();
     checker.operand_types();

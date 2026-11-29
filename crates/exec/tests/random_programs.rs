@@ -154,6 +154,7 @@ impl<'r> FunctionGen<'r> {
             blocks,
             slot_names: self.slot_names,
             applied: false,
+            primitive: false,
         }
     }
 

@@ -14,7 +14,6 @@
 #include <llvm/IR/Instructions.h>
 #include <llvm/IR/Module.h>
 
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -23,6 +22,8 @@ using namespace llvm;
 namespace bennett {
 
 namespace {
+
+constexpr const char *primitiveAddress = "bennett.primitive_address";
 
 // Whether the program uses `function` other than as the target of a direct call: then a call through a pointer
 // may reach it.
@@ -67,6 +68,9 @@ void giveAddresses(Module &module) {
     }
     Function *address = Function::Create(function->getFunctionType(), GlobalValue::InternalLinkage,
                                          std::string(primitive.name) + ".address", module);
+    // A pointer call uses the original ABI, including extension of narrow parameters.
+    address->setAttributes(function->getAttributes());
+    address->addFnAttr(primitiveAddress);
     BasicBlock *entry = BasicBlock::Create(module.getContext(), "entry", address);
     IRBuilder<> builder(entry);
     std::vector<Value *> args;
@@ -116,10 +120,17 @@ void checkHandleProgram(Module &module) {
   }
   // The apply targets, from the module as compiled, before any lowering (HandleCalls.h); then the primitives'
   // device functions, which are never targets (none has the type of one).
+  for (Function &function : module) {
+    function.removeFnAttr(primitiveAddress);
+  }
   markApplyTargets(module);
   if (marked) {
     giveAddresses(module);
   }
+}
+
+bool isPrimitiveAddress(const Function &function) {
+  return function.hasFnAttribute(primitiveAddress);
 }
 
 bool markedByDriver(const Module &module) {

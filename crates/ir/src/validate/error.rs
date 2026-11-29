@@ -223,6 +223,9 @@ pub enum Problem {
     /// An apply target (`applied func`) whose signature is not one `i64` parameter and no result.
     #[error("an applied function takes one i64, its block's address, and returns nothing")]
     AppliedSignature,
+    /// The address entry must consist of one primitive and return its result, if it returns.
+    #[error("a primitive function must contain exactly one supported primitive and return its result")]
+    PrimitiveBody,
     /// An `apply` callee that does not return an integer.
     #[error("a coherent region must return an integer")]
     RegionResult,

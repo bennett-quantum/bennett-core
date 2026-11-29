@@ -67,15 +67,24 @@ impl<'s> Parser<'s> {
                 None => break,
                 Some(Token::Word("memory")) => self.memory()?,
                 Some(Token::Word("data")) => self.data_segment()?,
-                Some(Token::Word("func")) => self.function(false)?,
+                Some(Token::Word("func")) => self.function(false, false)?,
                 Some(Token::Word("applied")) => {
                     self.cursor.advance();
                     if !matches!(self.cursor.peek(), Some(Token::Word("func"))) {
                         return Err(self.cursor.unexpected("`func` after `applied`"));
                     }
-                    self.function(true)?;
+                    self.function(true, false)?;
                 }
-                Some(_) => return Err(self.cursor.unexpected("`memory`, `data`, `func` or `applied func`")),
+                Some(Token::Word("primitive")) => {
+                    self.cursor.advance();
+                    if !matches!(self.cursor.peek(), Some(Token::Word("func"))) {
+                        return Err(self.cursor.unexpected("`func` after `primitive`"));
+                    }
+                    self.function(false, true)?;
+                }
+                Some(_) => {
+                    return Err(self.cursor.unexpected("`memory`, `data`, `func`, `applied func` or `primitive func`"));
+                }
             }
         }
         let order = self.functions.definition_order()?;
@@ -135,7 +144,7 @@ impl<'s> Parser<'s> {
 
     /// `func @name(TYPE %param, ...) [-> TYPE] {`, the body, and `}`.
     /// `func @name(...) [-> type] { ... }`, an apply target when `applied` (`applied func`).
-    fn function(&mut self, applied: bool) -> Result<(), Failure> {
+    fn function(&mut self, applied: bool, primitive: bool) -> Result<(), Failure> {
         self.cursor.advance();
         let (name, offset) = self.cursor.global("a function name")?;
         self.functions.define(name, offset)?;
@@ -156,6 +165,7 @@ impl<'s> Parser<'s> {
             blocks,
             slot_names: scope.slots.into_names(),
             applied,
+            primitive,
         });
         Ok(())
     }

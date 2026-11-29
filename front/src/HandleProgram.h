@@ -3,6 +3,7 @@
 #pragma once
 
 namespace llvm {
+class Function;
 class Module;
 } // namespace llvm
 
@@ -19,9 +20,12 @@ namespace bennett {
 //   one device instruction each (translateInterfaceCall);
 // - in a module with the mark, gives each primitive whose address the program takes a callable device function,
 //   `<name>.address`, internal, whose body is the direct call; every use other than a direct call names it, so that
-//   a call through a pointer reaches the primitive as a direct call does. A module without the mark keeps the old
+//   the device writer can mark that address as a single primitive operation. A module without the mark keeps the old
 //   layer's behaviour for the effect primitives (docs/MARKERS.md).
 void checkHandleProgram(llvm::Module &module);
+
+// Whether the function is an address entry generated for an interface primitive.
+bool isPrimitiveAddress(const llvm::Function &function);
 
 // Whether `module` carries the mark of bennett-cc. bennett-front reads it on the input as given, before it links any
 // runtime of its own (the floating-point and complex helpers): a runtime that carries the mark would otherwise lend

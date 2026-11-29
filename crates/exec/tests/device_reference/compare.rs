@@ -7,7 +7,7 @@ use bennett_exec::{ApplyReport, Executor, Options, Outcome, QuantumSnapshot, Reg
 use bennett_ir::{Fault, Qubits, Slot, Type, ValidModule, Width};
 use num_complex::Complex64 as C;
 
-use super::device_reference::{Basis, Density, Device, Event, Finish, RegisterValue};
+use super::device_reference::{Basis, Density, Device, Event, Finish, Measurement, RegisterValue};
 
 const TOLERANCE: f64 = 1e-11;
 
@@ -74,6 +74,22 @@ impl RegisterObservations {
             .into_iter()
             .filter(|wire| self.last_table.get(wire) != next.get(wire))
             .collect()
+    }
+
+    fn observe_allocation(
+        &mut self,
+        device: &Device<'_>,
+        id: u64,
+        dst: Option<Slot>,
+        width: Qubits,
+        snapshot: &Snapshot,
+    ) {
+        let frame = snapshot.classical.frames.last().expect("allocator's frame");
+        let (value, is_qreg) = dst.map_or((u128::from(id), false), |slot| {
+            let value = snapshot.classical.slots[frame.base + slot.index()];
+            (value, matches!(device.slot_type(frame.func, slot), Type::Qreg(_)))
+        });
+        self.allocate(id, width, value, is_qreg, snapshot);
     }
 
     fn allocate(&mut self, id: u64, width: Qubits, slot_value: u128, is_qreg: bool, snapshot: &Snapshot) {
@@ -211,10 +227,7 @@ fn run_reversible<'m>(
             Event::Ordinary => {}
             Event::Allocated { id, dst, width } => {
                 let snapshot = executor.snapshot();
-                let frame = snapshot.classical.frames.last().expect("allocator's frame");
-                let slot_value = snapshot.classical.slots[frame.base + dst.index()];
-                let is_qreg = matches!(reference.slot_type(frame.func, dst), Type::Qreg(_));
-                registers.allocate(id, width, slot_value, is_qreg, &snapshot);
+                registers.observe_allocation(&reference, id, dst, width, &snapshot);
             }
             Event::Released(id) => registers.release(id, reference.quantum.allocation_count, &executor.snapshot()),
             Event::Measured { .. } => panic!("unexpected measurement in reversible run"),
@@ -260,10 +273,7 @@ fn run_reversible<'m>(
                 Event::Ordinary => {}
                 Event::Allocated { id, dst, width } => {
                     let snapshot = executor.snapshot();
-                    let frame = snapshot.classical.frames.last().expect("allocator's frame");
-                    let slot_value = snapshot.classical.slots[frame.base + dst.index()];
-                    let is_qreg = matches!(replay_ref.slot_type(frame.func, dst), Type::Qreg(_));
-                    replay_regs.allocate(id, width, slot_value, is_qreg, &snapshot);
+                    replay_regs.observe_allocation(&replay_ref, id, dst, width, &snapshot);
                 }
                 Event::Released(id) => {
                     replay_regs.release(id, replay_ref.quantum.allocation_count, &executor.snapshot());
@@ -381,21 +391,32 @@ fn run_through<'m>(
 
         let jump = reference.next_is_nonlocal_jump();
         let actual_finish = executor.step();
-        let observed = measurement.map(|dst| {
+        let observed = measurement.map(|source| {
             assert_eq!(actual_finish, None, "executor must reach the measurement");
             let snapshot = executor.snapshot();
-            let frame = snapshot.classical.frames.last().expect("measurement's frame");
-            snapshot.classical.slots[frame.base + dst.index()]
+            match source {
+                Measurement::Slot(dst) => {
+                    let frame = snapshot.classical.frames.last().expect("measurement's frame");
+                    snapshot.classical.slots[frame.base + dst.index()]
+                }
+                Measurement::DiscardedSlice { handle, low, bits } => {
+                    let wire = registers.allocations[&handle].wire;
+                    let start = registers.last_table[&wire].start + low;
+                    let basis = &snapshot.quantum.amplitudes[0].0;
+                    (0..bits).fold(0, |value, i| {
+                        let position = start + i;
+                        let bit = (basis[(position / 64) as usize] >> (position % 64)) & 1;
+                        value | (u128::from(bit) << i)
+                    })
+                }
+            }
         });
 
         match reference.step(observed) {
             Event::Ordinary => {}
             Event::Allocated { id, dst, width } => {
                 let snapshot = executor.snapshot();
-                let frame = snapshot.classical.frames.last().expect("allocator's frame");
-                let slot_value = snapshot.classical.slots[frame.base + dst.index()];
-                let is_qreg = matches!(reference.slot_type(frame.func, dst), Type::Qreg(_));
-                registers.allocate(id, width, slot_value, is_qreg, &snapshot);
+                registers.observe_allocation(&reference, id, dst, width, &snapshot);
             }
             Event::Released(id) => registers.release(id, reference.quantum.allocation_count, &executor.snapshot()),
             Event::Measured { outcome, probabilities } => {

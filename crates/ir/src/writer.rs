@@ -53,8 +53,14 @@ impl Writer<'_> {
     }
 
     fn function(&mut self, function: &Function) -> fmt::Result {
-        let applied = if function.applied { "applied " } else { "" };
-        write!(self.out, "{applied}func @{}", function.name)?;
+        let kind = if function.primitive {
+            "primitive "
+        } else if function.applied {
+            "applied "
+        } else {
+            ""
+        };
+        write!(self.out, "{kind}func @{}", function.name)?;
         write_params(self.out, function, &function.params)?;
         if let Some(result) = function.result {
             write!(self.out, " -> {result}")?;

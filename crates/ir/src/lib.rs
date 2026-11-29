@@ -10,6 +10,7 @@ mod codes;
 mod fault;
 mod module;
 mod ops;
+mod primitive;
 mod reader;
 mod types;
 mod validate;
@@ -23,6 +24,7 @@ pub use module::{
     Place, Qubit, Signature, SwitchCase, Target, Terminator, code_address,
 };
 pub use ops::{BinOp, CastOp, FixedGate, Gate, Predicate, Rotation};
+pub use primitive::{BoundPrimitive, PrimitiveEntry};
 pub use reader::{NameKind, ReadError, ReadErrorKind, read};
 pub use types::{BlockId, Const, FuncId, Operand, Qubits, Slot, Type, Width};
 pub use validate::{Expected, Location, Problem, ValidModule, ValidationError, ValidationErrors, validate};

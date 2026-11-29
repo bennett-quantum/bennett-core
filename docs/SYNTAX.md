@@ -8,7 +8,7 @@ One statement per line; `;` starts a comment. The single reader is `bennett_ir::
 ```
 module     := { "memory" INT | "data" INT "=" item {"," item} | function }
 item       := STRING | iN INT | iN @func | zero COUNT    ; bytes, integer, function address, zero bytes
-function   := ["applied"] "func" @name "(" [param {"," param}] ")" ["->" type] "{" block {block} "}"
+function   := ["applied" | "primitive"] "func" @name "(" [param {"," param}] ")" ["->" type] "{" block {block} "}"
                                                          ; applied: an apply target, (i64 %block) and no result
 param      := type %name
 block      := label ":" {statement} terminator           ; a line ending in ":" is a label
@@ -326,6 +326,19 @@ gates for qubit-dependent choices and loops with a proved pass count, or dispatc
 with a single clock for the rest of the apply. A `switch` needs a proved definite selector.
 The counter uses the compiler automatically and the simulator accepts `--apply-circuit auto`.
 See "Gate emitter" in [DESIGN.md](DESIGN.md#apply).
+
+## Primitive addresses
+
+`primitive func` defines a typed address entry containing one operation of the handle interface. A returning
+entry has one instruction and returns its result, if any. It can contain `qalloc i64`, `qwidth`, `qfree`,
+`measure i64` of a slice, a run-time gate or rotation with an indexed target and a control list, block
+`apply`, or `effect`. A stopping entry has no result and contains only `exit`, `fault out_of_memory`,
+or `fault bad_argument`.
+
+A call to the entry substitutes the call operands and executes the operation in the caller's frame on that
+step. The call names the result slot if it keeps the result. Indirect calls still check the signature first.
+In a private run the operation gives the same fault as the direct instruction, even on the last available
+step. A primitive address is distinct from an `applied func` address.
 
 ## Whole-run exit
 

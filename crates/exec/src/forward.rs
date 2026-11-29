@@ -2,8 +2,8 @@
 //! state and journals exactly what it overwrote.
 
 use bennett_ir::{
-    BlockId, Controls, ENTRY_RETURN_ADDRESS, Fault, FuncId, Gate, GateKind, Inst, JUMP_RECORD_BYTES, MeasureSource,
-    Operand, Qubit, Qubits, Rotation, Slot, Target, Terminator, Type, Width, gate_code, rotation_code,
+    BlockId, BoundPrimitive, Controls, ENTRY_RETURN_ADDRESS, Fault, FuncId, Gate, GateKind, Inst, JUMP_RECORD_BYTES,
+    MeasureSource, Operand, Qubit, Qubits, Rotation, Slot, Target, Terminator, Type, Width, gate_code, rotation_code,
 };
 
 use crate::device::Wire;
@@ -21,12 +21,12 @@ impl<'m> Executor<'m> {
         let frame = *self.top();
         let block = self.function(frame.func).block(frame.block);
         match block.insts.get(frame.inst) {
-            Some(inst) => self.execute_inst(inst, context),
+            Some(inst) => self.execute_inst(inst, inst.result(), context),
             None => self.execute_terminator(&block.term),
         }
     }
 
-    fn execute_inst(&mut self, inst: &'m Inst, context: &mut DeviceContext<'_>) -> Result<(), Halt> {
+    fn execute_inst(&mut self, inst: &Inst, dst: Option<Slot>, context: &mut DeviceContext<'_>) -> Result<(), Halt> {
         match inst {
             Inst::Binary { op, width, dst, lhs, rhs } => {
                 let value = crate::arith::binary(*op, *width, self.read(lhs), self.read(rhs))?;
@@ -50,10 +50,15 @@ impl<'m> Executor<'m> {
             Inst::StackSave { dst } => self.produce(*dst, u128::from(self.stack_pointer)),
             Inst::ReturnAddress { dst, level } => self.produce(*dst, u128::from(self.return_address(*level))),
             Inst::StackRestore { pointer } => self.stack_restore(self.read_word(pointer))?,
-            Inst::Call { callee, args, .. } => self.call(*callee, args)?,
-            Inst::CallIndirect { signature, target, args, .. } => {
-                let callee = self.module.function_at(self.read_word(target));
-                let callee = callee.filter(|&f| self.function(f).has_signature(signature)).ok_or(Fault::BadIndirect)?;
+            Inst::Call { .. } | Inst::CallIndirect { .. } => {
+                let (callee, args) = self.call_target(inst)?.expect("call instruction");
+                let function = self.function(callee);
+                if let Some(primitive) = function.bind_primitive(args, dst) {
+                    return match primitive {
+                        BoundPrimitive::Instruction(inst) => self.execute_inst(&inst, dst, context),
+                        BoundPrimitive::Stop(term) => self.execute_terminator(&term),
+                    };
+                }
                 self.call(callee, args)?;
             }
             Inst::Setjmp { dst, buffer } => self.setjmp(*dst, self.read_word(buffer))?,
@@ -66,14 +71,18 @@ impl<'m> Executor<'m> {
                 self.advance();
             }
             _ if self.in_region => return Err(Fault::QuantumInRegion.into()),
-            Inst::Qalloc { dst, width } => self.qalloc(*dst, *width, false, context)?,
-            Inst::QallocBy { dst, width } => {
+            Inst::Qalloc { dst, width } => self.qalloc(Some(*dst), *width, false, context)?,
+            Inst::QallocBy { width, .. } => {
                 let width = u32::try_from(self.read_word(width)).ok().and_then(Qubits::new).ok_or(Fault::BadWidth)?;
-                self.qalloc(*dst, width, true, context)?;
+                self.qalloc(dst, width, true, context)?;
             }
-            Inst::Qwidth { dst, register } => {
+            Inst::Qwidth { register, .. } => {
                 let (_, qubits) = self.register_of(self.handle_of(register))?;
-                self.produce(*dst, u128::from(qubits.count()));
+                if let Some(dst) = dst {
+                    self.write_slot(dst, u128::from(qubits.count()));
+                }
+                self.record(Undo::Slot);
+                self.advance();
             }
             Inst::Qfree { register } => {
                 let handle = self.handle_of(register);
@@ -124,7 +133,7 @@ impl<'m> Executor<'m> {
                 self.record(Undo::Measure);
                 self.advance();
             }
-            Inst::MeasureSlice { dst, register, low, bits } => {
+            Inst::MeasureSlice { register, low, bits, .. } => {
                 let (id, qubits) = self.register_of(self.handle_of(register))?;
                 let (low, bits) = (self.read_word(low), self.read_word(bits));
                 // The bound is a mathematical integer: `low + bits` does not wrap.
@@ -136,7 +145,9 @@ impl<'m> Executor<'m> {
                 let first = wire(id, low as u32);
                 let slice = first..first + bits;
                 let words = self.device_measure(std::slice::from_ref(&slice), context)?;
-                self.write_slot(*dst, u128::from(words[0]));
+                if let Some(dst) = dst {
+                    self.write_slot(dst, u128::from(words[0]));
+                }
                 self.record(Undo::Measure);
                 self.advance();
             }
@@ -168,7 +179,7 @@ impl<'m> Executor<'m> {
         Ok(())
     }
 
-    fn execute_terminator(&mut self, term: &'m Terminator) -> Result<(), Halt> {
+    fn execute_terminator(&mut self, term: &Terminator) -> Result<(), Halt> {
         match term {
             Terminator::Jump(target) => self.jump(target),
             Terminator::Branch { cond, if_true, if_false } => {
@@ -388,7 +399,7 @@ impl<'m> Executor<'m> {
     }
 
     /// `dst = load width address`. A byte that holds qubits faults (`cells.rs`).
-    fn load(&mut self, dst: Slot, width: Width, address: &'m Operand) -> Result<(), Fault> {
+    fn load(&mut self, dst: Slot, width: Width, address: &Operand) -> Result<(), Fault> {
         let range = self.memory_range(self.read_word(address), width)?;
         self.check_no_cells(range.clone())?;
         self.produce(dst, self.read_bytes(range) & width.mask());
@@ -434,8 +445,21 @@ impl<'m> Executor<'m> {
         Ok(())
     }
 
+    /// Resolves direct and indirect calls to their typed address entry.
+    pub(crate) fn call_target<'a>(&self, inst: &'a Inst) -> Result<Option<(FuncId, &'a [Operand])>, Fault> {
+        if let Inst::Call { callee, args, .. } = inst {
+            Ok(Some((*callee, args)))
+        } else if let Inst::CallIndirect { signature, target, args, .. } = inst {
+            let callee = self.module.function_at(self.read_word(target));
+            let callee = callee.filter(|&id| self.function(id).has_signature(signature)).ok_or(Fault::BadIndirect)?;
+            Ok(Some((callee, args)))
+        } else {
+            Ok(None)
+        }
+    }
+
     /// Calls `callee` with the values of `args`.
-    fn call(&mut self, callee: FuncId, args: &'m [Operand]) -> Result<(), Fault> {
+    fn call(&mut self, callee: FuncId, args: &[Operand]) -> Result<(), Fault> {
         let mut values = std::mem::take(&mut self.scratch);
         values.clear();
         values.extend(args.iter().map(|arg| self.read(arg)));
@@ -476,7 +500,7 @@ impl<'m> Executor<'m> {
     }
 
     /// Moves to `target`, assigning all its parameters at once from the arguments' current values.
-    fn jump(&mut self, target: &'m Target) {
+    fn jump(&mut self, target: &Target) {
         let mut values = std::mem::take(&mut self.scratch);
         values.clear();
         values.extend(target.args.iter().map(|arg| self.read(arg)));
@@ -583,7 +607,7 @@ impl<'m> Executor<'m> {
     /// value of the register, the handle above its head column (`qalloc N`).
     fn qalloc(
         &mut self,
-        dst: Slot,
+        dst: Option<Slot>,
         width: Qubits,
         by_value: bool,
         context: &mut DeviceContext<'_>,
@@ -591,7 +615,9 @@ impl<'m> Executor<'m> {
         self.handles.admit()?;
         let register = self.allocate_register(width, context)?;
         let handle = self.handles.insert(Entry { register, qubits: width });
-        self.write_slot(dst, if by_value { u128::from(handle) } else { handles::register_value(handle, register) });
+        if let Some(dst) = dst {
+            self.write_slot(dst, if by_value { u128::from(handle) } else { handles::register_value(handle, register) });
+        }
         self.record(Undo::Qalloc);
         self.advance();
         Ok(())
