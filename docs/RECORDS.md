@@ -6,6 +6,125 @@ A record says what was run when it was run; read the commit it names before rely
 
 # Part one: measurement and testing records
 
+## The stop of 2026-11-29: the branches left, their checks and findings
+
+The maintainer stopped the run of 27 to 29 November at 13:41 UTC: no new work, land what is left with its review and
+the four checks, then one documents commit. Every job brought its work to a clean point, pushed its `wip/` branch
+and ended. One step landed after the stop, the runtime's flag bits (`20506bba`, `4fb745f7`), re-checked before
+landing. The rest stays on the branches below, none landed. "Checks" are the four checks unless named; counts are
+passed/failed/ignored.
+
+**SQLite in gates.**
+- `wip/o19-sqlg1` `0c03b612`, step 1 of the design note: copies made where execution reaches them when planning
+  would cost more. The planner's count is the flat copy size, a memoised sum over the call graph; the activation
+  route's count is at most `I`·`B` frames with a replay over `I` definite inputs, and the sum over ticks of `d`^t
+  past eight input qubits; the smaller wins, and `COPY_WORK_LIMIT` is gone. The proofs' allowance is the copy plan's
+  cells summed over every call site. A direct recursion has an unbounded planner count, so it takes the activation
+  route and is refused only when reached. Checks on `7abc5c26`: `cargo test` 930/0/17, `front/test.sh` 606/0/64;
+  2,456 emitter rows (and six new), 45 OR, 8 C and 18 milestone rows equal the base; emitter-suite time unchanged
+  (median 113.2 s base, 112.4 s step). Review round 1, DO NOT MERGE: F1 blocker (global slot numbers wrap past 32
+  bits across many large copies), F2 (an empty success condition still dispatches), F3 (the last tick's indirect
+  copies exceed the bound), F4 (a saturated count ties a finite one), F5 (the eight-wire cutoff selects the routing
+  formula, and neither formula is the specified bound on total frames), F6 (proof credit for signature matches never
+  called), F7 (pins that do not check the budget fault), F8 (no SQLite count test; at `-O0` the first apply compiled
+  on the activation route with 3,031 ticks and the run reached its 2,700 s limit), F9 minor (direct recursion at
+  `B` = 0 now a budget fault where the accepted table keeps the refusal). Fixes for F1 to F4, F6 and F7 are written
+  with a regression test each and do not build yet (two type errors); they are kept outside the tree. Next: build
+  them, the emitter suite and every count table (the F6 rule must keep the "multiple indirect targets" row at 80
+  operations and 20 Toffolis), the four checks, a fix commit after `0c03b612`; F5 and F9 to the advisor; F8 needs a
+  heavy test in `front/tests`.
+- `wip/o19-sqlscale` `aead0007` (on step 1, before the audit's fixes): `crates/emit/tests/sqlite_scale.rs`, the
+  pinned SQLite 3.54.1 at clang `-O0`, each apply's budget measured directly, gates counted with fault-free
+  measurement bits. 16 rows: `B` = 5,718 over six applies, 7,383,678 Toffolis per oracle, peak 1,223,561 qubits,
+  330.9 s of gate compilation in a debug build. 64 rows: `B` = 5,788 over 12 applies, counting interrupted. 512:
+  not run. Next: the release-build run, the four checks, and the rows again on the reviewed step 1.
+
+**Numeric limits** (the maintainer's rule of 2026-11-29). The inventory at `41b8a492` found in the tools 22
+definitions, 7 derived values and 27 bare limits (5 refuse, 2 more in part, 11 fall back with a worse count, 8 fault
+or stop, 3 change nothing; 4 leave with the old layer); a second reading added the front's 64-bit cap on computed
+constants (M1), and a third search the linker's 16-round retry and the CLI's 64-bit entry-argument ceiling. In the
+tests: 143 tolerance lines, mostly bare; 66 whole-run step budgets, mostly bare guards; 7 configuration caps (3
+derived); 4 address-space caps; 3 timeouts; 65 coverage counts (not limits, the advisor's decision).
+- `wip/o19-consts` `5632814c`: `docs/CONSTANTS.md` (40 definitions, 16 derived, 39 bare, each bare row with its
+  route) and two checks in `scripts/checks.py`: every named numeric constant of the tools' sources has a row, and
+  the bare rows only shrink against the merge base. `cargo test` 915/0/17, `scripts/checks.py` and its 40 tests pass;
+  clippy, fmt and `front/test.sh` not run on the tip. Three review rounds; the third, MERGE AFTER FIXES: S1 two
+  constants of one name in one file share a row; S2 whitespace inside quoted values is collapsed, so a changed
+  Python limit passes and an accurate Rust row fails; S3 a comment opener inside a C++ string hides the constants
+  after it; S4 arithmetic type aliases, string sizes and Python assignments under a module-level condition are
+  skipped silently; S5 a reviewer's row for a computed constant is rejected; S6 a bitwise OR in a bare initializer
+  splits the row; S7 a `const` integer return type reads as a missing constant. The round limit is reached, so the
+  next step is a new one with these fixes and its review.
+- `wip/o19-limtools` `af45f464..7ae82ea9`: M1 (a computed constant at its own width up to 128 bits); B13 (the
+  simulator's qubit counts in 64 bits); B12 (`--memory-allowance`, the configuration limit from the columns stored,
+  by default the least of the address-space limit, the cgroup's memory limit and the host's memory); B16 (the
+  argument area computed at link unless `--argument-bytes`); B21 to B27 (the stand-in's state, blocks and stacks
+  sized by the host or cited). 17 of 28 bare rows left by its count. Checks on `7abc5c26`: `cargo test` 924/0/17,
+  `front/test.sh` 607/0/64, all three clippy runs and fmt; `rt/musl/test.py` not run. Review (unfinished): R1 an
+  allocation can grow a stored configuration past the allowance and still write an OpenQASM trace (a 96-byte
+  allowance, 1,024 qubits, status 0); R2 the stand-in's first allocation uses the caller's `strtok` state (the next
+  token is lost); a 32-bit column identifier is left in the register and wire paths. M1, B13 and B16 passed source
+  review. Next: both fixes with tests, the musl suite, a full review.
+- `wip/o19-limemit` `a20947a5`, work in progress, checks not run: B9's seventeen charge weights replaced by cell
+  counts under one unit written in `docs/DESIGN.md` ("one cell visited or one gate emitted"); B10's gate bound by
+  the construction's own count (equal to the emitted gates on 45 plans); B5 and B7 derived from the allowances; B11
+  derived from the loop's shape. B6 and B8 unchanged: measured, the saved-decision width analysis costs more than the
+  emission it would replace in most cases (5.7 to 6.4 times on the OR countdown, 23.5 at nine input qubits, 1.15 to
+  24 on a copied-call loop below `B` = 26, 1.5 to 128 on Collatz at small remaining budgets; 0.13 to 0.36 at long
+  ones), so "a proof spends at most the replaced emission" would make rows worse (HANDOFF question 11). Next: pin
+  the nine-qubit test against the base, the count tables, timing, the four checks.
+- `wip/o19-limemitb` `5efbb361` (on step 1), work in progress: B3 and B4 by packed address replay, an allowance of
+  two visits per compatible start in bounds, and selection over all private memory. 2,459 of 2,462 baseline rows
+  equal; three enumerate four uniform addresses with gates, Toffolis, scratch and peak unchanged. Next: the dispatch
+  interface shared with step 1, then the checks.
+- Test harnesses, each with default `cargo test` 915/0/17 and the tree guards passing, the rest unfinished:
+  `wip/o19-ttol` `947edbad` (75 bare tolerance rows in 39 test files derived from one support module; 68 deferred:
+  48 in files of the budget job, 6 of the caps job, 14 in frozen tests); `wip/o19-tbudget` `ec1707be` (whole-run
+  guards removed or derived, the measured mid-run cuts kept; `front/test.sh` stopped at 292/0/36); `wip/o19-tcaps`
+  `bc5fcb58` (configuration and address caps derived; its claims overlap the budget job's); `wip/o19-ttime`
+  `64493b52` (the two deadlines of `rt/musl/test-sigjmp.py` removed, the script being run by hand; `front/test.sh`
+  stopped at 358/0/43). Next for each: the remaining checks and its hand mutations, then a review.
+
+**The runtime.** `wip/o19-rtnext` `a45a4cf3`: step 2, rename onto an ancestor directory answered `ENOTEMPTY` as Linux
+does. Its own case leaves a directory behind, so a second run fails (the defect step 1's fix removed from its own
+test). Next: remove the directory at the case's start and end, two native runs in a row, the full checks and
+`rt/musl/test.py`.
+
+**Replacements for the old layer's removal.**
+- `wip/o19-port4` `bee99f75..d106d015`: the independent journal check replays an apply to a block; the in-place
+  updates and Grover over C predicates in handle form; the journal content of every handle-form program that
+  applies; `docs/HANDLES.md` 11.1 restates the nine shapes of the coherent class, each with its handle test, proved
+  under the claims' premises with claim 12 open. 308 old tests matched one by one: 75 with a handle equal, 233
+  without. Checks on `7abc5c26`: `cargo test` 916/0/17, `front/test.sh` 627/0/66. Review, MERGE AFTER FIXES: R1 of
+  the 233, 157 test an observable property (class P) and 76 the inference (class I); R2 the journal ports dropped
+  their workload counts and omit a Grover search; R3 the Grover test does not check which predicate is applied; R4
+  the independent lookup checker passes with no apply; R5 some claimed equals exercise other operations; R6 to R9
+  rows of section 11.1 claim more than the claims give (claim 12, the kickback phase, conditions at release, the
+  stored value); R10 an expected value computed by the code under test; R11 and R12 minor. Half the fix round is
+  written outside the tree. Next: the fix round, then the review's re-check.
+- `wip/o19-portp-a` `fb67e314` (61 class-P ports: 36 of coherence regressions, 25 of sealed operations) and
+  `wip/o19-portp-c` `bf16afd9` (32): drafts never run. `wip/o19-portp-b` is at `b981696a`: its 64 drafts are kept
+  outside the tree because they do not build yet. Next: build, run each against its old assertion, hand mutations,
+  the four checks.
+- `wip/o19-shapes` `6dd135ee` (on port4): the two forms without a handle equal, a held byte and an inferred control,
+  each paired with an explicit-apply program at `-O0` and `-O2`; the table of steps, Toffolis, scratch and peak is
+  not filled. Next: run it, then `docs/HANDLES.md` 11.2 and HANDOFF question 8.
+
+**Saved decisions over the private block.** Three prototypes on `7abc5c26`, kept outside the repository, take the
+handle-form Collatz from the step machine to saved decisions. All three reach, at `-O0` (`B` = 1,153) and `-O2` (`B` = 1,151),
+20,252 Toffolis, scratch 15,306 and peak 15,327, the old register form's counts, against 150,974 and 145,304
+Toffolis and peaks of 62,193 and 60,879 today; the first also its 127 saved decisions, 14,152 one-qubit and 36,875
+two-qubit gates and depth 7,001. The first carries the block's bytes between loop decisions as known memory and passed every
+distinct budget at both levels (250 per level, all 256 inputs against direct evaluation) and every count table
+(2,456 emitter, 45 OR, 8 C rows and the milestone checks). The second promotes the block's fields at definite
+addresses to registers; its tables were not checked. The third proves the bytes each fixed-charge route reads and
+writes; 2,527 rows, its budget sweep interrupted. Next: a reviewed emitter step from the first.
+
+**`wip/` branches whose work is on `main`.** `d17`, `device`, `docs`, `dropped`, `indirect`, `libcc`, `lint`,
+`mrows`, `o2step`, `port1` to `port3`, `refforms`, `rtdebts`, `sqlfront`, `translate`, `tstcif`, `tstd17`,
+`tsthermetic`, `tstmutants`, `tstruler` and `unitmark` (each `wip/o19-<name>`): every commit is on `main` by its
+patch or by its subject; kept as the stop ordered.
+
 ## Classified instructions sealed for LLVM's passes (2026-11-19)
 `docs/DESIGN.md`, "What LLVM's passes may not change". Measured on the commit that introduced it, on top of
 `83dea21`, against the front of `83dea21` (its front sources are those of `814b6bf`). Inputs `prep n column` of
@@ -1160,6 +1279,24 @@ following `BENNETT_FRONT` (fixed in `0e1b00d`).
 
 Each cheap to reverse and listed in `HANDOFF.md` for the maintainer to confirm or reverse; the newest first.
 
+- **2026-11-29, coverage counts are not limits.** Seeds, random-program counts, samples and repetitions in tests stay
+  named test parameters, outside the rule on numeric limits: exhaustive where the domain is small (the 256 inputs of
+  an 8-bit argument follow from its width), and a statistical test states its false-failure probability and derives
+  its counts from it. Reason: reaching one checks fewer cases and changes no result of the tools. Awaiting the
+  maintainer.
+- **2026-11-29, how the bare limits are replaced.** In order: refusals, then fallbacks that change a count, then
+  tests. Copy planning: the size of the flat copy is computed before any copy, by a memoised sum over the call graph
+  in arithmetic that cannot wrap; a run of at most `B` steps enters at most `B` calls, so the activation route never
+  needs more than `B` frames per input; the smaller count wins, with no host-memory stop as the answer. A proof
+  prefers an a-priori lower bound of the emission it replaces and says where it must emit and count instead. The
+  choice over declared memory replaces the address refusal. One unit of emitter work is one cell visited or one gate
+  emitted, written once in `docs/DESIGN.md`; the charge weights and the unchecked gate bound give way to the
+  constructions' own counts. A test that pins a construction states the `B` it holds for, and every changed row is
+  reported. The device's memory size (B14, B15) is the maintainer's. Reason: each replacement must be a count the
+  program or a specification gives.
+- **2026-11-29, the removal waits** on the Collatz count in handle form (saved decisions over the private block) and
+  on every unported old test being ported or matched test by test, with the restated class reviewed. Reason: the
+  removal must not lose a measured row or a tested property.
 - **2026-11-29, removing the old layer.** Replacements first, then one commit, landed on the advisor's order only.
   Every device instruction form stays; `crates/emit/tests/fixtures/shor_powmod_15.bn` stays as a frozen fixture;
   the coherent class is restated shape by shape in handle form and does not shrink without the maintainer; ordinary
@@ -1208,6 +1345,29 @@ Each cheap to reverse and listed in `HANDOFF.md` for the maintainer to confirm o
   calls a primitive is trusted as clang trusts it; claims on primitives and their direct calls are checked and those
   on calls through pointers removed. Reason: a rule over such functions would make the front ask what a function
   does, the question the handle design never asks; a false claim is undefined in GNU C natively too.
+
+## Question 2 in full, as of 2026-11-29
+
+HANDOFF question 2, "Rebuild the emitter's proofs to start on demand?", as it stood before the stop's
+documents commit shortened it:
+
+Proofs would start from a consumer that is reached (call planning, successor choice, loops, byte merges), with one
+scheduler, one copy ledger reserved before a child request and an allowance per consumer. It would close the quadratic
+literal-indirect summaries, calls behind false conditions, the discarded call's allowance refusal and guarded-write
+folding across disjoint bytes; not the copy limit, the saved-decision limit, general in-place updates or full
+ordinary-candidate emission. Size: about 1,500 to 2,500 changed lines in 18 files, migrated with `main` as a
+comparator. A prototype of the call-planning part: 122 replay tests pass, 1,132 of 1,133 rows of proof-work counters
+improve and none gets worse; literal-indirect lookups at 64, 256 and 1,024 sites fall from 2,144, 33,152 and 525,824
+to 64, 256 and 1,024; median compile time 958 → 904 ms on a loaded host. The prototype of the control and loop part
+did not finish. The advisor's view: not before milestone 1, which is now reached. It matters for SQLite in gates,
+whose interpreter copy exceeds the copy limit this rebuild keeps. The design for SQLite in gates needs no rebuild for
+its first three steps (copies made where execution reaches them, replay-proved address sets outside declared data, the
+first count); its later step that does is the one with entry facts over all ordinary memory and indirect targets by
+value (13, 6 and 65 candidates at the pager, cache and B-tree sites become one each). On SQLite's route two of the
+rebuild's rules fail, the whole-frame reservation taken independently of the budget and the refusal of recursion even
+at `B` = 0, since the limit is crossed and a recursive call refused only where execution reaches them. So a rebuild
+would charge the cells execution reaches and start its ledger at that first step's copy on reach: one copy planner,
+not two.
 
 ## The HANDOFF of 2026-11-28 (through `6e608d2`), moved whole on 2026-11-29
 
