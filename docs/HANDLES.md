@@ -1059,7 +1059,7 @@ fault register can remove interference between inputs that fault and inputs that
 | 2 | `^=` when the expression does not read the target | An `apply`: the *out* fields are XORed with `G` of the *in* fields, whose qubits are disjoint from them (6.2, check 6) | proved: claims 7(a), 7(b), 9(b) | `handles_superposed.rs` (every row, amplitude by amplitude, against native builds); `crates/exec/tests/apply_block.rs::the_state_after_it_is_that_of_the_earlier_apply` |
 | 3 | In-place bijections listed in `docs/MARKERS.md` | A bijection `f` and its inverse `g`, both plain C: a fresh register `n` gets `n ^= f(x)`, then `x ^= g(n)`, then `bq_free(x)` | proved: claim 7(a) twice, argument below | `handles_inplace.rs`: the fourteen updates of the marker form and a 16-bit byte swap, at `-O0` and `-O2` |
 | 4 | A computation run and then reversed with everything it read unchanged | Two applies of one `G` with the same *in* and *out* fields, and between them only operations that act on neither (they may be controlled by the *out* qubits) | proved: claim 7(a), argument below | `handles_applied.rs::kickback_computes_and_uncomputes_with_two_applies`; `::a_gate_loop_with_a_carried_value_is_a_table_or_a_recomputed_decision_under_a_control_scope` |
-| 5 | A store at a definite address whose old value is known or can be recomputed | Any store inside an applied function, at any address and whatever the old value: it is made on the block's private copy, and the run is undone for every input (6.3) | proved: claims 7(b), 9(b); wider than the marker shape | `handles_applied.rs::apply_restores_an_existing_heap_object_file_and_shared_offset`, `::recursion_jumps_nested_loops_and_faults_inside_an_apply_match_native_for_each_value`; `handles_superposed.rs` (C memory holds no qubits) |
+| 5 | A store at a definite address whose old value is known or can be recomputed | An *out* field keeps the computed value in a register for later use. Stores inside the applied function run on private memory, with all writes undone for every input (6.3) | proved: claims 7(a), 7(b), 9(b) | `coherent_shapes.rs` (held byte, section 11.2); `handles_applied.rs::apply_restores_an_existing_heap_object_file_and_shared_offset`, `::recursion_jumps_nested_loops_and_faults_inside_an_apply_match_native_for_each_value` |
 | 6 | Gate loops under a qubit with an ordinary trip count | Gates, rotations and applies in an ordinary C loop between `bq_push(c, b)` and its `bq_pop` (8.4), or with `c` in each control list | proved: claim 8(d) under its conditions (every call succeeds, allocations pair within the scope), 8(a); was tested only | `handles_rule_r.rs::fixed_and_runtime_trip_counts`, `::applies_keep_their_order_with_respect_to_gates_and_stores`; `handles_conformance.rs::scalar_helpers_and_scopes_use_all_arguments`; the carried-value test of row 4 |
 | 7 | Updates inside loops under a qubit, with the old value known or recomputable | Loops inside an applied function that update its locals and private memory: `G` is one function of the input for the whole run, under one budget (section 7) | proved: claims 7(a), 7(b), 9(b); was tested only | `handles_superposed.rs` (the corpus's loops); `handles_collatz.rs::collatz_in_handle_form_agrees_with_direct_evaluation`; `handles_journal_content.rs` (the writing lookup) |
 | 8 | Applied calls with qubit-dependent arguments | `bq_apply` and the scalar forms of 8.3 with *in* fields in superposition | on the device proved: claims 7, 9(b), 9(c); agreement with the C function on its domain proved under P1, P2, P3, P6 (claim 5); was tested only | `handles_superposed.rs`, `handles_applied.rs`, `handles_shor_baseline.rs` (the amplitude after the oracle against direct evaluation) |
@@ -1091,6 +1091,29 @@ compute, use, uncompute of the textbook circuit (kickback is `C` a phase).
 
 **Tested-only shapes.** None of the nine is tested only in this interface, so the warning DESIGN asks for at a
 tested-only shape has no shape to warn at here, while claim 12 stays open.
+
+### 11.2 Two marker programs in handle form
+
+The paired programs in [marker C](../front/tests/c/coherent_shapes.c) and
+[handle C](../front/tests/handles/coherent_shapes.c) show how to write the computations in the two cases above.
+The checks of the paired programs and the resource counts are pending.
+
+- **Held byte.** The marker program prepares a qubit `q` with H then S and stores `2 + q` into the byte
+  `saved`. The byte holds qubits until the program measures it. The handle program applies the same addition
+  with `q` as the input field and an eight-qubit register as the output field, then measures the register.
+  Both return the packed pair of the byte value and `q`. The two configurations `(q, saved) = (0, 2), (1, 3)`
+  have amplitudes `1/√2` and `i/√2`.
+- **Inferred control.** The marker program writes `if (a && b) bennett_x(&target)`. The handle program names an
+  applied function that computes `a & b` and XORs it into `target`. The targets start at zero. With H then S on
+  `a` and H on `b`, each of the four inputs has magnitude `1/2`, with phase `i` where `a = 1`. Both
+  return the packed values of the inputs and the target.
+
+The held byte can be represented by a register because the device's memory-qubit operations expand into register
+operations and ordinary code (DESIGN, "Qubits in memory"). Ordinary code can keep the address-to-handle association
+and write the byte after an explicit measurement if later code reads it. The inferred computations can be written
+as ordinary functions passed to `apply`, with explicit controls or computed values for the gates that use them.
+Together with section 11.1, these are restatements of the computations in the coherent class under its stated
+premises.
 
 ## 12. What is not claimed
 

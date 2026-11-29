@@ -215,9 +215,12 @@ a block"); the C library steps landed with one tooling defect open, fixed since 
 7. **Strict mode at a faulting handle `apply`.** The register form stops the run in strict mode when it faults for
    some input; the block form never stops, it records the fault count and weight (`docs/DESIGN.md`, "`apply` to a
    block"). Should strict mode stop there too?
-8. **The coherent class during the removal.** Six of its nine shapes are marker-interface forms. They are being
-   restated in handle form with the status of `docs/HANDLES.md`, section 9; any shape with no handle equal will be
-   listed by name. May the class lose it?
+8. **The coherent class during the removal.** `docs/HANDLES.md` section 11.1 restates the nine computations for
+   handles under the claims' premises. Section 11.2 compares two marker programs with explicit applies. The first
+   stores `2 + q` coherently and measures the value from a byte in the marker program and from an output register
+   in the handle program. The second flips a target when both inputs are 1, with a predicate the marker compiler
+   infers and the handle program supplies as an applied function. The fixtures are in place to check the results
+   and amplitudes and measure the costs. Does this restatement satisfy the guarantee for the removal?
 
 ## Next steps
 
