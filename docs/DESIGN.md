@@ -97,7 +97,7 @@ A module is a list of functions, an initial memory image and a memory size.
   `apply` (else `RegionOperandTooWide`); a wider register is measured in slices of at most 64 qubits and
   applied to in parts copied into narrower registers with controlled X (`docs/SYNTAX.md`, "Registers are not
   integers"). Objects with more than 8
-  bytes holding qubits are not built: they are code under a qubit (HANDOFF, "STOP").
+  bytes holding qubits are not built: they are code under a qubit, which is frozen (`HANDOFF.md`, "State").
   There are no floating-point values: floating point arrives as library code.
 - **Functions** have typed parameters and at most one result. Bodies are basic blocks in SSA form with block
   parameters. Every name is resolved to a dense index when the module is loaded; nothing is looked up by name at
@@ -2352,7 +2352,7 @@ measurement, a return at which they may still hold qubits, or bytes not shown or
 access that touches them only in part, a
 position that is not constant outside code applied whole, more than 8 bytes of one object (planned
 with wider registers), an object the
-front cannot name, and a store into memory in code that also has gates (each listed in `HANDOFF.md`, "What is refused"). The
+front cannot name, and a store into memory in code that also has gates (each listed in the 2026-11-28 HANDOFF in `docs/RECORDS.md`, "What is refused"). The
 front assumes the bytes are ordinary where a span starts: if an earlier call left them holding qubits, the
 load of `v` faults as `qubit_memory_access`. The front refuses by name if an externally callable
 function's pointer arguments may alias bytes that hold qubits. The bytes the front
