@@ -1,5 +1,8 @@
 //! Phase-sensitive comparison of primitive and rewritten gates on the sparse simulator.
 
+#[path = "../../exec/tests/support/tolerance.rs"]
+mod tolerance;
+
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::ops::Range;
@@ -91,6 +94,10 @@ fn simulate(module: &ValidModule, input_width: u64) -> QuantumSnapshot {
     executor.snapshot().quantum
 }
 
+fn rounds(gate: Gate) -> bool {
+    matches!(gate, Gate::Rotate(..) | Gate::Fixed(FixedGate::H | FixedGate::T | FixedGate::Tdg))
+}
+
 fn preparation(width: u64, rng: &mut ChaCha8Rng) -> Vec<GateOp> {
     let mut gates = Vec::new();
     for target in 0..width {
@@ -141,9 +148,14 @@ fn every_gate_and_control_count_preserve_amplitudes_and_release_clean_scratch() 
 
                 let original = simulate_original(target + 1, &gates);
                 let lowered = rewritten.inner().simulate(target + 1);
+                // Lowering surrounds the original operations with exact controlled X gates.
+                let rounding_gates = 2 * gates.iter().filter(|op| rounds(op.kind)).count();
                 for (config, _) in original.amplitudes.iter().chain(&lowered.amplitudes) {
                     let distance = (original.amplitude(config) - lowered.amplitude(config)).norm();
-                    assert!(distance <= 1e-12, "{kind:?}, {target} controls, sample {sample}, {config:?}: {distance}");
+                    assert!(
+                        distance <= tolerance::amplitudes(rounding_gates),
+                        "{kind:?}, {target} controls, sample {sample}, {config:?}: {distance}"
+                    );
                 }
             }
         }
@@ -174,8 +186,8 @@ fn a_decoded_s_gate_preserves_the_quarter_turn_phase() {
     output.gate(GateOp { kind: Gate::Fixed(FixedGate::S), target: 0, controls: &[] }).expect("phase");
     let state = output.simulate(1);
     let phase = state.amplitude(&[1]);
-    assert!(phase.re.abs() < 1e-12);
-    assert!((phase.im - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-12);
+    assert_eq!(phase.re, 0.0);
+    assert_eq!(phase.im, std::f64::consts::FRAC_1_SQRT_2);
 }
 
 #[test]

@@ -1,5 +1,8 @@
 //! Independent partial-trace expectations, including the off-diagonal entries of reduced states.
 
+#[path = "support/tolerance.rs"]
+mod tolerance;
+
 mod common;
 
 use bennett_exec::{Options, Outcome, QuantumSnapshot};
@@ -23,11 +26,14 @@ fn reduced(state: &QuantumSnapshot, keep: &[usize]) -> Vec<Vec<C>> {
     rho
 }
 
-fn assert_density(actual: &[Vec<C>], expected: &[Vec<C>]) {
+fn assert_density(actual: &[Vec<C>], expected: &[Vec<C>], gates: usize, terms: usize) {
     assert_eq!(actual.len(), expected.len());
     for (row, (actual, expected)) in actual.iter().zip(expected).enumerate() {
         for (column, (actual, expected)) in actual.iter().zip(expected).enumerate() {
-            assert!((actual - expected).norm() < 1e-12, "rho[{row},{column}]: {actual} != {expected}");
+            assert!(
+                (actual - expected).norm() <= tolerance::probabilities(gates, terms),
+                "rho[{row},{column}]: {actual} != {expected}"
+            );
         }
     }
 }
@@ -61,10 +67,13 @@ fn bell_and_ghz_releases_trace_distinct_registers_in_every_order() {
                 expected[0][0] = C::new(0.5, 0.0);
                 let last = expected.len() - 1;
                 expected[last][last] = C::new(0.5, 0.0);
-                assert_density(&reduced(&e.snapshot().quantum, &keep), &expected);
+                assert_density(&reduced(&e.snapshot().quantum, &keep), &expected, 1, 1);
                 assert_eq!(e.stats().nonzero_releases, dropped.len() as u64);
                 assert_eq!(e.stats().leftover_qubits, dropped.len() as u32);
-                assert!((e.stats().nonzero_release_weight - dropped.len() as f64 / 2.0).abs() < 1e-12);
+                assert!(
+                    (e.stats().nonzero_release_weight - dropped.len() as f64 / 2.0).abs()
+                        <= dropped.len() as f64 * tolerance::probabilities(1, 1)
+                );
                 e.reverse().expect("reverse release");
                 assert_same_state(&e.snapshot(), &entry, "Bell/GHZ entry");
             }
@@ -83,13 +92,17 @@ fn partial_entanglement_preserves_complex_coherence_and_tiny_release_weights() {
         let coherence = (theta / 2.0).cos() / 2.0;
         let expected =
             vec![vec![C::new(0.5, 0.0), C::new(0.0, -coherence)], vec![C::new(0.0, coherence), C::new(0.5, 0.0)]];
-        assert_density(&reduced(&e.snapshot().quantum, &[0]), &expected);
+        assert_density(&reduced(&e.snapshot().quantum, &[0]), &expected, 2, 2);
         let weight = (theta / 2.0).sin().powi(2) / 2.0;
         assert_eq!(e.stats().nonzero_releases, u64::from(theta != 0.0));
         if weight == 0.0 {
             assert_eq!(e.stats().nonzero_release_weight, 0.0);
         } else {
-            assert!((e.stats().nonzero_release_weight / weight - 1.0).abs() < 1e-12, "theta {theta}");
+            assert!(
+                (e.stats().nonzero_release_weight - weight).abs()
+                    <= weight * (2.0 * tolerance::hadamard_preparation(1) + tolerance::operations(4)),
+                "theta {theta}"
+            );
         }
     }
 }
@@ -130,11 +143,16 @@ done:
         assert_density(
             &reduced(&e.snapshot().quantum, &[0]),
             &[vec![C::new(0.5, 0.0), C::new(coherence, 0.0)], vec![C::new(coherence, 0.0), C::new(0.5, 0.0)]],
+            1 + count as usize,
+            1 << count,
         );
         assert_eq!(e.stats().leftover_qubits, 2 * count as u32);
         assert_eq!(e.stats().nonzero_releases, count as u64);
         let weight = f64::from(count) * 0.35f64.sin().powi(2) / 2.0;
-        assert!((e.stats().nonzero_release_weight - weight).abs() < 1e-12);
+        assert!(
+            (e.stats().nonzero_release_weight - weight).abs()
+                <= f64::from(count) * tolerance::probabilities(1 + count as usize, 1 << count)
+        );
         for snapshot in predecessors.iter().rev() {
             assert!(e.step_back().expect("reverse step"));
             assert_same_state(&e.snapshot(), snapshot, "loop predecessor");
@@ -184,7 +202,7 @@ entry:
         let mut e = executor(&module, "main", &[], reversible());
         let entry = e.snapshot();
         assert_eq!(e.run(), Outcome::Returned(None));
-        assert_density(&reduced(&e.snapshot().quantum, &[0, 1]), &expected);
+        assert_density(&reduced(&e.snapshot().quantum, &[0, 1]), &expected, 2, 2);
         assert!(e.snapshot().quantum.amplitudes.iter().all(|(config, _)| config[3] == 0));
         e.reverse().expect("apply and release reverse");
         assert_same_state(&e.snapshot(), &entry, "apply-target entry");
@@ -264,7 +282,7 @@ entry:
         assert_eq!(config[1], config[0], "released environment remains correlated");
         assert_eq!(config[2], config[0], "fresh register is independently controlled");
         assert_eq!(config[3], 4, "the cell starts at the byte's value, independent of released qubits");
-        assert!((amplitude.re - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-12);
+        assert_eq!(*amplitude, C::new(std::f64::consts::FRAC_1_SQRT_2, 0.0));
     }
     assert_density(
         &reduced(&snapshot.quantum, &[0, 2]),
@@ -274,6 +292,8 @@ entry:
             vec![C::default(); 4],
             vec![C::default(), C::default(), C::default(), C::new(0.5, 0.0)],
         ],
+        1,
+        1,
     );
     e.reverse().expect("reverse promotion after release");
     assert_same_state(&e.snapshot(), &entry, "promotion entry");

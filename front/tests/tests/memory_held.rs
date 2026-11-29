@@ -1,5 +1,8 @@
 //! Memory written under a qubit (docs/DESIGN.md, "Memory written under a qubit") and the measurement a program
 //! writes to read it, `bennett_measure_bytes` (docs/MARKERS.md, "Measurement").
+#[path = "../../../crates/exec/tests/support/tolerance.rs"]
+mod tolerance;
+
 #[allow(dead_code, reason = "the native reference of the fallback oracle, not every entry point")]
 #[path = "fallback_support/native.rs"]
 mod native;
@@ -204,11 +207,14 @@ fn the_fallback_memory_fixtures_give_native_results_and_weights() {
                     let key = native::Image { bits, memory: image(&module, &text, &state, config, address) }.measured();
                     *weights.entry(key).or_default() += amplitude.norm_sqr();
                 }
-                weights.retain(|_, w| *w > 1e-14);
+                // The three-bit preparations apply at most four rounding gates (an Ry,
+                // two H gates and a T), and the native oracle evaluates the same preparations.
+                let gates = if preparation < 8 { 0 } else { 2 * 4 };
+                let bound = if gates == 0 { 0.0 } else { tolerance::probabilities(gates, 8) };
                 for key in expected.keys().chain(weights.keys()) {
                     let (e, a) = (expected.get(key).copied().unwrap_or(0.0), weights.get(key).copied().unwrap_or(0.0));
                     assert!(
-                        (e - a).abs() < 1e-9,
+                        (e - a).abs() <= bound,
                         "WRONG RESULT {context}: preparation {preparation}, {key}: {a}, not {e}"
                     );
                 }

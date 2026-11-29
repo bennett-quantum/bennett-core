@@ -1,3 +1,6 @@
+#[path = "../support/tolerance.rs"]
+mod tolerance;
+
 use bennett_exec::{Options, Outcome, ReverseError};
 use bennett_ir::Fault;
 use num_complex::Complex64 as C;
@@ -36,7 +39,10 @@ fn every_integer_width_measures_only_its_bits_at_unaligned_addresses() {
                     let column = state.quantum.cells.iter().find(|&&(a, _)| a == outside_address).expect("cell").1;
                     let outside = config[column] >> outside_bit & 1;
                     let expected = if outside == 0 { C::new(0.5f64.sqrt(), 0.0) } else { C::new(0.0, 0.5f64.sqrt()) };
-                    assert!((*amp - expected).norm() < 1e-12, "i{width}: {config:?}: {amp}");
+                    assert!(
+                        (*amp - expected).norm() <= tolerance::amplitudes(2) + tolerance::operations(5),
+                        "i{width}: {config:?}: {amp}"
+                    );
                 }
                 assert_eq!(e.reverse(), Err(ReverseError::PastMeasurement));
                 runs += 1;
@@ -94,7 +100,7 @@ fn address_measurements_fault_inside_regions() {
             executor(&module, "main", &[], Options { allow_region_faults: true, reversible: true, ..bounded() });
         let before = e.snapshot();
         assert_eq!(e.run(), Outcome::Returned(None));
-        assert!((e.snapshot().quantum.amplitude(&[1, 9]).re - 1.0).abs() < 1e-12);
+        assert_eq!(e.snapshot().quantum.amplitude(&[1, 9]), C::ONE);
         e.reverse().expect("fault was before measurement");
         crate::common::assert_same_state(&e.snapshot(), &before, "region measurement reverses");
     }

@@ -2,6 +2,9 @@
 //! that keep the old value"): accepted with a warning, the old value kept in a register released at once.
 //! For each definite value of x the variable then holds what C computes; amplitudes of different old values
 //! no longer interfere, so the check is on the weights of the measured values, from native C arithmetic.
+#[path = "../../../crates/exec/tests/support/tolerance.rs"]
+mod tolerance;
+
 use std::collections::BTreeMap;
 
 use bennett_front_tests::state_before_first_measurement;
@@ -34,7 +37,11 @@ fn check(name: &str, body: &str, f: impl Fn(u64) -> u64) {
         }
         assert_eq!(weights.keys().collect::<Vec<_>>(), expected.keys().collect::<Vec<_>>(), "{mode} {name}");
         for (value, weight) in &expected {
-            assert!((weights[value] - weight).abs() < 1e-12, "{mode} {name}: x = {value}: {}", weights[value]);
+            assert!(
+                (weights[value] - weight).abs() <= tolerance::probabilities(3, 8),
+                "{mode} {name}: x = {value}: {}",
+                weights[value]
+            );
         }
     }
 }

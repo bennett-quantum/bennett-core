@@ -3,6 +3,9 @@
 //! This is evidence, not proof: a native build is a second implementation of the same C, not a
 //! specification.
 
+#[path = "../../../crates/exec/tests/support/tolerance.rs"]
+mod tolerance;
+
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
@@ -15,9 +18,6 @@ use bennett_ir::{Fault, ValidModule};
 
 /// Every 8-bit input.
 const INPUTS: u64 = 256;
-
-/// How far an amplitude may be from 1/16 after eight Hadamards.
-const TOLERANCE: f64 = 1e-12;
 
 /// Seeds for whole coherent runs, which end by measuring one branch.
 const SEEDS: u64 = 4;
@@ -83,9 +83,6 @@ fn every_function_agrees_with_the_native_build_on_every_input() {
     assert_eq!(compared, names.len() as u64 * INPUTS - 2, "every input of every function but the two faults");
 }
 
-/// How far a fault's weight may be from its exact value after eight Hadamards.
-const WEIGHT_TOLERANCE: f64 = 1e-12;
-
 /// The inputs on which `name` faults.
 fn faulting_inputs(name: &str) -> usize {
     device_results()[name].iter().filter(|result| result.is_err()).count()
@@ -100,10 +97,16 @@ fn assert_region_fault(module: &ValidModule, name: &str, key: u64) -> Outcome {
         panic!("{name}({key}): {outcome:?}")
     };
     let expected = device_results()[name].iter().find_map(|result| result.err());
-    assert_eq!((Some(fault), faulting, configurations), (expected, faulting_inputs(name), INPUTS as usize), "{name}");
-    let weight = faulting_inputs(name) as f64 / INPUTS as f64;
+    let expected_faulting = faulting_inputs(name);
+    assert_eq!((Some(fault), faulting, configurations), (expected, expected_faulting, INPUTS as usize), "{name}");
+    let weight = expected_faulting as f64 / INPUTS as f64;
     assert_eq!(stats.region_faults, 1, "{name}");
-    assert!((stats.region_fault_weight - weight).abs() <= WEIGHT_TOLERANCE, "{name}: {}", stats.region_fault_weight);
+    assert!(
+        (stats.region_fault_weight - weight).abs()
+            <= tolerance::probabilities(INPUTS.ilog2() as usize, expected_faulting),
+        "{name}: {}",
+        stats.region_fault_weight
+    );
     outcome
 }
 
@@ -118,7 +121,10 @@ fn assert_every_branch_holds_x_and_f_of_x(module: &ValidModule, name: &str, key:
     let expected = &device_results()[name];
     let mut seen = vec![false; INPUTS as usize];
     for (config, amplitude) in &state.amplitudes {
-        assert!((amplitude.norm() - 1.0 / 16.0).abs() <= TOLERANCE, "{name}: amplitude {amplitude}");
+        assert!(
+            (amplitude.norm() - 1.0 / 16.0).abs() <= tolerance::hadamard_preparation(INPUTS.ilog2() as usize) / 16.0,
+            "{name}: amplitude {amplitude}"
+        );
         let x = (0..8).map(|i| (config[q] >> (8 * i) & 1) << i).sum::<u64>() ^ mask(key);
         assert_eq!(config[q] & !0x0101_0101_0101_0101, 0, "{name}: only bit 0 of each byte of q is set");
         seen[x as usize] = true;

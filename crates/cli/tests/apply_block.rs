@@ -5,6 +5,9 @@
 //! superposed input (`fixtures/apply-block-coherent.bn`) the OpenQASM file, replayed, gives the simulator's
 //! state, amplitude for amplitude, and its gates are the counter's.
 
+#[path = "../../exec/tests/support/tolerance.rs"]
+mod tolerance;
+
 use std::collections::BTreeMap;
 use std::process::Command;
 
@@ -117,6 +120,7 @@ struct Replay {
     registers: Vec<(String, usize)>,
     state: BTreeMap<u128, Complex64>,
     gates: [u64; 3],
+    rounding_gates: usize,
     peak: usize,
     depth: BTreeMap<usize, u64>,
 }
@@ -127,6 +131,7 @@ impl Replay {
             registers: Vec::new(),
             state: BTreeMap::from([(0, Complex64::new(1.0, 0.0))]),
             gates: [0; 3],
+            rounding_gates: 0,
             peak: 0,
             depth: BTreeMap::new(),
         };
@@ -196,6 +201,7 @@ impl Replay {
         assert_eq!(qubits.len(), controls + 1, "{line}");
         let (&target, controls) = qubits.split_last().expect("a target");
         self.gates[controls.len()] += 1;
+        self.rounding_gates += usize::from(matches!(name, "h" | "t"));
         let layer = 1 + qubits.iter().map(|qubit| self.depth.get(qubit).copied().unwrap_or(0)).max().expect("a qubit");
         self.depth.extend(qubits.iter().map(|&qubit| (qubit, layer)));
         let mask: u128 = controls.iter().map(|&qubit| 1u128 << qubit).sum();
@@ -221,7 +227,7 @@ impl Replay {
                 _ => panic!("a gate the replay does not know: {line}"),
             }
         }
-        next.retain(|_, amplitude| amplitude.norm() > 1e-12);
+        next.retain(|_, amplitude| *amplitude != Complex64::ZERO);
         self.state = next;
     }
 }
@@ -283,7 +289,13 @@ fn the_openqasm_file_replays_to_the_direct_evaluation() {
     assert_eq!(expected.len(), 4, "{expected:?}");
     let replay = Replay::run(&lines).expect("the writer's statements");
     assert_eq!(replay.registers.iter().map(|(_, width)| *width).take(3).collect::<Vec<_>>(), [2, 2, 5]);
-    assert!(largest_difference(&replay.state, &expected) < 1e-12, "{:?}\n{expected:?}", replay.state);
+    // The direct fixture prepares its two input qubits with two H gates and one T.
+    let rounding_gates = replay.rounding_gates + 3;
+    assert!(
+        largest_difference(&replay.state, &expected) <= tolerance::amplitudes(rounding_gates),
+        "{:?}\n{expected:?}",
+        replay.state
+    );
     assert_eq!(replay.gates, [8, 8, 2], "{file}");
 
     let counted = bennett(&["--device", "count", "--count-outcomes", "simulated", COHERENT]);

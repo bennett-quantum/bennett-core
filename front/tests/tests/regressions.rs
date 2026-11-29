@@ -1,6 +1,9 @@
 //! Miscompilations found by testing, each kept as a C program (`front/tests/c`) and checked against the
 //! natively compiled program where there is one, together with the rest of its class.
 
+#[path = "../../../crates/exec/tests/support/tolerance.rs"]
+mod tolerance;
+
 use std::process::Command;
 
 use bennett_exec::{Executor, Options, Outcome, RunError};
@@ -59,7 +62,11 @@ fn faults_of_a_compute_and_its_uncompute_do_not_cancel() {
         let stats = executor.stats();
         assert_eq!(stats.region_faults, 2, "seed {seed}: both applications faulted");
         assert_eq!(stats.nonzero_releases, 2, "seed {seed}: both fault registers released holding a code");
-        assert!((stats.nonzero_release_weight - 2.0).abs() < 1e-12, "seed {seed}: {}", stats.nonzero_release_weight);
+        assert!(
+            (stats.nonzero_release_weight - 2.0).abs() <= 2.0 * tolerance::probabilities(2, 2),
+            "seed {seed}: {}",
+            stats.nonzero_release_weight
+        );
     }
 
     // With budget enough the kickback works: q measures 1 on every run.
@@ -116,7 +123,10 @@ fn faults_inside_a_loop_are_kept_per_execution() {
             assert_eq!(stats.region_faults, 2 * n, "n = {n}: every execution faulted");
             assert_eq!(stats.nonzero_releases, 2 * n, "n = {n}: each released holding a code");
             let weight = stats.nonzero_release_weight;
-            assert!((weight - 2.0 * n as f64).abs() < 1e-12, "n = {n}, seed {seed}: {weight}");
+            assert!(
+                (weight - 2.0 * n as f64).abs() <= 2.0 * n as f64 * tolerance::probabilities(2 * n as usize, 2),
+                "n = {n}, seed {seed}: {weight}"
+            );
         }
     }
 }

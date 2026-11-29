@@ -1,6 +1,9 @@
 //! Gates under qubit control, written as ordinary C (`front/tests/c/controlled.c`): the state just before
 //! the first measurement, then the measurements; and how the gates are emitted.
 
+#[path = "../../../crates/exec/tests/support/tolerance.rs"]
+mod tolerance;
+
 use std::f64::consts::FRAC_1_SQRT_2;
 use std::sync::OnceLock;
 
@@ -13,7 +16,6 @@ use num_complex::Complex64;
 const SEEDS: u64 = 32;
 
 /// How far apart amplitudes may be after a handful of gates.
-const TOLERANCE: f64 = 1e-12;
 
 const CLANG_O2_FLAGS: &[&str] =
     &["-O2", "-fno-vectorize", "-fno-slp-vectorize", "-gline-tables-only", "-fno-discard-value-names"];
@@ -46,6 +48,14 @@ fn assert_state(
     args: &[u64],
     expected: &[(&[(&str, u64)], Complex64)],
 ) {
+    // Count the H and Ry gates in each fixture in controlled.c.
+    let rounding_gates = match name {
+        "toffoli" => 0,
+        "bell" | "ghz" | "anti" => 1,
+        "phase" | "rotation" | "block" => 2,
+        "computed" => 4,
+        _ => panic!("no preparation specified for {name}"),
+    };
     let actual = state(module, name, args);
     assert_eq!(actual.len(), expected.len(), "{context} @{name}{args:?}: {actual:?}");
     for (values, amplitude) in expected {
@@ -55,7 +65,10 @@ fn assert_state(
             })
         });
         let Some((_, a)) = found else { panic!("{context} @{name}{args:?}: no branch {values:?} in {actual:?}") };
-        assert!((a - amplitude).norm() <= TOLERANCE, "{context} @{name}{args:?}: {values:?} has {a}, not {amplitude}");
+        assert!(
+            (a - amplitude).norm() <= tolerance::amplitudes(rounding_gates),
+            "{context} @{name}{args:?}: {values:?} has {a}, not {amplitude}"
+        );
     }
 }
 

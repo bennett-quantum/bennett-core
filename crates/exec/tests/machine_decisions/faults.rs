@@ -1,3 +1,6 @@
+#[path = "../support/tolerance.rs"]
+mod tolerance;
+
 use bennett_exec::{Options, Outcome};
 use bennett_ir::Fault;
 
@@ -54,7 +57,7 @@ fn every_fault_xors_into_dirty_fault_registers() {
                 let start = e.snapshot();
                 assert_eq!(e.run(), Outcome::Returned(None), "{name} q{width} {dirty} ");
                 assert_eq!(e.snapshot().quantum.amplitudes.len(), 1);
-                assert!((e.snapshot().quantum.amplitude(&[dirty ^ code, 0, 2]).re - 1.0).abs() < 1e-12);
+                assert_eq!(e.snapshot().quantum.amplitude(&[dirty ^ code, 0, 2]), num_complex::Complex64::ONE);
                 e.reverse().expect("faulting regions reverse");
                 assert_same_state(&e.snapshot(), &start, "dirty fault register reverses");
                 cases += 1;
@@ -100,7 +103,10 @@ fn invalid_jumps_and_indirect_calls_give_distinct_codes_with_coherent_dirty_targ
                         let phase =
                             (low as f64) * std::f64::consts::FRAC_PI_2 - (bit4 as f64) * std::f64::consts::FRAC_PI_4;
                         let expected = num_complex::Complex64::from_polar(1.0 / 32.0f64.sqrt(), phase);
-                        assert!((quantum.amplitude(&[q, out, dirty ^ code]) - expected).norm() < 1e-12);
+                        assert!(
+                            (quantum.amplitude(&[q, out, dirty ^ code]) - expected).norm()
+                                <= tolerance::amplitudes(5 + 1)
+                        );
                     }
                 }
             }

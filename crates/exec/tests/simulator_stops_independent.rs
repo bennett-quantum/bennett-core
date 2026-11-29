@@ -1,5 +1,8 @@
 //! A simulator stop ends execution without writing any value into the device's state.
 
+#[path = "support/tolerance.rs"]
+mod tolerance;
+
 mod common;
 
 use bennett_exec::{Options, Outcome, RunError};
@@ -84,7 +87,7 @@ entry:
     actual.classical.outcome = None;
     assert_same_state(&actual, &before, "strict stop before XOR");
     assert_eq!(e.stats().region_faults, 1);
-    assert!((e.stats().region_fault_weight - 0.5).abs() < 1e-12);
+    assert!((e.stats().region_fault_weight - 0.5).abs() <= tolerance::probabilities(1, 1));
     assert!(e.tape().is_empty());
     e.reverse().expect("strict stop reverses");
     assert_same_state(&e.snapshot(), &entry, "strict entry");

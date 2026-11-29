@@ -1,5 +1,8 @@
 //! Fast tests of the actual experiment generator, with a memory-writing fixture
 //! instead of SQLite. Real SQLite comparisons are the opt-in experiment.
+#[path = "../../../crates/exec/tests/support/tolerance.rs"]
+mod tolerance;
+
 use bennett_exec::{Executor, Options, Outcome};
 use std::{
     io::Write,
@@ -48,11 +51,18 @@ entry:
     String::from_utf8(output.stdout).expect("device text")
 }
 
+// The generator's diffusion applies H twice to each row bit, and prepares and clears
+// the phase qubit with one H each.
+fn grover_hadamards(n: usize, iterations: usize) -> usize {
+    (2 * iterations + 1) * n.ilog2() as usize + 2
+}
+
 #[test]
 fn generated_sql_entries_preserve_memory_reverse_and_match_grover_amplitudes() {
     for n in [4, 8, 16, 32] {
         for q in [2, 4, 5, 6, 7] {
-            let text = generated(n, q, 2);
+            let iterations = 2;
+            let text = generated(n, q, iterations);
             let module = bennett_ir::load(&text).expect("generated entries validate");
             for name in ["scale_classical", "scale_zero", "scale_one", "scale_grover"] {
                 let entry = module.function_named(name).expect("entry");
@@ -64,6 +74,11 @@ fn generated_sql_entries_preserve_memory_reverse_and_match_grover_amplitudes() {
                 )
                 .expect("start");
                 let initial = exec.snapshot();
+                let gates = match name {
+                    "scale_grover" => grover_hadamards(n, iterations),
+                    "scale_classical" => 0,
+                    _ => n.ilog2() as usize,
+                };
                 if name == "scale_grover" {
                     loop {
                         let before = exec.snapshot();
@@ -82,7 +97,10 @@ fn generated_sql_entries_preserve_memory_reverse_and_match_grover_amplitudes() {
                                 };
                                 let got = before.quantum.amplitude(&[row as u64]);
                                 assert!(
-                                    (got.re - want).abs() < 1e-12 && got.im.abs() < 1e-12,
+                                    (got.re - want).abs()
+                                        <= tolerance::amplitudes(gates)
+                                            + tolerance::operations(3 * (2 * iterations + 1) + 3)
+                                        && got.im == 0.0,
                                     "N={n} q={q} row={row}: {got} != {want}"
                                 );
                             }
@@ -101,7 +119,10 @@ fn generated_sql_entries_preserve_memory_reverse_and_match_grover_amplitudes() {
                         for row in 0..n {
                             let out = u64::from(name == "scale_one");
                             let got = state.quantum.amplitude(&[row as u64, out, 0]);
-                            assert!((got.re - 1.0 / (n as f64).sqrt()).abs() < 1e-12);
+                            assert!(
+                                (got.re - 1.0 / (n as f64).sqrt()).abs()
+                                    <= tolerance::hadamard_preparation(gates) + tolerance::operations(2)
+                            );
                         }
                     }
                 }
@@ -109,7 +130,10 @@ fn generated_sql_entries_preserve_memory_reverse_and_match_grover_amplitudes() {
                 exec.reverse().expect("full reverse");
                 let restored = exec.snapshot();
                 assert_eq!(restored.classical, initial.classical);
-                assert!(restored.quantum.distance(&initial.quantum).expect("register table") < 1e-12);
+                assert!(
+                    restored.quantum.distance(&initial.quantum).expect("register table")
+                        <= tolerance::amplitudes(2 * gates)
+                );
             }
         }
     }
@@ -127,11 +151,17 @@ fn state_before(
     let options = Options { reversible: true, max_configurations: Some(2 * n), ..Options::default() };
     let mut exec = Executor::new(module, func, &[], options).expect("start");
     let initial = exec.snapshot();
+    let mut gates = 0;
     let state = loop {
         let state = exec.snapshot();
         let frame = state.classical.frames.last().expect("live frame");
-        if module.function(frame.func).block(frame.block).insts.get(frame.inst).is_some_and(&mut stop) {
+        let inst = module.function(frame.func).block(frame.block).insts.get(frame.inst);
+        if inst.is_some_and(&mut stop) {
             break state;
+        }
+        if matches!(inst, Some(bennett_ir::Inst::Gate { gate: bennett_ir::Gate::Fixed(bennett_ir::FixedGate::H), .. }))
+        {
+            gates += 1;
         }
         assert!(exec.step().is_none(), "{entry} stopped before the instruction");
     };
@@ -139,7 +169,7 @@ fn state_before(
     exec.reverse().expect("full reverse");
     let restored = exec.snapshot();
     assert_eq!(restored.classical, initial.classical);
-    assert!(restored.quantum.distance(&initial.quantum).expect("register table") < 1e-12);
+    assert!(restored.quantum.distance(&initial.quantum).expect("register table") <= tolerance::amplitudes(2 * gates));
     state
 }
 
@@ -176,7 +206,8 @@ fn an_absent_key_in_superposition_is_not_marked() {
         for out in [0, 1] {
             let want = if out == u64::from(marked(row)) { 1.0 / (n as f64).sqrt() } else { 0.0 };
             let got = state.quantum.amplitude(&[row as u64, out, 0]);
-            assert!((got.re - want).abs() < 1e-12 && got.im.abs() < 1e-12, "row={row} out={out}: {got} != {want}");
+            let bound = want * (tolerance::hadamard_preparation(n.ilog2() as usize) + tolerance::operations(2));
+            assert!((got.re - want).abs() <= bound && got.im == 0.0, "row={row} out={out}: {got} != {want}");
         }
     }
 
@@ -197,15 +228,20 @@ fn an_absent_key_in_superposition_is_not_marked() {
     }
     let theta = (1.0 / (n as f64).sqrt()).asin();
     let phase = (2 * k + 1) as f64 * theta;
+    // Each dense step sums n terms and subtracts their scaled mean. In the closed
+    // form, the phase scales the rounding from sqrt and asin by 2k + 1.
+    let dense_roundoff = tolerance::operations(2 + k * (n + 1));
+    let closed_roundoff = tolerance::operations(3 * (2 * k + 1) + 3);
     for (row, &a) in dense.iter().enumerate() {
         let closed = if marked(row) { phase.sin() } else { phase.cos() / ((n - 1) as f64).sqrt() };
-        assert!((a - closed).abs() < 1e-12, "dense row={row}: {a} != {closed}");
+        assert!((a - closed).abs() <= dense_roundoff + closed_roundoff, "dense row={row}: {a} != {closed}");
     }
     let state = state_before(&module, "scale_grover", n, |inst| matches!(inst, bennett_ir::Inst::Measure { .. }));
     assert_eq!(state.classical.memory[0], 91);
     for (row, &want) in dense.iter().enumerate() {
         let got = state.quantum.amplitude(&[row as u64]);
-        assert!((got.re - want).abs() < 1e-12 && got.im.abs() < 1e-12, "Grover row={row}: {got} != {want}");
+        let bound = tolerance::amplitudes(grover_hadamards(n, k)) + dense_roundoff;
+        assert!((got.re - want).abs() <= bound && got.im == 0.0, "Grover row={row}: {got} != {want}");
     }
 }
 

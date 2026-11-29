@@ -1,4 +1,7 @@
 //! Small, phase-sensitive checks of a literal reversible construction against the executor.
+#[path = "support/tolerance.rs"]
+mod tolerance;
+
 #[path = "compute_copy/boundaries.rs"]
 mod boundaries;
 mod common;
@@ -372,12 +375,14 @@ fn initial_vector() -> Vector<Basis> {
 
 fn assert_amplitudes(exact: &Vector<Basis>, actual: &QuantumSnapshot) {
     assert_eq!(actual.amplitudes.len(), exact.len());
+    // Six Hadamards on separate wires precede the exact permutation.
+    let bound = tolerance::hadamard_preparation(6) / 8.0;
     for (basis, amplitude) in exact {
         let actual = actual.amplitude(&[basis.argument, basis.out, basis.fault]);
         // Six H gates prepare magnitudes exactly 1/8 mathematically. The executor uses f64;
         // compare real and imaginary parts, without identifying states differing by a phase.
-        assert!((actual.re - amplitude.re as f64 / 8.0).abs() < 1e-14, "{basis:?}: {actual}");
-        assert!((actual.im - amplitude.im as f64 / 8.0).abs() < 1e-14, "{basis:?}: {actual}");
+        assert!((actual.re - amplitude.re as f64 / 8.0).abs() <= bound, "{basis:?}: {actual}");
+        assert!((actual.im - amplitude.im as f64 / 8.0).abs() <= bound, "{basis:?}: {actual}");
     }
 }
 

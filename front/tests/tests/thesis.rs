@@ -1,6 +1,9 @@
 //! The thesis, end to end: C with a few marker calls, through clang and bennett-front, run by the
 //! executor. Each program states its expectation in its own comment (`front/tests/c`).
 
+#[path = "../../../crates/exec/tests/support/tolerance.rs"]
+mod tolerance;
+
 use std::f64::consts::FRAC_1_SQRT_2;
 
 use bennett_exec::Outcome;
@@ -15,7 +18,6 @@ use num_complex::Complex64;
 const SEEDS: u64 = 64;
 
 /// How far apart amplitudes may be after a handful of gates.
-const TOLERANCE: f64 = 1e-12;
 
 /// The front end runs its own pipeline, so it must also accept code clang has already optimised (without
 /// vectorising, since the device program has no vector values).
@@ -86,7 +88,7 @@ fn a_kept_dependence_is_entangled_before_measurement() {
         assert_eq!(state.amplitudes.len(), 2, "{:?}", state.amplitudes);
         let half = Complex64::new(FRAC_1_SQRT_2, 0.0);
         for (config, amplitude) in &state.amplitudes {
-            assert!((amplitude - half).norm() <= TOLERANCE, "{config:?}: {amplitude}");
+            assert_eq!(*amplitude, half, "{config:?}");
             assert_eq!(config[fault], 0, "no fault");
             assert_eq!(config[y], if config[b] == 1 { 10 } else { 0 }, "{config:?}");
         }
@@ -128,7 +130,10 @@ fn without_the_uncomputation_the_release_is_reported_and_the_interference_is_gon
         for (seed, &(outcome, releases, weight)) in runs.iter().enumerate() {
             assert!(matches!(outcome, Outcome::Returned(Some(0 | 1))), "seed {seed}: {outcome:?}");
             assert_eq!(releases, 1, "seed {seed}");
-            assert!((weight - 0.5).abs() < TOLERANCE, "seed {seed}: {weight}");
+            assert!(
+                (weight - 0.5).abs() <= tolerance::probabilities(2, 1) + tolerance::operations(5),
+                "seed {seed}: {weight}"
+            );
         }
         let ones = runs.iter().filter(|(outcome, ..)| *outcome == Outcome::Returned(Some(1))).count();
         // 64 fair draws: both values occur (each missing has probability 2^-64).

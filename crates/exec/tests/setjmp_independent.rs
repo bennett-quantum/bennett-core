@@ -1,4 +1,7 @@
 //! Independent state and amplitude checks; a double apply alone could hide any wrong return mapping.
+#[path = "support/tolerance.rs"]
+mod tolerance;
+
 mod common;
 
 use bennett_exec::{Options, Outcome, RunError};
@@ -105,8 +108,12 @@ fn one_apply_has_the_expected_mapping_phase_and_private_memory_on_all_eight_bran
     assert_eq!(state.quantum.amplitudes.len(), 8);
     for x in 0..8 {
         let amplitude = state.quantum.amplitude(&[x, x + 17, 0]);
-        assert!((amplitude.re - 1.0 / 8.0_f64.sqrt()).abs() < 1e-12, "x={x}: {amplitude}");
-        assert!(amplitude.im.abs() < 1e-12);
+        assert!(
+            (amplitude.re - 1.0 / 8.0_f64.sqrt()).abs()
+                <= tolerance::hadamard_preparation(3) + tolerance::operations(2),
+            "x={x}: {amplitude}"
+        );
+        assert_eq!(amplitude.im, 0.0);
     }
     assert_eq!(&state.classical.memory[16..48], b"abcdefghijklmnopqrstuvwxyzABCDEF");
     assert_eq!(exec.stats().region_faults, 0);
@@ -158,6 +165,6 @@ entry:
     assert_eq!(outcome, Outcome::Returned(None));
     let quantum = exec.snapshot().quantum;
     let h = std::f64::consts::FRAC_1_SQRT_2;
-    assert!((quantum.amplitude(&[0, 42, 0]).re - h).abs() < 1e-12);
-    assert!((quantum.amplitude(&[1, 0, Fault::BadLongjmp.code()]).re - h).abs() < 1e-12);
+    assert_eq!(quantum.amplitude(&[0, 42, 0]), num_complex::Complex64::new(h, 0.0));
+    assert_eq!(quantum.amplitude(&[1, 0, Fault::BadLongjmp.code()]), num_complex::Complex64::new(h, 0.0));
 }

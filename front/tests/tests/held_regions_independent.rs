@@ -1,5 +1,8 @@
 //! Native and phase-sensitive checks of held objects written under qubit control.
 
+#[path = "../../../crates/exec/tests/support/tolerance.rs"]
+mod tolerance;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -98,10 +101,15 @@ fn check_complex<K: Ord + std::fmt::Debug>(
     actual: &BTreeMap<K, Complex64>,
     expected: &BTreeMap<K, Complex64>,
     mode: &str,
+    preparation: usize,
 ) {
     assert_eq!(actual.keys().collect::<Vec<_>>(), expected.keys().collect::<Vec<_>>(), "{mode}: basis values");
     for (key, value) in expected {
-        assert!((actual[key] - value).norm() < 1e-12, "{mode}, {key:?}: {} != {value}", actual[key]);
+        assert!(
+            (actual[key] - value).norm() <= tolerance::probabilities(preparation, 1 << preparation),
+            "{mode}, {key:?}: {} != {value}",
+            actual[key]
+        );
     }
 }
 
@@ -118,7 +126,7 @@ fn density(
             }
         }
     }
-    result.retain(|_, amp| amp.norm() > 1e-12);
+    result.retain(|_, amp| *amp != Complex64::ZERO);
     result
 }
 
@@ -260,7 +268,7 @@ uint64_t entry(unsigned prep, unsigned which) {
             let word = |basis: &[u64]| held_word(&state, basis, a, 1) | (basis[b] << 8);
             let kept = |i| i == q || i == b || state.quantum.cells.iter().any(|(_, column)| i == *column);
             let observed = density(&state, kept, |basis| [basis[q], word(basis)]);
-            check_complex(&observed, &expected, &format!("{mode}, kind {kind}"));
+            check_complex(&observed, &expected, &format!("{mode}, kind {kind}"), 2);
             let t = register_column(&module, &state, "t");
             let stable = (kind == 3).then(|| register_column(&module, &state, "stable"));
             if let Some(stable) = stable {
@@ -638,7 +646,7 @@ uint64_t entry(unsigned prep, unsigned unused) {
             let observed = density(&state, kept, |basis| {
                 [basis[q] | (basis[s] << 1) | (basis[r] << 2), held_word(&state, basis, a, 1) | (basis[b] << 8)]
             });
-            check_complex(&observed, &expected, &format!("{mode}, changed={changed}"));
+            check_complex(&observed, &expected, &format!("{mode}, changed={changed}"), 3);
         }
     }
 }

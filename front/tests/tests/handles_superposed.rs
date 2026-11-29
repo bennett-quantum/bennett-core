@@ -4,6 +4,9 @@
 //! `bennett-front` at `-O0` and `-O2`, run on the device's direct evaluation, and compared amplitude by
 //! amplitude against the natively compiled C over every input in the superposition.
 
+#[path = "../../../crates/exec/tests/support/tolerance.rs"]
+mod tolerance;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -16,7 +19,6 @@ use bennett_ir::{Fault, Inst, ValidModule};
 use num_complex::Complex64;
 
 const LEVELS: [(&str, &[&str]); 2] = [("O0", CLANG_FLAGS), ("O2", CLANG_O2_FLAGS)];
-const TOLERANCE: f64 = 1e-12;
 const CORPUS_INPUTS: u64 = 256;
 const CORPUS_KEYS: [u64; 2] = [0, 5];
 const CORPUS_SEEDS: u64 = 4;
@@ -177,14 +179,17 @@ fn live_state(snapshot: &Snapshot, expected_widths: &[u32], context: &str) -> Ve
     entries
 }
 
-/// Compares two lists of `(register_values, amplitude)` pairs entry by entry within `TOLERANCE`.
+/// Compares basis values exactly and amplitudes within preparation roundoff.
 fn assert_amplitudes(actual: &[(Vec<u64>, Complex64)], mut expected: Vec<(Vec<u64>, Complex64)>, context: &str) {
+    // Each H or Ry in these preparations doubles the support, and the later gates
+    // and applied functions are permutations or exact sign changes.
+    let bound = tolerance::amplitudes(expected.len().ilog2() as usize);
     expected.sort_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(actual.len(), expected.len(), "{context}: configuration count");
     for ((got_vals, got_amp), (want_vals, want_amp)) in actual.iter().zip(&expected) {
         assert_eq!(got_vals, want_vals, "{context}: register values");
         assert!(
-            (*got_amp - *want_amp).norm() <= TOLERANCE,
+            (*got_amp - *want_amp).norm() <= bound,
             "{context}: values {want_vals:?}: got amplitude {got_amp}, expected {want_amp}"
         );
     }

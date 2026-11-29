@@ -1,5 +1,8 @@
 //! Phase-sensitive swap-in checks against both the specified map and device programs.
 
+#[path = "../support/tolerance.rs"]
+mod tolerance;
+
 use bennett_exec::{Executor, Outcome};
 use bennett_ir::{Fault, ValidModule};
 use num_complex::Complex;
@@ -109,11 +112,13 @@ impl<'m> Comparison<'m> {
         let quantum = self.device.snapshot().quantum;
         assert_eq!(quantum.registers.len(), self.columns.len(), "{stage}");
         assert_eq!(quantum.amplitudes.len(), self.exact.len(), "{stage}");
+        // The support doubles at each preparation H. Later gates only permute amplitudes.
+        let bound = tolerance::hadamard_preparation(self.exact.len().ilog2() as usize) / self.denominator;
         for (config, actual) in quantum.amplitudes {
             let basis = self.columns.map(|column| config[column]);
             let expected = self.exact.get(&basis).unwrap_or_else(|| panic!("{stage}: unexpected {basis:?}"));
             let expected = scaled(*expected, self.denominator);
-            assert!((actual - expected).norm() < 1e-14, "{stage} at {basis:?}: {actual} != {expected}");
+            assert!((actual - expected).norm() <= bound, "{stage} at {basis:?}: {actual} != {expected}");
         }
     }
 
@@ -145,22 +150,30 @@ impl<'m> Comparison<'m> {
         // matrix entry directly, with matching values in every column outside the kept pair.
         let [argument, target, ..] = self.columns;
         let mut actual = [[Complex::<f64>::default(); 16]; 16];
+        let mut terms = [[0; 16]; 16];
         for (row, alpha) in &quantum.amplitudes {
             for (column, beta) in &quantum.amplitudes {
                 if (0..row.len()).all(|i| i == argument || i == target || row[i] == column[i]) {
                     let r = (4 * row[argument] + row[target]) as usize;
                     let c = (4 * column[argument] + column[target]) as usize;
                     actual[r][c] += alpha * beta.conj();
+                    terms[r][c] += 1;
                 }
             }
         }
+        let preparation = tolerance::hadamard_preparation(self.exact.len().ilog2() as usize);
+        let denominator = self.denominator * self.denominator;
         for (r, entries) in actual.iter().enumerate() {
             for (c, &actual) in entries.iter().enumerate() {
                 let index = ([(r / 4) as u64, (r % 4) as u64], [(c / 4) as u64, (c % 4) as u64]);
                 let coefficient = expected.get(&index).copied().unwrap_or_default();
                 assert_eq!(exact.get(&index).copied().unwrap_or_default(), coefficient, "reference rho{index:?}");
-                let expected = scaled(coefficient, self.denominator * self.denominator);
-                assert!((actual - expected).norm() < 1e-14, "executor rho{index:?}: {actual} != {expected}");
+                let expected = scaled(coefficient, denominator);
+                let samples: usize = terms[r][c];
+                // Each product has magnitude 1/denominator², even when the terms cancel exactly.
+                let scale = samples as f64 / denominator;
+                let bound = scale * (2.0 * preparation + tolerance::operations(3 + samples.saturating_sub(1)));
+                assert!((actual - expected).norm() <= bound, "executor rho{index:?}: {actual} != {expected}");
             }
         }
     }

@@ -7,6 +7,9 @@
 //! budgets change no result), the same output at both levels, and the right output, with every seed.
 //! The stand-in claims agreement with the device only for the class of applied functions its header
 //! comment states; every applied function of these programs is in it. Its step counts are its own.
+#[path = "../../../crates/exec/tests/support/tolerance.rs"]
+mod tolerance;
+
 use bennett_front_tests::{clang, out_dir, root};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -326,8 +329,8 @@ fn check_fourier(run: &Run, period: u64) {
         let close = |m: u64| {
             let want = fourier(bits, period, m);
             (0..size).all(|y| match table.get(&y) {
-                Some(p) => (p - want[y as usize]).abs() <= 1e-6,
-                None => want[y as usize] < 1e-6,
+                Some(p) => (p - want[y as usize]).abs() <= tolerance::printed_probability(),
+                None => want[y as usize] < tolerance::printed_probability(),
             })
         };
         assert!(close(size / period) || close(size.div_ceil(period)), "period {period}: {table:?}\n{run:?}");

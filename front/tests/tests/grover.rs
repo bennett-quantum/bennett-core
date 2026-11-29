@@ -2,6 +2,9 @@
 //! measurement against sin²((2k + 1)θ) for several iteration counts, the measured frequency of solutions
 //! over seeds, and the predicate in the device program as an applied ordinary function.
 
+#[path = "../../../crates/exec/tests/support/tolerance.rs"]
+mod tolerance;
+
 use std::process::Command;
 use std::sync::OnceLock;
 
@@ -13,9 +16,6 @@ use bennett_ir::{Inst, ValidModule};
 
 /// The search space: 8-bit values.
 const N: usize = 256;
-
-/// How far the probability may be from the formula: rounding after a few hundred gates.
-const TOLERANCE: f64 = 1e-9;
 
 /// Runs per measured frequency.
 const RUNS: u64 = 200;
@@ -68,6 +68,11 @@ fn success(solutions: usize, iterations: u64) -> f64 {
     ((2 * iterations + 1) as f64 * theta).sin().powi(2)
 }
 
+/// One initial H per input bit and two H per bit in every diffusion step.
+fn hadamards(iterations: u64) -> usize {
+    (2 * iterations as usize + 1) * N.ilog2() as usize
+}
+
 /// Checks the state before measurement after `iterations` iterations: every solution has amplitude
 /// sin((2k + 1)θ)/√M and every other value cos((2k + 1)θ)/√(N - M), and nothing else is left.
 fn check_state(module: &ValidModule, search: &str, solutions: &[bool], iterations: u64) -> f64 {
@@ -75,13 +80,18 @@ fn check_state(module: &ValidModule, search: &str, solutions: &[bool], iteration
     let angle = (2 * iterations + 1) as f64 * (m as f64 / N as f64).sqrt().asin();
     let (columns, state) = branches(module, search, &[iterations], MAX_CONFIGURATIONS);
     let (x, phase) = (column(&columns, "x"), column(&columns, "phase"));
+    let gates = hadamards(iterations);
+    // The closed form also rounds sqrt, asin, the phase multiplication, sin or cos,
+    // and the final scaling. Errors in theta are multiplied by 2k + 1.
+    let formula_roundoff = tolerance::operations(3 * (2 * iterations as usize + 1) + 3);
+    let amplitude_bound = tolerance::amplitudes(gates) + formula_roundoff;
     let mut probability = 0.0;
     for (values, amplitude) in &state {
         assert_eq!(values[phase], 0, "@{search}({iterations}): phase is left behind");
         let solution = solutions[values[x] as usize];
         let expected = if solution { angle.sin() / (m as f64).sqrt() } else { angle.cos() / ((N - m) as f64).sqrt() };
         assert!(
-            (amplitude.re - expected).abs() <= TOLERANCE && amplitude.im.abs() <= TOLERANCE,
+            (amplitude.re - expected).abs() <= amplitude_bound && amplitude.im == 0.0,
             "@{search}({iterations}): x = {} has {amplitude}, not {expected}",
             values[x]
         );
@@ -91,8 +101,14 @@ fn check_state(module: &ValidModule, search: &str, solutions: &[bool], iteration
     }
     // A value whose amplitude is 0 is not in the state; the ones that are carry all the probability.
     let total: f64 = state.iter().map(|(_, a)| a.norm_sqr()).sum();
-    assert!(state.len() <= N && (total - 1.0).abs() <= TOLERANCE, "@{search}({iterations}): {total}");
-    assert!((probability - success(m, iterations)).abs() <= TOLERANCE, "@{search}({iterations}): {probability}");
+    assert!(
+        state.len() <= N && (total - 1.0).abs() <= tolerance::probabilities(gates, N),
+        "@{search}({iterations}): {total}"
+    );
+    assert!(
+        (probability - success(m, iterations)).abs() <= tolerance::probabilities(gates, m) + 2.0 * formula_roundoff,
+        "@{search}({iterations}): {probability}"
+    );
     probability
 }
 
@@ -201,12 +217,19 @@ fn emitted_grover_matches_direct_evaluation_for_the_digit_sum_predicate() {
         applications += 1;
         Ok(compile_apply(input)?.block)
     };
+    let mut gates = 0;
     loop {
         let before = direct.snapshot();
         let frame = before.classical.frames.last().expect("active frame");
         let next = module.function(frame.func).block(frame.block).insts.get(frame.inst);
         if matches!(next, Some(Inst::Measure { .. })) {
-            assert!(before.quantum.distance(&emitted.snapshot().quantum).expect("same live registers") <= TOLERANCE);
+            assert!(
+                before.quantum.distance(&emitted.snapshot().quantum).expect("same live registers")
+                    <= tolerance::amplitudes(2 * gates)
+            );
+        }
+        if matches!(next, Some(Inst::Gate { gate: bennett_ir::Gate::Fixed(bennett_ir::FixedGate::H), .. })) {
+            gates += 1;
         }
         let expected = direct.step();
         assert_eq!(emitted.step_emitted(&mut compile), expected);
@@ -214,7 +237,10 @@ fn emitted_grover_matches_direct_evaluation_for_the_digit_sum_predicate() {
             let expected = direct.snapshot();
             let actual = emitted.snapshot();
             assert_eq!(expected.classical, actual.classical);
-            assert!(expected.quantum.distance(&actual.quantum).expect("same live registers") <= TOLERANCE);
+            assert!(
+                expected.quantum.distance(&actual.quantum).expect("same live registers")
+                    <= tolerance::amplitudes(2 * gates)
+            );
         }
         if let Some(outcome) = expected {
             assert!(matches!(outcome, Outcome::Returned(Some(_))), "{outcome:?}");

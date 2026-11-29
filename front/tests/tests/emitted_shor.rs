@@ -1,5 +1,8 @@
 //! Run period finding with a modular exponentiation compiled from C.
 
+#[path = "../../../crates/exec/tests/support/tolerance.rs"]
+mod tolerance;
+
 #[path = "../../../crates/emit/tests/support/shor/baseline.rs"]
 mod baseline;
 #[allow(dead_code)] // The shared runner also provides sampling and destination exhaustion.
@@ -25,7 +28,6 @@ const RESULT_BITS: u64 = 8;
 const FAULT_START: u64 = EXPONENT_BITS + RESULT_BITS;
 const INTERFACE: u64 = FAULT_START + Fault::CODE_WIDTH.bits() as u64;
 const SAMPLES: usize = 1 << EXPONENT_BITS;
-const TOLERANCE: f64 = 2e-14;
 // On an eight-bit input the longest visit to powmod has eight passes, each
 // taking at most eleven steps, plus the entry test, call, casts and returns.
 const BUDGET: u64 = 96;
@@ -151,7 +153,8 @@ fn exact_probabilities(residues: &[u64], modulus: u64) -> Vec<f64> {
 fn check_period_harness(
     module: ValidModule,
     callee: FuncId,
-    exact: &[f64],
+    residues: &[u64],
+    modulus: u64,
     oracles: [&GateBlock; 2],
 ) -> (f64, f64, [usize; 2]) {
     let main = entry(&module, "entry");
@@ -184,7 +187,8 @@ fn check_period_harness(
     let fault_column = register_column(fault);
     // Drive Fourier gates in device IR and leave the measurement written in C.
     let qft = fourier(exponent);
-    let measurement = apply + 1 + qft.len();
+    let fourier_gates = qft.len();
+    let measurement = apply + 1 + fourier_gates;
     instructions.splice(apply + 1..apply + 1, qft);
     let module = validate(module).expect("valid period finding harness");
     let options = bennett_front_tests::options(0);
@@ -205,7 +209,8 @@ fn check_period_harness(
     let actual = emitted.snapshot();
     assert_eq!(actual.classical, expected.classical);
     let amplitude_error = actual.quantum.distance(&expected.quantum).expect("same registers");
-    assert!(amplitude_error < TOLERANCE, "oracle amplitude error {amplitude_error:e}");
+    // The emitted modular exponentiation permutes the already prepared amplitudes.
+    assert_eq!(amplitude_error, 0.0, "oracle amplitude error {amplitude_error:e}");
     for _ in apply + 1..measurement {
         assert_eq!(emitted.step(), None);
     }
@@ -216,13 +221,39 @@ fn check_period_harness(
         let frequency = (assignment[exponent_column] as u8).reverse_bits();
         observed[usize::from(frequency)] += amplitude.norm_sqr();
     }
-    let error = observed.iter().zip(exact).map(|(actual, exact)| (actual - exact).abs()).fold(0.0, f64::max);
-    assert!(error < TOLERANCE, "period finding distribution error {error:e}");
+    let exact = exact_probabilities(residues, modulus);
+    let mut sizes = vec![0; modulus as usize];
+    for &residue in residues {
+        sizes[residue as usize] += 1;
+    }
+    let period = sizes.iter().filter(|&&size| size != 0).count();
+    let largest_group = sizes.into_iter().max().expect("residue groups");
+    // At a frequency, every residue group's amplitude is a sum of terms of
+    // magnitude 1/N. Their squared magnitudes sum to at most largest_group/N.
+    let weight_scale = largest_group as f64 / SAMPLES as f64;
+    // H uses real coefficients. The remaining Fourier gates are diagonal phases,
+    // with one complex multiplication (three rounded operations per component)
+    // and rounded coefficients. The direct sum rounds its angle, sin/cos, and
+    // up to largest_group additions. Both paths square and sum over the groups.
+    let simulator = tolerance::hadamard_preparation(EXPONENT_BITS as usize) + tolerance::operations(4 * fourier_gates);
+    // The rounded TAU and phase multiplication each contribute at most TAU·u
+    // to the angle. A unit phase changes by at most that angle error.
+    let phase_units = (2.0 * TAU + 2.0).ceil() as usize;
+    let reference = tolerance::operations(largest_group + phase_units);
+    let marginal = tolerance::operations(2 * (3 + period - 1));
+    let probability_bound = weight_scale * (2.0 * (simulator + reference) + marginal);
+    let error = observed.iter().zip(&exact).map(|(actual, exact)| (actual - exact).abs()).fold(0.0, f64::max);
+    assert!(error <= probability_bound, "period finding distribution error {error:e}");
     assert_eq!(emitted.step(), None);
     let measured = emitted.snapshot();
     let measured_value = measured.quantum.amplitudes[0].0[exponent_column];
     assert!(measured.quantum.amplitudes.iter().all(|(values, _)| values[exponent_column] == measured_value));
-    assert!(exact[usize::from((measured_value as u8).reverse_bits())] > TOLERANCE);
+    let frequency = usize::from((measured_value as u8).reverse_bits());
+    if SAMPLES.is_multiple_of(period) {
+        // For a full number of periods all off-peak Fourier sums cancel exactly.
+        assert!(frequency.is_multiple_of(SAMPLES / period), "impossible sample {frequency}");
+    }
+    assert!(exact[frequency] > probability_bound, "impossible sample {frequency}");
     let harness_peaks = oracles.map(|oracle| count::harness_peak(&module, main, callee, oracle));
     (amplitude_error, error, harness_peaks)
 }
@@ -309,7 +340,7 @@ fn c_shor_period_distribution_and_counts() {
             baseline_counts.toffoli
         );
         let (amplitude_error, distribution_error, [emitted_peak, hand_peak]) =
-            check_period_harness(module, callee, &exact_probabilities(&residues, modulus), [&emitted, &hand_built]);
+            check_period_harness(module, callee, &residues, modulus, [&emitted, &hand_built]);
         assert_eq!(hand_peak, harness_peak, "N={modulus}: hand-built harness peak");
         assert!(emitted_peak <= 2 * hand_peak, "N={modulus}: harness peak {emitted_peak} vs {hand_peak}");
         println!(

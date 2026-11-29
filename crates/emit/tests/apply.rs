@@ -1,5 +1,8 @@
 //! Definite-state and budget checks for emitted applied functions.
 
+#[path = "../../exec/tests/support/tolerance.rs"]
+mod tolerance;
+
 #[path = "support/bits.rs"]
 mod bits;
 #[path = "support/controlled_apply.rs"]
@@ -497,7 +500,8 @@ fn collatz_circuits_match_machine_meaning_after_each_apply() {
                 let after_reverse = emitted.snapshot();
                 assert_eq!(after_reverse.classical, initial.classical);
                 let distance = after_reverse.quantum.distance(&initial.quantum).expect("registers restored");
-                assert!(distance < 1e-15, "reversing Hadamards rounds by {distance:e}");
+                let roundoff = tolerance::hadamard_round_trip(width as usize);
+                assert!(distance <= roundoff, "reversing Hadamards rounds by {distance:e}");
             }
         }
     }
@@ -668,8 +672,8 @@ entry:
             assert_eq!(emitted.snapshot(), direct.snapshot());
             let expected = direct.stats();
             assert_eq!(expected.region_faults, count);
-            assert!((expected.region_fault_weight - total).abs() < 1e-12);
-            assert!((expected.region_fault_max_weight - maximum).abs() < 1e-12);
+            assert!((expected.region_fault_weight - total).abs() <= tolerance::probabilities(1, 3));
+            assert!((expected.region_fault_max_weight - maximum).abs() <= tolerance::probabilities(1, 2));
             let actual = emitted.stats();
             assert_eq!(actual.region_faults, expected.region_faults, "{mode:?}");
             assert_eq!(actual.region_fault_weight, expected.region_fault_weight, "{mode:?}");

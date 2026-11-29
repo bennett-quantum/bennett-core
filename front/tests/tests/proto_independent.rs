@@ -1,4 +1,7 @@
 //! Independent executed native oracles for the prototype-mismatch lowering.
+#[path = "../../../crates/exec/tests/support/tolerance.rs"]
+mod tolerance;
+
 use std::process::Command;
 
 use bennett_exec::Outcome;
@@ -114,7 +117,7 @@ fn mismatched_calls_preserve_native_values_and_amplitudes_under_qubit_control() 
                 assert_eq!(y, expected[q as usize], "{tag}: q={q}");
                 let wanted = if q & 1 == 0 { 0.3_f64.cos() } else { 0.3_f64.sin() } / 2.0;
                 assert!(
-                    (amplitude.re - wanted).abs() < 1e-12 && amplitude.im.abs() < 1e-12,
+                    (amplitude.re - wanted).abs() <= tolerance::amplitudes(3) && amplitude.im == 0.0,
                     "{tag}: q={q}: {amplitude}"
                 );
             }

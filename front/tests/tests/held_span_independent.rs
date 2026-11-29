@@ -1,5 +1,8 @@
 //! Independent checks of byte ownership, exchange at function exits, and overwrite coherence.
 
+#[path = "../../../crates/exec/tests/support/tolerance.rs"]
+mod tolerance;
+
 use std::collections::BTreeMap;
 use std::process::Command;
 
@@ -121,7 +124,7 @@ fn global_and_pointer_memops_reach_the_caller_with_native_bytes_and_exact_phases
             );
             for (key, amplitude) in observed {
                 assert!(
-                    (amplitude - expected[&key]).norm() < 1e-12,
+                    (amplitude - expected[&key]).norm() <= tolerance::amplitudes(1),
                     "{mode}, pointer {pointer}, {key:#x}: {amplitude}"
                 );
             }
@@ -217,7 +220,10 @@ unsigned entry(void) {{
                     _ => 0xa2,
                 };
                 assert_eq!(values[cell], byte, "{mode}, case {case}, q {q}, r {r}");
-                assert!((*amplitude - expected).norm() < 1e-12, "{mode}, case {case}, q {q}, r {r}: {amplitude}");
+                assert!(
+                    (*amplitude - expected).norm() <= tolerance::amplitudes(1 + usize::from(case == 2)),
+                    "{mode}, case {case}, q {q}, r {r}: {amplitude}"
+                );
                 assert!(seen.insert((q, r), byte).is_none());
             }
             assert_eq!(seen.len(), if case == 2 { 4 } else { 2 });
@@ -398,7 +404,7 @@ unsigned entry(void) {
         let (outcome, stats) = run_with_stats(&module, "entry", &[], 0);
         assert_eq!(outcome, Outcome::Returned(Some(3)), "{mode}");
         assert!(
-            probability_one < 1e-12 && stats.leftover_qubits == 0,
+            probability_one <= tolerance::amplitudes(2).powi(2) && stats.leftover_qubits == 0,
             "{mode}: after the final H: P(q=1)={probability_one:.12}, retained qubits={}",
             stats.leftover_qubits
         );
@@ -674,7 +680,7 @@ unsigned entry(void) {
         }
         assert_eq!(observed.keys().collect::<Vec<_>>(), expected.keys().collect::<Vec<_>>(), "{mode}");
         for (key, amplitude) in observed {
-            assert!((amplitude - expected[&key]).norm() < 1e-12, "{mode}, {key:?}: {amplitude}");
+            assert!((amplitude - expected[&key]).norm() <= tolerance::amplitudes(3), "{mode}, {key:?}: {amplitude}");
         }
         assert_eq!(run_with_stats(&module, "entry", &[], 0).1.leftover_qubits, 0, "{mode}");
     }

@@ -1,4 +1,7 @@
 //! Independent step arithmetic and state-vector checks for ordinary control and apply.
+#[path = "support/tolerance.rs"]
+mod tolerance;
+
 mod common;
 
 use bennett_exec::{Options, Outcome, ReverseError};
@@ -104,7 +107,7 @@ fn one_runtime_budget_covers_all_nested_loops_and_calls_and_preserves_complex_am
                             let config = [x, out, fault, reference];
                             let actual = state.quantum.amplitude(&config);
                             assert!(
-                                (actual - expected).norm() < 1e-12,
+                                (actual - expected).norm() <= tolerance::amplitudes(5 + 1),
                                 "B={budget}, {config:?}: {actual} != {expected}"
                             );
                         }
@@ -268,6 +271,6 @@ entry:
         assert_eq!(state.classical.memory[17], 165 ^ 128 ^ 4);
         assert_eq!(state.quantum.amplitudes.len(), 1);
         assert_eq!(state.quantum.amplitudes[0].0, [1, 0, 0]);
-        assert!((state.quantum.amplitudes[0].1 - Complex64::new(-1.0, 0.0)).norm() < 1e-12);
+        assert_eq!(state.quantum.amplitudes[0].1, Complex64::new(-1.0, 0.0));
     }
 }

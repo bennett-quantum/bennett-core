@@ -4,6 +4,9 @@
 //! counted) and how many the budget ended. Checked against each input run on its own as the entry of a run,
 //! whose step count the executor reports, and by replaying with the reported count as the budget.
 
+#[path = "support/tolerance.rs"]
+mod tolerance;
+
 mod common;
 
 use bennett_emit::{ApplyInput, ApplyMode, compile_apply_with};
@@ -271,7 +274,10 @@ fn the_report_says_what_the_simulator_dropped_before_the_apply() {
         let [report] = executor.apply_reports() else { panic!("{form}: one report") };
         assert_eq!((report.inputs, report.at_budget), (1, 0), "{form}: {report:?}");
         assert_eq!(report.dropped.configurations, 1, "{form}: {report:?}");
-        assert!((report.dropped.weight - tiny_weight).abs() <= tiny_weight * 1e-12, "{form}: {report:?}");
+        assert!(
+            (report.dropped.weight - tiny_weight).abs() <= tiny_weight * tolerance::operations(3),
+            "{form}: {report:?}"
+        );
         assert_eq!(report.dropped.underflowed, 0, "{form}: {report:?}");
         assert_eq!(executor.stats().dropped, report.dropped, "{form}: the run's count");
 

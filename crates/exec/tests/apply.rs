@@ -3,6 +3,9 @@
 //! is compared with evaluating the function directly. Each direct evaluation is also run reversibly and
 //! reversed, and the harness checks that the entry state is restored, on success and on fault alike.
 
+#[path = "support/tolerance.rs"]
+mod tolerance;
+
 mod common;
 
 use bennett_exec::{Options, Outcome, RunError};
@@ -327,9 +330,6 @@ entry:
 }
 "#;
 
-/// How far a weight may be from its exact value after two Hadamards.
-const WEIGHT_TOLERANCE: f64 = 1e-12;
-
 /// The simulator sees every branch: it counts each `apply` that faulted somewhere, with the weight of the
 /// faulting branches, even when the program's own fault register shows nothing.
 #[test]
@@ -340,8 +340,16 @@ fn region_faults_are_counted_with_their_weight_even_when_the_fault_register_canc
         assert_eq!(outcome, Outcome::Returned(Some(0)), "the shared fault register cancels (seed {seed})");
         let stats = executor.stats();
         assert_eq!(stats.region_faults, 2, "both executions faulted on one branch");
-        assert!((stats.region_fault_weight - 0.5).abs() <= WEIGHT_TOLERANCE, "{}", stats.region_fault_weight);
-        assert!((stats.region_fault_max_weight - 0.25).abs() <= WEIGHT_TOLERANCE, "{}", stats.region_fault_max_weight);
+        assert!(
+            (stats.region_fault_weight - 0.5).abs() <= tolerance::probabilities(2, 2),
+            "{}",
+            stats.region_fault_weight
+        );
+        assert!(
+            (stats.region_fault_max_weight - 0.25).abs() <= tolerance::probabilities(2, 2),
+            "{}",
+            stats.region_fault_max_weight
+        );
     }
 }
 
@@ -367,7 +375,11 @@ fn by_default_a_region_fault_stops_the_run_before_the_apply() {
     assert_eq!((&after.classical.frames, after.classical.steps), (&before.classical.frames, before.classical.steps));
     let stats = executor.stats();
     assert_eq!(stats.region_faults, 1);
-    assert!((stats.region_fault_weight - 0.25).abs() <= WEIGHT_TOLERANCE, "{}", stats.region_fault_weight);
+    assert!(
+        (stats.region_fault_weight - 0.25).abs() <= tolerance::probabilities(2, 2),
+        "{}",
+        stats.region_fault_weight
+    );
     executor.reverse().unwrap_or_else(|error| panic!("{error}"));
     common::assert_same_state(&executor.snapshot(), &at_entry, "reversed after the region fault");
 }

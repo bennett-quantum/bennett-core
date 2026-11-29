@@ -1,6 +1,9 @@
 //! Independent finite-state calculations of `apply`. Expectations are explicit arithmetic/step counts and
 //! sparse matrix products, never another executor's answers.
 //! Zero ancillas may be omitted, but the maps below are identical for every amplitude support.
+#[path = "support/tolerance.rs"]
+mod tolerance;
+
 mod common;
 
 use bennett_exec::{Options, Outcome, Snapshot};
@@ -19,10 +22,11 @@ fn assert_vector(snapshot: &Snapshot, expected: &State, columns: usize) {
         config.resize(columns, 0);
         *actual.entry(config).or_default() += amplitude;
     }
+    // Each path uses four H gates and one Ry, including the final interference.
     for key in expected.keys().chain(actual.keys()) {
         assert!(
             (actual.get(key).copied().unwrap_or_default() - expected.get(key).copied().unwrap_or_default()).norm()
-                < 1e-11,
+                <= tolerance::amplitudes(2 * (4 + 1)),
             "configuration {key:?}: actual {actual:?}; expected {expected:?}"
         );
     }

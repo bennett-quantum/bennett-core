@@ -1,5 +1,8 @@
 //! Independent C-to-device checks for applied calls. Native executions supply the values of the applied
 //! functions. The executor's snapshots expose both the register amplitudes and the working memory.
+#[path = "../../../crates/exec/tests/support/tolerance.rs"]
+mod tolerance;
+
 use std::path::Path;
 use std::process::Command;
 use std::sync::OnceLock;
@@ -77,8 +80,12 @@ fn compare_apply(module: &ValidModule, name: &str, expected: &[Result<u64, Fault
         wanted[r] = result;
         wanted[f] = fault;
         assert_eq!(*actual, wanted, "@{name}, v={value}: full register configuration");
-        assert!((*amplitude - uniform).norm() < 1e-12, "@{name}, v={value}: input amplitude {amplitude}");
-        assert!((*actual_amplitude - *amplitude).norm() < 1e-12, "@{name}, v={value}: output amplitude");
+        assert!(
+            (*amplitude - uniform).norm()
+                <= tolerance::hadamard_preparation(VALUES.ilog2() as usize) * uniform + tolerance::operations(2),
+            "@{name}, v={value}: input amplitude {amplitude}"
+        );
+        assert_eq!(actual_amplitude, amplitude, "@{name}, v={value}: output amplitude");
     }
 }
 

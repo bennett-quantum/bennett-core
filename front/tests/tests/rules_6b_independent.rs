@@ -1,5 +1,8 @@
 //! Independent C-to-executor checks of whole applied regions, controlled gate loops and retained values.
 
+#[path = "../../../crates/exec/tests/support/tolerance.rs"]
+mod tolerance;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
 
@@ -21,6 +24,7 @@ fn check_state<const N: usize>(
     names: [&str; N],
     expected: &BTreeMap<[u64; N], C>,
     context: &str,
+    rounding_gates: usize,
 ) {
     let columns = registers(module, "entry");
     let outputs = names.map(|name| column(&columns, name));
@@ -31,7 +35,7 @@ fn check_state<const N: usize>(
         assert!(seen.insert(key), "{context}, args {args:?}: duplicate {key:?}");
         let wanted = expected.get(&key).unwrap_or_else(|| panic!("{context}, args {args:?}: unexpected {key:?}"));
         assert!(
-            (amplitude - wanted).norm() < 1e-12,
+            (amplitude - wanted).norm() <= tolerance::amplitudes(rounding_gates),
             "{context}, args {args:?}, {key:?}: {amplitude}, expected {wanted}"
         );
         for (index, value) in values.iter().enumerate() {
@@ -148,7 +152,7 @@ fn whole_nested_region_keeps_phases_and_packs_both_results_under_one_budget() {
                     expected.insert([x, value, acc], amplitude);
                 }
             }
-            check_state(&module, &[stop, start], ["x", "parity", "acc"], &expected, mode);
+            check_state(&module, &[stop, start], ["x", "parity", "acc"], &expected, mode, 4);
         }
     }
 }
@@ -207,11 +211,11 @@ fn nested_ordinary_gate_loops_preserve_order_and_complex_amplitudes() {
                     }
                 }
                 let phase = if x & 2 != 0 { C::i() } else { C::new(1.0, 0.0) };
-                for (bit, amplitude) in y.into_iter().enumerate().filter(|(_, a)| a.norm() > 1e-12) {
+                for (bit, amplitude) in y.into_iter().enumerate().filter(|(_, a)| *a != C::ZERO) {
                     expected.insert([x, bit as u64, z], phase * amplitude * 0.5);
                 }
             }
-            check_state(&module, &[n, m, enable], ["x", "y", "z"], &expected, mode);
+            check_state(&module, &[n, m, enable], ["x", "y", "z"], &expected, mode, 2 * (2 + n as usize));
         }
     }
 }
@@ -339,7 +343,10 @@ unsigned entry(void) {
     let mut seen = BTreeSet::new();
     for (values, amplitude) in &state.quantum.amplitudes {
         let expected = if values[y] == 0 { C::new(0.5, 0.0) } else { C::new(0.0, 0.5) };
-        assert!((amplitude - expected).norm() < 1e-12, "{values:?}: {amplitude}, expected {expected}");
+        assert!(
+            (amplitude - expected).norm() <= tolerance::amplitudes(2),
+            "{values:?}: {amplitude}, expected {expected}"
+        );
         let old = *values.last().expect("retained column");
         assert!([2, 3].contains(&old) && values[y] <= 1, "{values:?}");
         assert_eq!(values[x], old / 3, "{values:?}");
@@ -412,7 +419,7 @@ fn known_overwrite_and_xor_accumulation_give_the_expected_values() {
                 expected.insert([x, a, b], C::new(0.5 * S, 0.0));
             }
         }
-        check_state(&module, &[], ["x", "a", "b"], &expected, mode);
+        check_state(&module, &[], ["x", "a", "b"], &expected, mode, 3);
     }
 }
 
@@ -538,13 +545,20 @@ unsigned entry(unsigned n, unsigned m, unsigned site, unsigned enable) {
                         }
                     }
                 }
-                for (bit, value) in y.into_iter().enumerate().filter(|(_, value)| value.norm() > 1e-12) {
+                for (bit, value) in y.into_iter().enumerate().filter(|(_, value)| *value != C::ZERO) {
                     expected.insert([x, bit as u64], value);
                 }
             }
             let outcome = run_bounded(&module, &args, 20_000);
             assert!(matches!(outcome, Outcome::Returned(Some(_))), "{mode}, entry{args:?}: {outcome:?}");
-            check_state(&module, &args, ["x", "y"], &expected, mode);
+            check_state(
+                &module,
+                &args,
+                ["x", "y"],
+                &expected,
+                mode,
+                2 + 2 * usize::from(site < n && m > 1 && enable != 0),
+            );
         }
     }
 }
@@ -591,7 +605,7 @@ unsigned long long entry(unsigned i) {
                 let amplitude = if q < 2 { C::new(0.5, 0.0) } else { C::new(0.0, 0.5) };
                 expected.insert([q, a, c.into(), d.into()], amplitude);
             }
-            check_state(&module, &[i], ["q", "a", "c", "d"], &expected, mode);
+            check_state(&module, &[i], ["q", "a", "c", "d"], &expected, mode, 2);
         }
         let control = module.function(entry(&module, "entry"));
         assert_eq!(loop_edges(control), 0, "{mode}: the C loop moved into the apply");

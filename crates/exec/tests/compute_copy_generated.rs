@@ -9,6 +9,9 @@
 //! finish, and at a bound beyond all of them. At a few budgets the whole reversible construction runs
 //! on all 64 inputs and on a superposition with phases, and the executor's amplitudes are compared.
 
+#[path = "support/tolerance.rs"]
+mod tolerance;
+
 mod common;
 #[allow(dead_code, reason = "this binary uses static initial memory and no store-by-exchange helpers")]
 mod compute_copy_reference;
@@ -528,7 +531,10 @@ fn construction(module: &ValidModule, reference: &Reference, budget: usize, expe
         let actual = quantum.amplitude(&[basis.x, basis.y, basis.out, basis.fault]);
         let scale = 128f64.sqrt();
         let (re, im) = (amplitude.re as f64 / scale, amplitude.im as f64 / scale);
-        assert!((actual.re - re).abs() < 1e-12 && (actual.im - im).abs() < 1e-12, "{context}: {basis:?} {actual}");
+        assert!(
+            (actual - num_complex::Complex64::new(re, im)).norm() <= tolerance::hadamard_preparation(7) * re.hypot(im),
+            "{context}: {basis:?} {actual}"
+        );
     }
 }
 

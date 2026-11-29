@@ -3,6 +3,9 @@
 //! `region_whole.c` runs natively for every value of x; on the device x is in uniform superposition, and the
 //! state just before the first measurement must hold, for each x, exactly the native values, with every other
 //! register (results, fault registers) zero.
+#[path = "../../../crates/exec/tests/support/tolerance.rs"]
+mod tolerance;
+
 use std::process::Command;
 use std::sync::OnceLock;
 
@@ -55,7 +58,11 @@ fn check(
         let value = usize::try_from(config[x]).expect("x");
         assert!(value < VALUES as usize && !seen[value], "{mode} @{entry}: x={value} twice or out of range");
         seen[value] = true;
-        assert!((amplitude.norm() - 1.0 / (VALUES as f64).sqrt()).abs() < 1e-12, "{mode} @{entry}: amplitude");
+        assert!(
+            (amplitude.norm() - 1.0 / (VALUES as f64).sqrt()).abs()
+                <= tolerance::hadamard_preparation(VALUES.ilog2() as usize) + tolerance::operations(2),
+            "{mode} @{entry}: amplitude"
+        );
         let actual: Vec<u64> = named.iter().map(|&c| config[c]).collect();
         assert_eq!(actual, expected(value), "{mode} @{entry}, x={value}: {columns:?} = {config:?}");
         for (c, name) in columns.iter().enumerate() {

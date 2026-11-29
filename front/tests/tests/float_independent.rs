@@ -1,5 +1,8 @@
 //! Independent executed witnesses for the floating-point runtime and front-end legalisation.
 
+#[path = "../../../crates/exec/tests/support/tolerance.rs"]
+mod tolerance;
+
 use std::process::Command;
 
 use bennett_exec::Outcome;
@@ -139,7 +142,10 @@ fn cancellation_and_rounding_boundaries_compute_under_qubit_control() {
                     })
                 })
                 .unwrap_or_else(|| panic!("{suffix}: missing branch {k}: {state:?}"));
-            assert!((amplitude.re - 0.25).abs() < 1e-12 && amplitude.im.abs() < 1e-12);
+            assert!(
+                (amplitude.re - 0.25).abs() <= 0.25 * tolerance::hadamard_preparation(expected.len().ilog2() as usize)
+                    && amplitude.im == 0.0
+            );
         }
     }
 }

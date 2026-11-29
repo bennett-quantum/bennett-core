@@ -5,6 +5,9 @@
 //! counts those releases and their weight in `Stats`, which no program can read. Every expected state below is
 //! worked by hand.
 
+#[path = "support/tolerance.rs"]
+mod tolerance;
+
 mod common;
 
 use bennett_exec::{Options, Outcome, RegisterState};
@@ -45,7 +48,11 @@ entry:
         let stats = e.stats();
         assert_eq!((stats.steps, stats.leftover_qubits, stats.live_qubits), (7, 2, 3));
         assert_eq!(stats.nonzero_releases, 1);
-        assert!((stats.nonzero_release_weight - 0.5).abs() < 1e-12, "{}", stats.nonzero_release_weight);
+        assert!(
+            (stats.nonzero_release_weight - 0.5).abs() <= tolerance::probabilities(1, 1),
+            "{}",
+            stats.nonzero_release_weight
+        );
         let quantum = e.snapshot().quantum;
         // Register 0: kept, its generation moved on so the handle `%q` (generation 1) is stale.
         assert_eq!(
@@ -60,7 +67,7 @@ entry:
         assert_eq!(quantum.amplitudes.len(), 2);
         for ((config, amplitude), (want, want_amplitude)) in quantum.amplitudes.iter().zip(&expected) {
             assert_eq!(config, want);
-            assert!((amplitude - want_amplitude).norm() < 1e-12);
+            assert_eq!(amplitude, want_amplitude);
         }
         e.reverse().expect("reverses");
         assert_same_state(&e.snapshot(), &entry, "back to the entry");
@@ -88,7 +95,11 @@ entry:
     let stats = e.stats();
     assert_eq!((stats.nonzero_releases, stats.leftover_qubits), (1, 1));
     let expected = 1e-6f64.sin().powi(2);
-    assert!((stats.nonzero_release_weight - expected).abs() < 1e-20, "{}", stats.nonzero_release_weight);
+    assert!(
+        (stats.nonzero_release_weight - expected).abs() <= expected * tolerance::operations(3),
+        "{}",
+        stats.nonzero_release_weight
+    );
 }
 
 /// A handle whose register was released while not zero is stale: a gate on it faults `dangling_register`.

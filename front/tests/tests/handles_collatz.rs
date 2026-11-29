@@ -15,6 +15,9 @@
 //! The budgets are measured, not guessed: `collatz_one` applies the function to one definite value with an
 //! unbounded budget, and the device's step report gives that input's step count.
 
+#[path = "../../../crates/exec/tests/support/tolerance.rs"]
+mod tolerance;
+
 #[allow(dead_code)] // The shared runner also provides sampling and destination exhaustion.
 #[path = "../../../crates/emit/tests/support/bits.rs"]
 mod bits;
@@ -40,8 +43,6 @@ const OUTPUT_BITS: u64 = 8;
 const FAULT_BITS: u64 = Fault::CODE_WIDTH.bits() as u64;
 /// The isolated layout: input, output, fault, then scratch.
 const INTERFACE: u64 = INPUT_BITS + OUTPUT_BITS + FAULT_BITS;
-/// Both sides are the same basis configurations with amplitudes from the same Hadamard gates.
-const TOLERANCE: f64 = 1e-12;
 
 /// Per level: the longest return in steps, and the circuit's one-qubit, two-qubit and Toffoli gates, peak qubits
 /// (with the 21 interface qubits) and depth at that budget (measured).
@@ -175,7 +176,8 @@ fn check_budget(module: &ValidModule, budget: u64) -> (CompiledApply, GateBlock)
     assert_eq!(emitted.run_emitted(&mut capture), Outcome::Returned(Some(0)), "B={budget}");
     let (expected, actual) = (direct.snapshot(), emitted.snapshot());
     let error = actual.quantum.distance(&expected.quantum).expect("same registers");
-    assert!(error < TOLERANCE, "B={budget}: amplitude error {error:e}");
+    // The circuit implements a basis permutation on the same prepared inputs.
+    assert_eq!(error, 0.0, "B={budget}: amplitude error {error:e}");
     let [(compiled, interface)] = <[_; 1]>::try_from(capture.compiled).expect("one compiled apply");
     assert!(
         // Definite only for a budget that ends every input before its first qubit-dependent choice.
@@ -186,8 +188,10 @@ fn check_budget(module: &ValidModule, budget: u64) -> (CompiledApply, GateBlock)
     );
     // The outputs of the direct evaluation, per input: the step count, or the budget's fault code above it.
     let mut outputs = vec![None; INPUTS as usize];
+    let weight = 1.0 / INPUTS as f64;
+    let relative_error = 2.0 * tolerance::hadamard_preparation(INPUT_BITS as usize) + tolerance::operations(1);
     for (config, amplitude) in &expected.quantum.amplitudes {
-        assert!(amplitude.norm_sqr() > TOLERANCE, "B={budget}: a negligible configuration");
+        assert!((amplitude.norm_sqr() - weight).abs() <= weight * relative_error, "B={budget}: {config:?} {amplitude}");
         let x = value(&expected, config, &interface.input) as usize;
         let y = value(&expected, config, &interface.output) | value(&expected, config, &interface.fault) << OUTPUT_BITS;
         assert!(outputs[x].replace(y).is_none(), "B={budget}: input {x} twice");

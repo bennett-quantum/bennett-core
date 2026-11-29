@@ -2,6 +2,9 @@
 //! function, is applied whole with one budget, whatever memory it writes, allocates or frees and whatever
 //! loops and calls it contains. Its writes are undone when it ends; only its result survives. Each argument
 //! value's result is compared with a native run of the same C in a fresh process.
+#[path = "../../../crates/exec/tests/support/tolerance.rs"]
+mod tolerance;
+
 use bennett_exec::{Executor, Options, Outcome, RunError, Snapshot};
 use bennett_front_tests::{
     CLANG_FLAGS, CLANG_O2_FLAGS, c_dir, lower_text, native_build, options, out_dir, registers, root,
@@ -99,7 +102,12 @@ fn assert_applied_in(
             .unwrap_or_else(|| panic!("{context}: no configuration with v = {value}"));
         let (want_r, want_fault) = result.map_or((0, fault.code()), |r| (r, 0));
         assert_eq!((config.0[r], config.0[f]), (want_r, want_fault), "{context}, v = {value}");
-        assert!((config.1 - Complex64::new(weight, 0.0)).norm() < 1e-12, "{context}, v = {value}: {}", config.1);
+        assert!(
+            (config.1 - Complex64::new(weight, 0.0)).norm()
+                <= tolerance::hadamard_preparation(VALUES.ilog2() as usize) * weight + tolerance::operations(2),
+            "{context}, v = {value}: {}",
+            config.1
+        );
     }
 }
 

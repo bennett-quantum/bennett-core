@@ -9,6 +9,9 @@
 //! The old form's measurement (`journal_content.rs`) ran the same lookups through an applied call of the marker
 //! interface; the classification here is the same code over the handle form's journals.
 
+#[path = "../../../crates/exec/tests/support/tolerance.rs"]
+mod tolerance;
+
 use std::collections::BTreeMap;
 use std::process::Command;
 use std::sync::OnceLock;
@@ -164,7 +167,11 @@ fn every_lookup_agrees_with_the_native_build_on_every_input() {
             let state = executor.snapshot();
             let mut seen = vec![false; INPUTS];
             for (config, amplitude) in &state.quantum.amplitudes {
-                assert!((amplitude.norm_sqr() - 1.0 / INPUTS as f64).abs() < 1e-12, "{lookup}({reps})");
+                assert!(
+                    (amplitude.norm_sqr() - 1.0 / INPUTS as f64).abs()
+                        <= tolerance::probabilities(INPUTS.ilog2() as usize, 1),
+                    "{lookup}({reps})"
+                );
                 let x = register(&state, config, 8) ^ mask(KEY);
                 assert!(!std::mem::replace(&mut seen[x as usize], true), "{lookup}({reps}): x = {x} twice");
                 assert_eq!(register(&state, config, 32), native()[&(x, reps)][which], "{lookup}({reps}): x = {x}");

@@ -4,6 +4,9 @@
 //! are compared one by one with the native build's, at -O0 and -O2 natively (which must agree with each
 //! other: `a * b + c` is unfused at both) and from unoptimised and optimised clang output on the device.
 
+#[path = "../../../crates/exec/tests/support/tolerance.rs"]
+mod tolerance;
+
 use std::path::Path;
 use std::process::Command;
 
@@ -144,13 +147,19 @@ fn structs_variadics_function_pointers_intrinsics_and_vectors_of_doubles_agree_w
 /// The state of `name(args)` just before its first measurement, as (values of the C variables, in
 /// allocation order), with amplitudes, against `expected`, in order.
 fn assert_branches(module: &ValidModule, context: &str, name: &str, args: &[u64], expected: &[(Vec<u64>, f64)]) {
+    // The ratio fixtures use four H gates. Scaled uses one H, folded one Ry.
+    let bound = match name {
+        "ratio" => tolerance::hadamard_preparation(4) / 4.0,
+        "scaled" | "folded" => tolerance::amplitudes(1),
+        _ => panic!("no preparation specified for {name}"),
+    };
     let (_, actual) = branches(module, name, args, MAX_CONFIGURATIONS);
     let mut expected = expected.to_vec();
     expected.sort_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(actual.len(), expected.len(), "{context} @{name}: {actual:?}");
     for ((values, amplitude), (want, weight)) in actual.iter().zip(&expected) {
         assert_eq!(values, want, "{context} @{name}");
-        assert!((amplitude - Complex64::new(*weight, 0.0)).norm() < 1e-12, "{context} @{name}: {amplitude}");
+        assert!((amplitude - Complex64::new(*weight, 0.0)).norm() <= bound, "{context} @{name}: {amplitude}");
     }
 }
 

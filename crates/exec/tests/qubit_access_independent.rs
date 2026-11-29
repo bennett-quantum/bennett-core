@@ -1,5 +1,8 @@
 //! Byte-range access checks with an oracle derived from integer interval overlap, independent of cells.
 
+#[path = "support/tolerance.rs"]
+mod tolerance;
+
 mod common;
 
 use bennett_exec::{Options, Outcome};
@@ -97,11 +100,13 @@ entry:
                 } else {
                     num_complex::Complex64::new(0.0, 0.25)
                 };
-                assert!((amplitude - phase).norm() < 1e-12);
+                assert!((amplitude - phase).norm() <= phase.norm() * tolerance::hadamard_preparation(4));
                 faulting += usize::from(hits);
             }
             assert_eq!(e.stats().region_faults, 1);
-            assert!((e.stats().region_fault_weight - faulting as f64 / 16.0).abs() < 1e-12);
+            assert!(
+                (e.stats().region_fault_weight - faulting as f64 / 16.0).abs() <= tolerance::probabilities(4, faulting)
+            );
             e.reverse().expect("reverse per-argument faults");
             assert_same_state(&e.snapshot(), &entry, "applied accesses entry");
         }
