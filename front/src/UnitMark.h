@@ -8,6 +8,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 namespace llvm {
 class Function;
@@ -36,9 +37,42 @@ bool wholeMarked(const llvm::Module &module);
 // naming the function and `interface`, the first interface function it uses.
 void requireMarks(const llvm::Module &module, const llvm::Function &interface);
 
-// Refuses by name (status 2) a runtime the front links into `program` (`what` names it: "the floating-point
-// runtime <path>") that defines a function without the mark, if `program` uses the handle interface. The front's
-// own runtimes are compiled through bennett-cc (front/CMakeLists.txt); one given at link time must be too.
-void requireMarkedRuntime(const llvm::Module &program, const llvm::Module &runtime, const std::string &what);
+// The modules bennett-front links into one program, the input and each runtime of its own (the floating-point and
+// complex helpers), each noted as it is read, before the front changes it or links it: for each, the first function
+// it defines without the mark and the first interface function it uses. Whether the program uses the
+// handle interface is decided on everything linked, the runtimes included, so that a runtime that calls the
+// interface is held to the mark, and holds the input to it, even beside an input that does not call it. The front's
+// own runtimes are compiled through bennett-cc (front/CMakeLists.txt); one given at link time must be too, if the
+// program uses the interface.
+class LinkedMarks {
+public:
+  // Notes the input as read, before checkHandleProgram, which refuses it alone if it uses the interface and lacks
+  // the mark; the front's own functions (`<name>.address`, start-up) come later and are not noted.
+  explicit LinkedMarks(const llvm::Module &input);
+
+  // Notes a runtime as read, named by `what` ("the floating-point runtime <path>"), and refuses by name (status 2),
+  // naming the function, its module and its location, if what is noted so far uses the interface and defines a
+  // function without the mark: before the front looks for the routines it needs in the runtime.
+  void note(const llvm::Module &runtime, const std::string &what);
+
+  // Once every runtime is linked: the same refusal if the linked module `linked` uses the interface.
+  void require(const llvm::Module &linked) const;
+
+private:
+  // Notes `module`; with `refuse`, refuses as `note` says.
+  void note(const llvm::Module &module, const std::string &what, bool refuse);
+
+  // What is noted of one module.
+  struct Noted {
+    std::string unmarked;  // "@f of <what>, at <location>" for its first function without the mark; empty if none
+    std::string interface; // the first interface function it uses; empty if none
+  };
+
+  // Refuses if `used` (an interface function) is not empty and a noted module defines a function without the mark,
+  // naming that of a module that uses the interface itself if one does, else the first.
+  void refuseIfUsed(const std::string &used) const;
+
+  std::vector<Noted> noted;
+};
 
 } // namespace bennett

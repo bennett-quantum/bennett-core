@@ -1707,10 +1707,11 @@ The driver `bennett-cc [clang options] -o OUTPUT UNIT` (`front/src/Driver.cpp`) 
    `bq_alloc` witness that the driver refuses and that a mark per module let through). A named metadata node
    `!bennett.cc` for the whole module is no evidence: `llvm-link` keeps it if any one unit had it. The front's
    floating-point and complex runtimes, which it links after this check, are compiled through `bennett-cc` when
-   the front is built (`front/CMakeLists.txt`), so each of their functions carries the mark; a runtime given with
-   `--float-runtime` or `--complex-runtime` that defines a function without it is refused by name in a program
-   that uses the interface. No runtime function is exempt. A program that does not use the interface is not held
-   to the mark: the marker path (`docs/MARKERS.md`) is compiled by clang. In a module whose every defined function
+   the front is built (`front/CMakeLists.txt`), so each of their functions carries the mark. Whether a program uses
+   the interface is decided on what the front links (`LinkedMarks`), as each runtime is read and again once both
+   are linked, so that a runtime given with `--float-runtime` or `--complex-runtime` that calls the interface
+   counts: then a function without the mark in the input or in either runtime is refused by name, naming it and its
+   module. No runtime function is exempt. A program that does not use the interface is not held to the mark: the marker path (`docs/MARKERS.md`) is compiled by clang. In a module whose every defined function
    has the mark, a primitive whose address the program takes gets a callable device address entry,
    `primitive func @<name>.address`, with the primitive's signature and operation. A call through `void (*)(char)`
    to the output primitive issues `effect` with its byte at the call step. Any other module keeps the old layer's

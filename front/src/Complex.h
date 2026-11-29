@@ -19,8 +19,10 @@ class Module;
 
 namespace bennett {
 
+class LinkedMarks;
+
 // Links the helpers `module` calls without defining from the bitcode file `runtime`, read only if one is
-// needed. Returns whether any was linked.
-bool linkComplexHelpers(llvm::Module &module, const std::string &runtime);
+// needed, and notes it in `marks` (UnitMark.h). Returns whether any was linked.
+bool linkComplexHelpers(llvm::Module &module, const std::string &runtime, LinkedMarks &marks);
 
 } // namespace bennett

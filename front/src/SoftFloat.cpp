@@ -169,7 +169,7 @@ bool libraryIntrinsic(Intrinsic::ID id) {
 // The bitcode file defining the interface, read when the first routine is needed.
 class Runtime {
 public:
-  Runtime(Module &module, std::string path) : module(module), path(std::move(path)) {}
+  Runtime(Module &module, std::string path, LinkedMarks &marks) : module(module), path(std::move(path)), marks(marks) {}
 
   // The declaration in `module` of the interface function `name`, of type `type`, after checking that the
   // runtime defines it so. A comparison (`compare`) may return any integer, as libgcc and compiler-rt
@@ -231,7 +231,7 @@ private:
       fail("the floating-point runtime " + path + " was compiled for the data layout `" +
            source->getDataLayoutStr() + "`, the program for `" + module.getDataLayoutStr() + "`");
     }
-    requireMarkedRuntime(module, *source, "the floating-point runtime " + path);
+    marks.note(*source, "the floating-point runtime " + path);
     source->setTargetTriple(module.getTargetTriple());
     for (GlobalValue &value : source->global_values()) {
       if (!value.isDeclaration() && value.hasName()) {
@@ -243,6 +243,7 @@ private:
 
   Module &module;
   std::string path;
+  LinkedMarks &marks;
   std::unique_ptr<Module> source;
   bool used = false;
 };
@@ -1402,8 +1403,8 @@ void releaseStrictFP(Module &module) {
 
 } // namespace
 
-bool lowerFloatOperations(Module &module, const std::string &runtimePath) {
-  Runtime runtime(module, runtimePath);
+bool lowerFloatOperations(Module &module, const std::string &runtimePath, LinkedMarks &marks) {
+  Runtime runtime(module, runtimePath, marks);
   bool state = linkStateRoutines(module, runtime);
   if (!state && !usesFloat(module) && !usesRoundingMode(module)) {
     return false;

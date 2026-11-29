@@ -32,7 +32,7 @@ std::string printed(const Type *type) {
 
 } // namespace
 
-bool linkComplexHelpers(Module &module, const std::string &path) {
+bool linkComplexHelpers(Module &module, const std::string &path, LinkedMarks &marks) {
   std::vector<Function *> needed;
   for (const char *name : helpers) {
     Function *function = module.getFunction(name);
@@ -55,7 +55,7 @@ bool linkComplexHelpers(Module &module, const std::string &path) {
     fail("the complex-arithmetic runtime " + path + " was compiled for the data layout `" +
          source->getDataLayoutStr() + "`, the program for `" + module.getDataLayoutStr() + "`");
   }
-  requireMarkedRuntime(module, *source, "the complex-arithmetic runtime " + path);
+  marks.note(*source, "the complex-arithmetic runtime " + path);
   source->setTargetTriple(module.getTargetTriple());
   for (Function *function : needed) {
     const Function *defined = source->getFunction(function->getName());

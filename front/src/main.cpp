@@ -19,6 +19,7 @@
 #include "RelativeLoads.h"
 #include "SoftFloat.h"
 #include "Startup.h"
+#include "UnitMark.h"
 
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
@@ -148,19 +149,23 @@ int main(int argc, char **argv) {
   std::unique_ptr<Module> module = readInput(context, argv[0]);
   // On the input as given, before any runtime of the front's own is linked (HandleProgram.h).
   bool inputMarked = bennett::markedByDriver(*module);
+  // The input and each runtime the front links, each noted before it is changed (UnitMark.h).
+  bennett::LinkedMarks marks(*module);
   bennett::checkHandleProgram(*module); // the handle interface's declaration check (docs/HANDLES.md, section 4)
   bennett::checkMarkers(*module);
   bennett::lowerStartup(*module, entryName);
   verify(*module, "after constructor/destructor startup");
-  bennett::linkComplexHelpers(*module,
-                              complexRuntime.empty() ? besideFront(argv[0], "complex-runtime.bc") : complexRuntime);
+  bennett::linkComplexHelpers(
+      *module, complexRuntime.empty() ? besideFront(argv[0], "complex-runtime.bc") : complexRuntime, marks);
   verify(*module, "after linking the complex multiply and divide helpers");
   // Before the floating-point lowering, which would take a reduction for an element-wise operation (Reductions.h).
   bennett::expandReductions(*module);
   verify(*module, "after expanding vector reductions");
   bool softFloat = bennett::lowerFloatOperations(
-      *module, floatRuntime.empty() ? besideFront(argv[0], "float-runtime.bc") : floatRuntime);
+      *module, floatRuntime.empty() ? besideFront(argv[0], "float-runtime.bc") : floatRuntime, marks);
   verify(*module, "after lowering floating-point operations");
+  // Both runtimes are linked: whether the program uses the handle interface is decided on the linked module.
+  marks.require(*module);
   // Again, for what the floating-point runtime brought (`--float-runtime` takes any bitcode).
   bennett::expandReductions(*module);
   verify(*module, "after expanding the runtime's vector reductions");

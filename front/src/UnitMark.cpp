@@ -55,15 +55,57 @@ void requireMarks(const Module &module, const Function &interface) {
   }
 }
 
-void requireMarkedRuntime(const Module &program, const Module &runtime, const std::string &what) {
-  if (!usesHandleInterface(program)) {
+namespace {
+
+// The first of the seven interface functions `module` uses, or empty.
+std::string firstInterface(const Module &module) {
+  for (const Primitive &primitive : allPrimitives()) {
+    const Function *function = module.getFunction(primitive.name);
+    if (primitive.group == PrimitiveGroup::Interface && function && !function->use_empty()) {
+      return primitive.name;
+    }
+  }
+  return "";
+}
+
+} // namespace
+
+LinkedMarks::LinkedMarks(const Module &input) { note(input, "the program", false); }
+
+void LinkedMarks::note(const Module &runtime, const std::string &what) { note(runtime, what, true); }
+
+void LinkedMarks::note(const Module &module, const std::string &what, bool refuse) {
+  Noted entry;
+  if (const Function *function = firstUnmarked(module)) {
+    entry.unmarked = "@" + function->getName().str() + " of " + what + ", at " + locationOf(function);
+  }
+  entry.interface = firstInterface(module);
+  noted.push_back(entry);
+  for (const Noted &earlier : noted) {
+    if (refuse && !earlier.interface.empty()) {
+      refuseIfUsed(earlier.interface);
+      return;
+    }
+  }
+}
+
+void LinkedMarks::require(const Module &linked) const { refuseIfUsed(firstInterface(linked)); }
+
+void LinkedMarks::refuseIfUsed(const std::string &used) const {
+  if (used.empty()) {
     return;
   }
-  if (const Function *function = firstUnmarked(runtime)) {
-    misuse("the program uses the handle interface, and the function @" + function->getName().str() + " of " + what +
-               " lacks bennett-cc's mark: the runtime was not compiled with bennett-cc, so it has not passed the "
-               "declaration check (docs/HANDLES.md, section 4); compile its units with bennett-cc, then link",
-           function);
+  const Noted *culprit = nullptr;
+  for (const Noted &entry : noted) {
+    if (!entry.unmarked.empty() && (!culprit || (culprit->interface.empty() && !entry.interface.empty()))) {
+      culprit = &entry;
+    }
+  }
+  if (culprit) {
+    fail("the program, with the runtimes the front links into it, uses the handle interface (@" + used +
+         "), and the function " + culprit->unmarked +
+         ", lacks bennett-cc's mark: its unit has not passed the declaration check (docs/HANDLES.md, section 4); "
+         "compile each unit, the runtimes' too, with bennett-cc, then link");
   }
 }
 

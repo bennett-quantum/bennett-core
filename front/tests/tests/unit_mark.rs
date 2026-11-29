@@ -272,3 +272,72 @@ fn an_unmarked_runtime_is_refused_for_a_handle_program() {
     }
     assert_eq!(run_front(&program, "unit_mark_runtimes.default"), Outcome::Returned(Some(5)), "1 + 2 and 1 * 2");
 }
+
+/// Runtimes that call the handle interface themselves, for a program that does not call it.
+const HANDLE_RUNTIMES: [(&str, &str, &str); 2] = [
+    (
+        "float",
+        "__adddf3",
+        "double __adddf3(double a, double b) {\n  (void)a; (void)b;\n  uint64_t id = bq_alloc(1).id;\n  \
+         double r;\n  __builtin_memcpy(&r, &id, sizeof r);\n  return r;\n}\n",
+    ),
+    (
+        "complex",
+        "__muldc3",
+        "double _Complex __muldc3(double a, double b, double c, double d) {\n  (void)a; (void)b; (void)c; (void)d;\n  \
+         uint64_t id = bq_alloc(1).id;\n  double r;\n  __builtin_memcpy(&r, &id, sizeof r);\n  double _Complex z;\n  \
+         __real__ z = r; __imag__ z = 0;\n  return z;\n}\n",
+    ),
+];
+
+/// A program, compiled by plain clang, that calls no interface function and needs both runtimes' routines.
+fn plain_float_program() -> PathBuf {
+    let source = write_c(
+        "unit_mark_plain_floats",
+        "volatile double a = 1.0, b = 2.0;\nvolatile double _Complex z = 1.0, w = 2.0;\n\
+         int main(void) {\n  double r = a + b;\n  double _Complex p = z * w;\n  \
+         unsigned long long u, v;\n  __builtin_memcpy(&u, &r, 8);\n  __builtin_memcpy(&v, &__real__ p, 8);\n  \
+         return (int)(u >> 52) + (int)(v >> 52);\n}\n",
+    );
+    plain(&source, "unit_mark_plain_floats", CLANG_FLAGS)
+}
+
+/// Whether the program uses the handle interface is decided on the module the front links, its runtimes included:
+/// a floating-point or complex runtime compiled by plain clang whose routine calls `bq_alloc` declared `pure` (the
+/// audit's witness declaration, which `bennett-cc` refuses), given beside a program that calls no interface
+/// function, is refused by name, naming the routine and the runtime.
+#[test]
+fn an_unmarked_runtime_that_calls_the_interface_is_refused() {
+    let program = plain_float_program();
+    for (kind, routine, text) in HANDLE_RUNTIMES {
+        let name = format!("unit_mark_handle_runtime.{kind}");
+        let source = write_unit(
+            &name,
+            &format!("bq_reg bq_alloc(uint64_t bits) __attribute__((pure));\n#include <stdint.h>\n{text}"),
+        );
+        let runtime = plain(&source, &name, &["-O2"]);
+        let option = format!("--{kind}-runtime={}", runtime.display());
+        let refused = assert_unmarked(&program, &name, &[&option], routine);
+        assert!(
+            refused.contains(&format!("the {}", if kind == "float" { "floating-point" } else { "complex-arithmetic" }))
+        );
+        assert!(refused.contains("uses the handle interface (@bq_alloc)"), "{name}: {refused}");
+    }
+}
+
+/// A runtime compiled by `bennett-cc` whose routine calls the interface makes the linked program one that uses it:
+/// beside a program plain clang compiled, the program's own `main` is refused by name for lacking the mark.
+#[test]
+fn a_marked_runtime_that_calls_the_interface_holds_the_program_to_the_mark() {
+    let program = plain_float_program();
+    for (kind, _, text) in HANDLE_RUNTIMES {
+        let name = format!("unit_mark_checked_handle_runtime.{kind}");
+        let runtime = checked(&write_unit(&name, text), &name, &["-O2"]);
+        assert_eq!(unmarked_definitions(&runtime), Vec::<String>::new(), "{name}");
+        let option = format!("--{kind}-runtime={}", runtime.display());
+        let refused = assert_unmarked(&program, &name, &[&option], "main");
+        assert!(refused.contains("of the program"), "{name}: {refused}");
+    }
+    let (result, _) = front_of(&program, "unit_mark_plain_floats.default", &[]);
+    assert!(result.status.success(), "with the default runtimes: {}", stderr(&result));
+}

@@ -61,9 +61,11 @@ class Module;
 
 namespace bennett {
 
-// Steps 1 and 2: `runtime` is the bitcode file defining the interface, read only if it is needed.
-// Returns whether it was linked.
-bool lowerFloatOperations(llvm::Module &module, const std::string &runtime);
+class LinkedMarks;
+
+// Steps 1 and 2: `runtime` is the bitcode file defining the interface, read only if it is needed, and then
+// noted in `marks` (UnitMark.h). Returns whether it was linked.
+bool lowerFloatOperations(llvm::Module &module, const std::string &runtime, LinkedMarks &marks);
 
 // Step 3.
 void floatsToIntegers(llvm::Module &module);
