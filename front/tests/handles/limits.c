@@ -10,6 +10,9 @@
  *   too-wide     allocates 2^32 qubits, beyond the device's widths (bad_width)
  *   block        an apply over a block of two mebibytes, twice what the stand-in held before it mapped blocks by
  *                their size; prints "block 1"
+ *   stack        an applied function with four mebibytes of locals, then bq_faults_check: it returns ("stack 1")
+ *                on a stack of the default RLIMIT_STACK of 8 MiB, and faults stack_overflow on a smaller one (the
+ *                test sets it with ulimit -s)
  * and applied functions outside the class the stand-in models, which it stops by name:
  *   printf       stdio output to standard output
  *   descriptor   a read of a file the program opened before the apply
@@ -44,6 +47,14 @@ static volatile uint8_t *mapping;
 static void writes_shared(void *p) { struct io *io = p; *mapping = 1; io->y = 1; }
 static void copies(void *p) { struct io *io = p; io->y = io->x; }
 
+/* Four mebibytes of locals, touched from the top down, as a deep frame of C would use them. */
+static void deep(void *p) {
+    struct io *io = p;
+    volatile uint8_t locals[4u << 20];
+    for (size_t k = sizeof locals; k-- > 0;) locals[k] = io->x;
+    io->y = locals[0];
+}
+
 /* A block with the in and out bytes first, then two mebibytes of zeros. */
 static struct large { uint8_t x, y; uint8_t rest[2u << 20]; } large;
 static void copies_large(void *p) { struct large *io = p; io->y = io->x; }
@@ -72,6 +83,14 @@ int main(int argc, char **argv) {
         bq_field fields[] = { BQ_IN_ALL(x, struct large, x), BQ_OUT_ALL(y, struct large, y) };
         bq_apply_scoped(copies_large, BQ_UNBOUNDED, bq_fault(), &large, sizeof large, fields, 2);
         printf("block %llu\n", (unsigned long long)bq_measure(y, 0, 1));
+    } else if (strcmp(check, "stack") == 0) {
+        bq_reg x = bq_alloc(1), y = bq_alloc(1);
+        bq_x(x, 0);
+        bq_field fields[] = { BQ_IN_ALL(x, struct io, x), BQ_OUT_ALL(y, struct io, y) };
+        struct io image = { 0, 0 };
+        bq_apply_scoped(deep, BQ_UNBOUNDED, bq_fault(), &image, sizeof image, fields, 2);
+        bq_faults_check("deep");
+        printf("stack %llu\n", (unsigned long long)bq_measure(y, 0, 1));
     } else if (strcmp(check, "printf") == 0) {
         outside = prints;
     } else if (strcmp(check, "descriptor") == 0) {

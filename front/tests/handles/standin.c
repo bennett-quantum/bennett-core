@@ -38,9 +38,14 @@
  *   that ended within the budget ends the same way.
  * - Approximate, outside the class: an applied function that ends otherwise than by returning still gets a
  *   fault code, so that a program's fault check has something to report (SIGFPE divide_by_zero, SIGSEGV
- *   below the end of its stack of STANDIN_APPLY_STACK bytes stack_overflow and elsewhere out_of_bounds,
+ *   below the end of its stack stack_overflow and elsewhere out_of_bounds,
  *   SIGKILL out_of_memory, another signal out_of_bounds, the primitives their codes, a child that ends
- *   without a result exit_in_apply). None of these is claimed to be the device's.
+ *   without a result exit_in_apply). None of these is claimed to be the device's. The applied function's
+ *   stack is as large as the process's soft RLIMIT_STACK (Linux's default _STK_LIM of 8 MiB when that is
+ *   unlimited), and "below the end of its stack" means within Linux's stack guard gap of it, the window
+ *   below a stack in which the kernel takes an access for one into the stack's guard (the boot parameter
+ *   stack_guard_gap, in pages, 256 by default): a heuristic of this approximate path, since no window
+ *   follows from C, whose frames (alloca among them) have no bound.
  * - A failed check of an interface call ends the run: `bq: fault <name> in <call>` on standard error, exit
  *   status STANDIN_FAULT_STATUS. The stop primitives print `bq: stop <name>` and end it the same way. These
  *   checks are a debugging aid; they are not claimed to be the device's.
@@ -82,6 +87,7 @@
 #include <sys/auxv.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
 #include <sys/wait.h>
@@ -99,9 +105,8 @@
 #define STANDIN_INDEX_BITS (CHAR_BIT * sizeof(uint64_t)) /* the bits of a basis index (a uint64_t)        */
 #define STANDIN_PRINT_THRESHOLD 5e-7    /* BQ_PROBS prints outcomes at least this probable            */
 #define STANDIN_FAULT_STATUS 3          /* the exit status of a run ended by a failed check or a stop */
-#define STANDIN_ALT_STACK (1u << 16)    /* the signal stack of a child, in bytes                      */
-#define STANDIN_APPLY_STACK (1u << 23)  /* the stack an applied function runs on, in bytes            */
-#define STANDIN_GUARD (1u << 16)        /* unmapped bytes below it: a fault there is stack_overflow   */
+#define STANDIN_UNLIMITED_STACK (8ul * 1024 * 1024) /* Linux's _STK_LIM (include/uapi/linux/resource.h) */
+#define STANDIN_GUARD_GAP_PAGES 256ul   /* Linux's default stack_guard_gap (kernel-parameters.txt)    */
 
 typedef double complex amp;
 
@@ -115,6 +120,9 @@ static uint64_t rng;
 static bool print_probs;
 static uint64_t measures, applies;
 static uintptr_t vdso, vdso_end;        /* the vDSO's pages, unmapped in a child */
+static size_t apply_stack_bytes;        /* the stack an applied function runs on: RLIMIT_STACK's soft limit */
+static size_t guard_bytes;              /* unmapped bytes below it, Linux's stack guard gap: a fault there is
+                                           stack_overflow */
 
 /* How a child ended, and the steps of its applied function (see the header comment), in a page shared
  * with the parent, so that both survive however the child ends. */
@@ -148,6 +156,21 @@ static void *room(void *old, uint64_t count, size_t size, const char *call) {
     return p;
 }
 
+/* Linux's stack guard gap in pages: the boot parameter stack_guard_gap=N in /proc/cmdline, or its default. */
+static size_t guard_gap_pages(void) {
+    FILE *cmdline = fopen("/proc/cmdline", "r");
+    char *text = NULL;
+    size_t capacity = 0;
+    size_t pages = STANDIN_GUARD_GAP_PAGES;
+    if (cmdline && getline(&text, &capacity, cmdline) >= 0)
+        for (char *word = strtok(text, " \n"); word; word = strtok(NULL, " \n"))
+            if (strncmp(word, "stack_guard_gap=", strlen("stack_guard_gap=")) == 0)
+                pages = strtoul(word + strlen("stack_guard_gap="), NULL, 0);
+    free(text);
+    if (cmdline) fclose(cmdline);
+    return pages;
+}
+
 static void start(void) {
     if (psi) return;
     psi = room(NULL, 1, sizeof *psi, "start");
@@ -156,12 +179,18 @@ static void start(void) {
     if (shared == MAP_FAILED) limit("memory", "start");
     vdso = (uintptr_t)getauxval(AT_SYSINFO_EHDR);
     FILE *maps = fopen("/proc/self/maps", "r");
-    char line[512];
+    char *line = NULL;
+    size_t capacity = 0;
     unsigned long low, high;
-    while (vdso && maps && fgets(line, sizeof line, maps))
+    while (vdso && maps && getline(&line, &capacity, maps) >= 0)
         if (strstr(line, "[vdso]") && sscanf(line, "%lx-%lx", &low, &high) == 2 && low == vdso) vdso_end = high;
+    free(line);
     if (maps) fclose(maps);
     if (vdso && !vdso_end) limit("vdso", "start");
+    struct rlimit stack;
+    apply_stack_bytes = getrlimit(RLIMIT_STACK, &stack) == 0 && stack.rlim_cur != RLIM_INFINITY
+                            ? (size_t)stack.rlim_cur : STANDIN_UNLIMITED_STACK;
+    guard_bytes = guard_gap_pages() * (size_t)sysconf(_SC_PAGESIZE);
     const char *seed = getenv("BQ_SEED");
     rng = seed ? strtoull(seed, 0, 10) : 1;
     const char *probs = getenv("BQ_PROBS");
@@ -446,7 +475,7 @@ static void on_segv(int sig, siginfo_t *info, void *context) {
     (void)context;
     char *addr = info->si_addr;
     if ((uintptr_t)addr >= vdso && (uintptr_t)addr < vdso_end) child_end(LIMIT_SYSTEM_CALL, UINT64_MAX);
-    bool stack = apply_stack && addr >= apply_stack - STANDIN_GUARD && addr < apply_stack + STANDIN_APPLY_STACK;
+    bool stack = apply_stack && addr >= apply_stack - guard_bytes && addr < apply_stack + apply_stack_bytes;
     child_report(stack ? BQ_FAULT_STACK_OVERFLOW : BQ_FAULT_OUT_OF_BOUNDS);
 }
 static void on_fpe(int sig) { (void)sig; child_report(BQ_FAULT_DIVIDE_BY_ZERO); }
@@ -506,8 +535,10 @@ static void call_applied(void) {
 }
 
 /* What an apply's children run on, mapped by the parent before the first child (each child has its private
- * copy): the block, and the applied function's stack with the unmapped guard below it. */
-struct apply_memory { unsigned char *block; char *region; };
+ * copy): the block, the applied function's stack with the unmapped guard below it, and the signal stack the
+ * child's handlers run on (SIGSTKSZ bytes, the system's size for one: sysconf(_SC_SIGSTKSZ) in glibc 2.34
+ * and later). */
+struct apply_memory { unsigned char *block; char *region; void *signal_stack; size_t signal_stack_bytes; };
 
 /* The child: build the block, run f with the step bound and the filter. */
 static _Noreturn void run_child(bq_fn *f, uint64_t budget, const void *image, uint64_t size,
@@ -520,8 +551,7 @@ static _Noreturn void run_child(bq_fn *f, uint64_t budget, const void *image, ui
     setvbuf(stderr, NULL, _IONBF, 0);
     __fpurge(stdin);
     signal(SIGFPE, on_fpe);
-    static char alt[STANDIN_ALT_STACK];
-    stack_t ss = { .ss_sp = alt, .ss_size = sizeof alt };
+    stack_t ss = { .ss_sp = memory->signal_stack, .ss_size = memory->signal_stack_bytes };
     sigaltstack(&ss, NULL);
     struct sigaction sa = { .sa_sigaction = on_segv, .sa_flags = SA_SIGINFO | SA_ONSTACK };
     sigaction(SIGSEGV, &sa, NULL);
@@ -530,7 +560,7 @@ static _Noreturn void run_child(bq_fn *f, uint64_t budget, const void *image, ui
     sigaction(SIGSYS, &sys, NULL);
 
     unsigned char *block = memory->block;
-    apply_stack = memory->region + STANDIN_GUARD;
+    apply_stack = memory->region + guard_bytes;
     memcpy(block, image, size);
     for (uint64_t k = 0; k < m; k++) {          /* in fields: least significant byte first, zero padded */
         if (fi[k].out) continue;
@@ -543,7 +573,7 @@ static _Noreturn void run_child(bq_fn *f, uint64_t budget, const void *image, ui
     child_m = m;
     getcontext(&child_apply);
     child_apply.uc_stack.ss_sp = apply_stack;
-    child_apply.uc_stack.ss_size = STANDIN_APPLY_STACK;
+    child_apply.uc_stack.ss_size = apply_stack_bytes;
     child_apply.uc_link = NULL;
     makecontext(&child_apply, call_applied, 0);
     step_limit = budget;
@@ -586,7 +616,7 @@ static uint8_t evaluate(bq_fn *f, uint64_t budget, const void *image, uint64_t s
     int status;
     if (waitpid(pid, &status, 0) != pid) limit("process", "bq_apply");
     *used = shared->steps;
-    char name[64];
+    char name[sizeof "number 18446744073709551615"];   /* the longest name written: a number of 20 digits */
     switch ((enum ending)shared->ending) {
     case RETURNED:
         memcpy(outs, shared->outs, nout * sizeof *outs);
@@ -626,13 +656,15 @@ static bool known_entry(bq_fn *f) {
 static void no_shared_mappings(const char *call) {
     FILE *maps = fopen("/proc/self/maps", "r");
     if (!maps) limit("shared memory", call);
-    char line[512];
+    char *line = NULL;
+    size_t capacity = 0;
     unsigned long low, high;
-    char perms[8];
+    char perms[8];                      /* %7s and its NUL; the field has 4 characters (proc(5)) */
     bool found = false;
-    while (fgets(line, sizeof line, maps))
+    while (getline(&line, &capacity, maps) >= 0)
         if (sscanf(line, "%lx-%lx %7s", &low, &high, perms) == 3 && perms[3] == 's' && low != (uintptr_t)shared)
             found = true;
+    free(line);
     fclose(maps);
     if (found) limit("shared memory", call);
 }
@@ -687,10 +719,13 @@ void bq_apply(bq_fn *f, uint64_t budget, bq_reg fault_reg, const void *image, ui
     /* The block and the stack, for every child: a mapping the host refuses is the stand-in's limit, not a
      * fault of the program. */
     struct apply_memory memory;
-    memory.region = mmap(NULL, STANDIN_GUARD + STANDIN_APPLY_STACK, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    memory.region = mmap(NULL, guard_bytes + apply_stack_bytes, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     memory.block = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (memory.region == MAP_FAILED || memory.block == MAP_FAILED ||
-        mprotect(memory.region + STANDIN_GUARD, STANDIN_APPLY_STACK, PROT_READ | PROT_WRITE) != 0)
+    memory.signal_stack_bytes = SIGSTKSZ;
+    memory.signal_stack =
+        mmap(NULL, memory.signal_stack_bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (memory.region == MAP_FAILED || memory.block == MAP_FAILED || memory.signal_stack == MAP_FAILED ||
+        mprotect(memory.region + guard_bytes, apply_stack_bytes, PROT_READ | PROT_WRITE) != 0)
         limit("memory", call);
 
     /* G on every input that has a nonzero amplitude where every control is 1. */
@@ -736,5 +771,6 @@ void bq_apply(bq_fn *f, uint64_t budget, bq_reg fault_reg, const void *image, ui
     free(outs);
     free(fi);
     munmap(memory.block, size);
-    munmap(memory.region, STANDIN_GUARD + STANDIN_APPLY_STACK);
+    munmap(memory.region, guard_bytes + apply_stack_bytes);
+    munmap(memory.signal_stack, memory.signal_stack_bytes);
 }

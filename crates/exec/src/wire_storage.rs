@@ -163,7 +163,10 @@ impl WireStorage {
     pub(crate) fn truncate(&mut self, columns: usize) {
         debug_assert!(self.bound.iter().skip(columns).all(|&mask| mask == 0));
         self.bound.truncate(columns);
-        // Give back the room of a wide register once it is gone, not on every release.
+        // Give back the room of a wide register once it is gone, not on every release: only when the table
+        // holds more than twice what it keeps, the slack that growth itself leaves (a `Vec` grows by doubling,
+        // `RawVec::grow_amortized`, the dynamic table of Cormen et al., section 17.4). So the table never holds
+        // more than growth would, and a shrink copies the columns kept, fewer than the half it gives back.
         if self.bound.capacity() / 2 > columns {
             self.bound.shrink_to_fit();
         }

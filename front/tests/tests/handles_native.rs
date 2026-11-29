@@ -456,6 +456,16 @@ fn the_stand_in_samples_and_stops_by_name_at_its_limits() {
         let block = run(&executable, 1, &["block"]);
         assert_eq!(block.results(), ["block 1"], "{level}: {block:?}");
         assert_eq!((block.stderr.as_str(), block.status), ("", 0), "{level}: {block:?}");
+        // The applied function's stack is the process's RLIMIT_STACK: four mebibytes of locals fit the default
+        // of eight (or an unlimited one, which the stand-in takes as Linux's eight), and overflow into the guard
+        // below a stack of four, which the stand-in fixed at eight before.
+        let default_stack =
+            run_with(Command::new("sh").arg("-c").arg("ulimit -s 8192 && exec \"$0\" stack").arg(&executable));
+        assert_eq!(default_stack.results(), ["stack 1"], "{level}: {default_stack:?}");
+        let small_stack =
+            run_with(Command::new("sh").arg("-c").arg("ulimit -s 4096 && exec \"$0\" stack").arg(&executable));
+        assert_eq!(small_stack.results(), ["fault stack_overflow in deep"], "{level}: {small_stack:?}");
+        assert_eq!(small_stack.status, BQ_FAULT_EXIT_STATUS, "{level}: {small_stack:?}");
     }
 }
 
