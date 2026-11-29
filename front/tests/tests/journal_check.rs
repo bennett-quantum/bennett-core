@@ -4,8 +4,12 @@ use bennett_exec::{Executor, Options, Outcome, WordWitness, classify};
 use bennett_front_tests::{CLANG_FLAGS, c_dir, entry, lower, options, root};
 use bennett_ir::{Inst, Type, ValidModule};
 
-fn check(module: &ValidModule, name: &str, args: &[u64]) -> usize {
-    let options = Options { allow_region_faults: true, max_configurations: Some(1 << 17), ..options(0) };
+/// One byte for a lookup, two bytes and one control qubit for the largest in-place workload.
+const LOOKUP_PEAK: usize = 1 << u8::BITS;
+const WORKLOAD_PEAK: usize = LOOKUP_PEAK * LOOKUP_PEAK * 2;
+
+fn check(module: &ValidModule, name: &str, args: &[u64], peak: usize) -> usize {
+    let options = Options { allow_region_faults: true, max_configurations: Some(peak), ..options(0) };
     let mut executor = Executor::new(module, entry(module, name), args, options).expect("starts");
     executor.measure_journal_content(true);
     assert!(matches!(executor.run(), Outcome::Returned(_)));
@@ -52,7 +56,7 @@ fn canonical_live_source_sets_on_published_workloads() {
     let module = lower(&c_dir().join("journal_content.c"), "jc_independent_lookups", CLANG_FLAGS, &[]);
     for lookup in ["binary_search", "hash_lookup", "btree_lookup", "write_lookup"] {
         for reps in [1, 2, 4, 8] {
-            changed += check(&module, &format!("coherent_jc_{lookup}"), &[0, reps]);
+            changed += check(&module, &format!("coherent_jc_{lookup}"), &[0, reps], LOOKUP_PEAK);
             runs += 1;
         }
     }
@@ -75,7 +79,7 @@ fn canonical_live_source_sets_on_published_workloads() {
             let applies = function.blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(i, Inst::Apply { .. }));
             let ordinary = function.params.iter().all(|p| matches!(p.ty, Type::Int(_)));
             if applies && ordinary && !function.name.contains(".apply") {
-                changed += check(&module, &function.name, &vec![1; function.params.len()]);
+                changed += check(&module, &function.name, &vec![1; function.params.len()], WORKLOAD_PEAK);
                 runs += 1;
             }
         }
@@ -88,7 +92,7 @@ fn canonical_live_source_sets_on_published_workloads() {
     ] {
         let text = std::fs::read_to_string(root().join(format!("examples/{example}.bn"))).expect("example");
         let module = bennett_ir::load(&text).expect("valid example");
-        changed += check(&module, name, args);
+        changed += check(&module, name, args, WORKLOAD_PEAK);
         runs += 1;
     }
     println!("total runs={runs}, changed aligned positions={changed} (A+B)");

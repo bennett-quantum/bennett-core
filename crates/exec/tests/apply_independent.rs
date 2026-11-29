@@ -307,12 +307,15 @@ entry:
 #[test]
 #[ignore = "large analytic support: cargo test -p bennett-exec --test apply_independent more_than_65536 -- --ignored --nocapture"]
 fn more_than_65536_configurations_have_the_analytic_answer() {
-    let p = load(&large_region(15));
-    let mut e = executor(&p, "main", &[], Options { max_configurations: Some(1 << 17), ..bounded() });
+    let spectator_bits = 15;
+    // The two input bits and the spectator register are in uniform superposition.
+    let peak = 1 << (spectator_bits + 2);
+    let p = load(&large_region(spectator_bits));
+    let mut e = executor(&p, "main", &[], Options { max_configurations: Some(peak), ..bounded() });
     assert_eq!(e.run(), Outcome::Returned(None));
     let state = e.snapshot();
-    assert_eq!(state.quantum.amplitudes.len(), 1 << 17);
-    let expected = 1.0 / f64::from(1 << 17).sqrt();
+    assert_eq!(state.quantum.amplitudes.len(), peak);
+    let expected = 1.0 / (peak as f64).sqrt();
     for (c, a) in &state.quantum.amplitudes {
         assert_eq!(c[2..], [c[1] ^ 3, 0]);
         assert!((a.re - expected).abs() < 1e-15 && a.im == 0.0);

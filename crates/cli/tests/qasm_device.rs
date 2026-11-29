@@ -375,10 +375,6 @@ fn a_limit_below_the_initial_state_is_refused() {
     assert!(path.exists());
 }
 
-/// The address space, in KiB, given to a child that must abort while compiling its second `apply`: room for
-/// the program and its first, small circuit, none for a step-machine circuit of 10^12 ticks.
-const CHILD_ADDRESS_SPACE_KIB: u64 = 32 * 1024;
-
 // The counter and the simulator print the report of an `apply` when they compile it. After one small
 // `apply`, this program applies a loop through the step machine with a budget of 10^12 steps, whose circuit
 // does not fit in the address space the child is given: the child aborts while compiling it, so a report
@@ -386,10 +382,19 @@ const CHILD_ADDRESS_SPACE_KIB: u64 = 32 * 1024;
 #[cfg(target_os = "linux")]
 #[test]
 fn count_and_simulator_report_an_apply_while_the_run_goes_on() {
+    // Keep the original 32 MiB ceiling for producing the first report. A limit selected
+    // by the child could grow when the compiler needs more memory before that report.
+    const CHILD_ADDRESS_SPACE_KIB: u64 = 32 * 1024;
     for device in ["count", "simulator"] {
         let output = Command::new("sh")
             .current_dir(EXAMPLES)
-            .args(["-c", "ulimit -v \"$1\" && shift && exec \"$@\"", "sh", &CHILD_ADDRESS_SPACE_KIB.to_string(), BIN])
+            .args([
+                "-c",
+                "ulimit -c 0 && ulimit -v \"$1\" && shift && exec \"$@\"",
+                "sh",
+                &CHILD_ADDRESS_SPACE_KIB.to_string(),
+                BIN,
+            ])
             .args(["run", "--device", device, "--apply-circuit", "step-machine"])
             .args([FIXTURE, "--entry", "apply_then_outgrow"])
             .output()
@@ -573,23 +578,38 @@ fn a_rejected_entry_does_not_publish_a_trace() {
     assert_eq!(dir.path().read_dir().expect("read trace directory").count(), 0);
 }
 
+/// Ignore SIGXFSZ so a write beyond the byte limit reports EFBIG to the writer.
+#[cfg(target_os = "linux")]
+fn qasm_with_file_limit(path: &Path, args: &[&str], bytes: u64) -> Output {
+    Command::new("sh")
+        .current_dir(EXAMPLES)
+        .args(["-c", "trap '' XFSZ && exec \"$@\"", "sh", "prlimit"])
+        .arg(format!("--fsize={bytes}"))
+        .args(["--", BIN, "run", "--device", "qasm", "--qasm-output"])
+        .arg(path)
+        .args(args)
+        .output()
+        .expect("run bennett with a file size limit")
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn a_file_size_limit_does_not_publish_a_partial_trace() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("trace directory");
     let path = dir.path().join("output.qasm");
-    let cases: [(&str, &[&str]); 2] =
-        [("0", &[FIXTURE, "--entry", "short"]), ("1", &["grover.bn", "--entry", "searched", "--arg", "2"])];
-    for (limit, args) in cases {
-        // Ignore SIGXFSZ so the kernel reports EFBIG to the writer instead of terminating the process.
-        let output = Command::new("sh")
-            .current_dir(EXAMPLES)
-            .args(["-c", "ulimit -f \"$1\" && shift && trap '' XFSZ && exec \"$@\"", "sh", limit, BIN])
-            .args(["run", "--device", "qasm", "--qasm-output"])
-            .arg(&path)
-            .args(args)
-            .output()
-            .expect("run bennett with a file size limit");
+    let grover = ["grover.bn", "--entry", "searched", "--arg", "2"];
+    report(run("qasm", &grover, Some(&path)));
+    let complete_bytes = fs::metadata(&path).expect("the complete trace").len();
+    fs::remove_file(&path).expect("remove the complete trace");
+    let short = [FIXTURE, "--entry", "short"];
+    // One block in the original shell's `ulimit -f` units. The Grover trace fills
+    // the writer's buffer during gate emission and fails at this byte limit.
+    let during_gate_emission = 512;
+    let before_final_byte = complete_bytes.checked_sub(1).expect("a nonempty trace");
+    for (limit, args) in
+        [(0, short.as_slice()), (during_gate_emission, grover.as_slice()), (before_final_byte, grover.as_slice())]
+    {
+        let output = qasm_with_file_limit(&path, args, limit);
         assert_eq!(output.status.code(), Some(2));
         let diagnostic = String::from_utf8_lossy(&output.stderr);
         assert!(
@@ -613,14 +633,7 @@ fn the_apply_report_follows_publication() {
     let published = report(run("qasm", &args, Some(&path)));
     assert!(published.contains("apply @both uses "), "{published}");
     fs::remove_file(&path).expect("remove the published trace");
-    let output = Command::new("sh")
-        .current_dir(EXAMPLES)
-        .args(["-c", "ulimit -f 0 && trap '' XFSZ && exec \"$@\"", "sh", BIN])
-        .args(["run", "--device", "qasm", "--qasm-output"])
-        .arg(&path)
-        .args(args)
-        .output()
-        .expect("run bennett with a file size limit");
+    let output = qasm_with_file_limit(&path, &args, 0);
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).contains("File too large"), "{output:?}");
     assert_eq!(dir.path().read_dir().expect("read trace directory").count(), 0);

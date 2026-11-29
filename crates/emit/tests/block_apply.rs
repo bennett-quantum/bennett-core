@@ -873,13 +873,15 @@ mod address_limit;
 
 /// A result known before any step (a budget of 0, a failed setup) builds nothing for the in fields: with one
 /// in field over every bit of a 512 KiB block, 4,194,304 qubits, the circuit is the code's X gates alone, under
-/// the 192 MiB limit (once, every input qubit took a symbolic bit and a wire number first).
+/// the address-space limit (once, every input qubit took a symbolic bit and a wire number first).
 #[test]
 fn a_known_result_builds_nothing_for_a_wide_input() {
     address_limit::under_address_limit("a_known_result_builds_nothing_for_a_wide_input", || {
         use bennett_emit::{ApplyMemory, BlockApplyInput, BlockField, compile_block_apply};
-        let module = load("memory 524288\napplied func @f(i64 %b) {\nentry:\n    ret\n}\n").expect("module");
-        let bytes = vec![0; 524_288];
+        let size = address_limit::WIDE_IMAGE_BYTES;
+        let module =
+            load(&format!("memory {size}\napplied func @f(i64 %b) {{\nentry:\n    ret\n}}\n")).expect("module");
+        let bytes = vec![0; size as usize];
         let held = Default::default();
         let bits = 8 * bytes.len() as u64;
         let fields = [BlockField { wires: 0..bits, address: 0 }];
@@ -910,7 +912,7 @@ fn a_known_result_builds_nothing_for_a_wide_input() {
 
 /// A block of 512 KiB that the function never reads costs no host memory per byte: the image stays in the
 /// device's memory and only the in fields' bytes become symbolic (once, every byte of the image took eight
-/// symbolic bits, 575 MB for this program). Run under an address-space limit of 192 MiB.
+/// symbolic bits, 575 MB for this program). The address-space limit excludes that expansion.
 #[test]
 fn an_unread_image_costs_no_memory_per_byte() {
     address_limit::under_address_limit("an_unread_image_costs_no_memory_per_byte", || {
@@ -925,7 +927,7 @@ fn an_unread_image_costs_no_memory_per_byte() {
             budget: 1,
             memory: 1 << 20,
         };
-        let text = case.text().replace("image(1024, 1)", "image(1024, 524288)");
+        let text = case.text().replace("image(1024, 1)", &format!("image(1024, {})", address_limit::WIDE_IMAGE_BYTES));
         let module = load(&text).expect("module");
         let (outcome, _, _) = emitted(&module, ApplyMode::Automatic);
         assert_eq!(outcome, Outcome::Returned(Some(0)));

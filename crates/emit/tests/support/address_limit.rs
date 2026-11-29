@@ -3,8 +3,13 @@
 
 use std::process::Command;
 
-/// 192 MiB: a hash-set entry per qubit of the widest register would need over 60 GiB.
-pub(crate) const ADDRESS_SPACE: u64 = 201_326_592;
+/// Byte length of the two block-apply images that test for eager expansion.
+pub(crate) const WIDE_IMAGE_BYTES: u64 = 512 * 1024;
+
+/// The bytes of just one wire number per input bit of the wide block. A child has its own
+/// mappings too, so it cannot build even this table. A table of symbolic bits for the full image
+/// or a hash set of the widest register's qubits would need still more.
+pub(crate) const ADDRESS_SPACE: u64 = WIDE_IMAGE_BYTES * u8::BITS as u64 * size_of::<bennett_exec::Wire>() as u64;
 
 /// The variable by which a parent names itself to the child it starts under the limit.
 pub(crate) const PARENT: &str = "BENNETT_LIMIT_PARENT";

@@ -10,8 +10,10 @@ use bennett_front_tests::{CLANG_FLAGS, branches, c_dir, column, lower, native_bu
 use bennett_ir::ValidModule;
 use num_complex::Complex64;
 
-/// x and y in superposition, times 2 for q: the largest state here.
-const MAX_CONFIGURATIONS: usize = 1 << 17;
+/// The number of assignments when both byte inputs and, for controlled updates, q are in superposition.
+fn configurations(controlled: bool) -> usize {
+    1 << (2 * u8::BITS + u32::from(controlled))
+}
 
 /// How far apart amplitudes may be after a few dozen gates.
 const TOLERANCE: f64 = 1e-12;
@@ -51,8 +53,8 @@ fn native(name: &str) -> Vec<u64> {
 /// The branches of `function`, as (x0, x, y, q), after checking that they are all present with equal
 /// amplitudes: 2^16 of them, or 2^17 for a controlled update.
 fn uniform_branches(module: &ValidModule, function: &str, controlled: bool) -> Vec<[u64; 4]> {
-    let (columns, state) = branches(module, function, &[], MAX_CONFIGURATIONS);
-    let expected = if controlled { 1 << 17 } else { 1 << 16 };
+    let expected = configurations(controlled);
+    let (columns, state) = branches(module, function, &[], expected);
     assert_eq!(state.len(), expected, "@{function}: branches");
     let amplitude = Complex64::new(1.0 / (expected as f64).sqrt(), 0.0);
     let at = |name: &str| column(&columns, name);
@@ -76,7 +78,7 @@ fn check_update(front_flags: &'static [&'static str], name: &str) {
         assert_eq!(x, g, "@{name} {front_flags:?}: x0 = {x0}, y = {y}, q = {q}");
         starts.insert((x0, y, q));
     }
-    assert_eq!(starts.len(), if controlled { 1 << 17 } else { 1 << 16 }, "@{name}: every start value");
+    assert_eq!(starts.len(), configurations(controlled), "@{name}: every start value");
     for [x0, x, y, q] in uniform_branches(module, &format!("{name}_undone"), controlled) {
         assert_eq!(x, x0, "@{name}_undone {front_flags:?}: y = {y}, q = {q}");
     }
@@ -125,8 +127,9 @@ mod update {
 /// A byte swap and a multiplication on a 16-bit variable, every value of it in superposition.
 #[test]
 fn a_byte_swap_is_inverted_at_sixteen_bits() {
-    let (columns, state) = branches(module(&[]), "swapped", &[], MAX_CONFIGURATIONS);
-    assert_eq!(state.len(), 1 << 16);
+    let configurations = 1 << u16::BITS;
+    let (columns, state) = branches(module(&[]), "swapped", &[], configurations);
+    assert_eq!(state.len(), configurations);
     let (x0, x) = (column(&columns, "x0"), column(&columns, "x"));
     for (values, _) in state {
         let expected = u64::from((values[x0] as u16).swap_bytes().wrapping_mul(3).wrapping_add(1));

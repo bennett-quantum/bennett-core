@@ -24,10 +24,10 @@ const LOOKUPS: [&str; 4] = ["jc_binary_search", "jc_hash_lookup", "jc_btree_look
 const REPS: [u64; 4] = [1, 2, 4, 8];
 
 /// Every 8-bit input.
-const INPUTS: usize = 256;
+const INPUTS: usize = 1 << u8::BITS;
 
-/// Basis configurations allowed: the in-place updates of `inplace.c` reach 2^17.
-const MAX_CONFIGURATIONS: usize = 1 << 17;
+/// The largest workload (a controlled update in inplace.c) has two byte inputs and one control bit.
+const WORKLOAD_PEAK: usize = INPUTS * INPUTS * 2;
 
 /// The key the wrappers XOR x with; any key gives all 256 inputs.
 const KEY: u64 = 0;
@@ -77,8 +77,8 @@ fn native() -> &'static BTreeMap<(u64, u64), [u64; 4]> {
 
 /// Runs `name(args)` to the end with the measurement on and raw records kept. Region faults are allowed:
 /// a program that reads its fault register runs on, and the faulting branches are measured too.
-fn measure(module: &ValidModule, name: &str, args: &[u64]) -> JournalMeasurement {
-    let options = Options { allow_region_faults: true, max_configurations: Some(MAX_CONFIGURATIONS), ..options(0) };
+fn measure(module: &ValidModule, name: &str, args: &[u64], peak: usize) -> JournalMeasurement {
+    let options = Options { allow_region_faults: true, max_configurations: Some(peak), ..options(0) };
     let mut executor =
         Executor::new(module, entry(module, name), args, options).unwrap_or_else(|e| panic!("@{name}: {e}"));
     executor.measure_journal_content(true);
@@ -96,7 +96,7 @@ struct LookupRun {
 
 fn lookup_run(lookup: &str, reps: u64, chains: bool) -> LookupRun {
     let module = lookups_module();
-    let mut measurement = measure(module, &format!("coherent_{lookup}"), &[KEY, reps]);
+    let mut measurement = measure(module, &format!("coherent_{lookup}"), &[KEY, reps], INPUTS);
     let callee = entry(module, &format!("coherent_{lookup}.apply"));
     assert!(
         measurement.applies.iter().all(|a| a.callee == callee || a.branches.len() == 1),
@@ -323,7 +323,7 @@ fn name_blockers(module: &ValidModule, summaries: &mut [Summary; 4]) {
 }
 
 fn run_summaries(module: &ValidModule, name: &str, args: &[u64]) -> [Summary; 4] {
-    let measurement = measure(module, name, args);
+    let measurement = measure(module, name, args, WORKLOAD_PEAK);
     let mut summaries = summaries(&measurement, true);
     name_blockers(module, &mut summaries);
     assert_refinement(&summaries);

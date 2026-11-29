@@ -61,9 +61,6 @@ const LEVELS: [(&str, &[&str]); 2] = [("O0", CLANG_FLAGS), ("O2", CLANG_O2_FLAGS
 const SEED: u64 = 1;
 /// A bound on the steps of a whole run, far above the programs' own.
 const RUN_BUDGET: u64 = 2_000_000_000;
-/// Basis configurations: each attempt keeps its released residue register's values as columns (the partial
-/// trace), 4 values for 15 and 6 for 21, times 256 exponents; the seeds here need at most three attempts (4,096).
-const MAX_CONFIGURATIONS: usize = 1 << 16;
 /// Amplitude and probability agreement, as the old form's test asked: both sides are sums of 256 terms in double
 /// precision.
 const TOLERANCE: f64 = 2e-14;
@@ -156,13 +153,10 @@ fn link(source: &Path, name: &str, flags: &[&str], budget: &str) -> ValidModule 
     bennett_ir::load(&std::fs::read_to_string(&file).expect("device text")).expect("valid device program")
 }
 
-fn options(seed: u64) -> Options {
-    Options { budget: Some(RUN_BUDGET), max_configurations: Some(MAX_CONFIGURATIONS), seed, ..Options::default() }
-}
-
-fn start(module: &ValidModule, seed: u64) -> Executor<'_> {
+fn start(module: &ValidModule, seed: u64, peak: usize) -> Executor<'_> {
     let entry = module.function_named("__bennett_entry").expect("entry");
-    let mut executor = Executor::new(module, entry, &[], options(seed)).expect("starts");
+    let options = Options { budget: Some(RUN_BUDGET), max_configurations: Some(peak), seed, ..Options::default() };
+    let mut executor = Executor::new(module, entry, &[], options).expect("starts");
     executor.keep_apply_reports();
     executor
 }
@@ -170,7 +164,7 @@ fn start(module: &ValidModule, seed: u64) -> Executor<'_> {
 /// The most steps the first `modexp` used in the measuring build, and its inputs (its first `apply` evaluates
 /// every exponent).
 fn measured_budget(module: &ValidModule) -> u64 {
-    let mut executor = start(module, SEED);
+    let mut executor = start(module, SEED, SAMPLES);
     while executor.apply_reports().is_empty() {
         assert_eq!(executor.step(), None, "the run reaches modexp");
     }
@@ -189,6 +183,15 @@ fn modular_powers(base: u64, modulus: u64) -> Vec<u64> {
             residue
         })
         .collect()
+}
+
+/// Each partial trace leaves at most `period` residue values in storage. Every old residue tuple can
+/// accompany at most SAMPLES new exponents and `period` new residues during the next transform.
+/// For a power-of-two period the bit reversal puts the residue's bits high. The Hadamards on the
+/// low bits first reduce their uniform superposition to zero before the high bits spread, so the
+/// current attempt needs at most SAMPLES configurations per old residue tuple.
+fn configuration_peak(period: usize, attempts: u32) -> usize {
+    SAMPLES * period.pow(attempts - u32::from(period.is_power_of_two()))
 }
 
 /// The exponent register's distribution after the inverse Fourier transform: residues are orthogonal, so the
@@ -359,12 +362,13 @@ fn register_distribution(snapshot: &Snapshot, width: u32) -> Vec<f64> {
 /// The first attempt of the result build three ways (the device's direct evaluation, the emitted circuit, the
 /// hand-built circuit), each stopped just before the exponent register's measurement: the states agree, and the
 /// exponent's distribution is the exact Fourier sum. Returns the two oracles with their compiled circuits.
-fn first_attempt(module: &ValidModule, case: &Case, exact: &[f64]) -> (Oracle, Oracle) {
+fn first_attempt(module: &ValidModule, case: &Case, period: usize, exact: &[f64]) -> (Oracle, Oracle) {
     // The measurement is the first `measure` of eight qubits after the `apply`. A snapshot every step would copy
     // all of memory each time, so a first run notes the steps after the `apply` at which the configurations fell
     // (as a measurement of a register in a superposition makes them), up to the next `apply`, and the three runs
     // then read the instruction about to run only there.
-    let mut scout = start(module, SEED);
+    // The scout may reach preparation of the second attempt, with the first residue still stored.
+    let mut scout = start(module, SEED, SAMPLES * period);
     let mut falls = Vec::new();
     while scout.apply_reports().len() < 2 {
         let (steps, configurations) = (scout.stats().steps, scout.stats().configurations);
@@ -375,9 +379,10 @@ fn first_attempt(module: &ValidModule, case: &Case, exact: &[f64]) -> (Oracle, O
             falls.push(steps);
         }
     }
-    let mut direct = start(module, SEED);
-    let mut emitted = start(module, SEED);
-    let mut hand = start(module, SEED);
+    let peak = configuration_peak(period, 1);
+    let mut direct = start(module, SEED, peak);
+    let mut emitted = start(module, SEED, peak);
+    let mut hand = start(module, SEED, peak);
     let mut emitter = Oracle::emitted();
     let mut built = Oracle::hand_built(case.base, case.modulus);
     let mut snapshots = None;
@@ -419,9 +424,9 @@ fn first_attempt(module: &ValidModule, case: &Case, exact: &[f64]) -> (Oracle, O
 
 /// A whole run with `seed` on the counter alongside a simulation, `modexp` compiled by `oracle`: the outcome, the
 /// console, the totals and the number of compiled circuits.
-fn counted(module: &ValidModule, seed: u64, mut oracle: Oracle) -> (Outcome, String, Counts, usize) {
+fn counted(module: &ValidModule, seed: u64, peak: usize, mut oracle: Oracle) -> (Outcome, String, Counts, usize) {
     let entry = module.function_named("__bennett_entry").expect("entry");
-    let simulation = SimulatedDevice::new(seed, Some(MAX_CONFIGURATIONS));
+    let simulation = SimulatedDevice::new(seed, Some(peak));
     let mut device = LowerControls::new(CountingAlongside::new(simulation));
     let run =
         Executor::run_on_with_apply(module, entry, &[], Some(RUN_BUDGET), &mut device, &mut oracle).expect("starts");
@@ -471,15 +476,21 @@ fn whole_runs(
     case: &Case,
     seeds: &[u64],
     hand_built: bool,
+    period: usize,
     exact: &[f64],
 ) -> (Vec<Totals>, Vec<String>) {
     seeds
         .iter()
-        .map(|&seed| {
+        .enumerate()
+        .map(|(index, &seed)| {
+            let expected = case.emitted_runs[index];
+            let attempts = u32::try_from(expected.2 / case.emitted.toffolis).expect("a number of attempts");
+            let peak = configuration_peak(period, attempts);
             let oracle = if hand_built { Oracle::hand_built(case.base, case.modulus) } else { Oracle::emitted() };
-            let (outcome, console, c, compiled) = counted(module, seed, oracle);
-            let attempts = check_console(case, outcome, &console, exact);
-            assert_eq!(compiled, attempts, "{} seed {seed}: one modexp per attempt", case.file);
+            let (outcome, console, c, compiled) = counted(module, seed, peak, oracle);
+            let printed_attempts = check_console(case, outcome, &console, exact);
+            assert_eq!(compiled, printed_attempts, "{} seed {seed}: one modexp per attempt", case.file);
+            assert_eq!(printed_attempts, attempts as usize, "{} seed {seed}: expected attempts", case.file);
             println!("{} seed {seed}, hand-built {hand_built}: {}", case.file, console.lines().last().expect("a line"));
             ((c.one_qubit, c.two_qubit, c.toffoli, c.peak_qubits), console)
         })
@@ -488,6 +499,8 @@ fn whole_runs(
 
 fn compare(case: &Case) {
     let residues = modular_powers(case.base, case.modulus);
+    // The first repeat of 1 is the period of the modular powers.
+    let period = residues.iter().skip(1).position(|&residue| residue == 1).expect("a full period") + 1;
     let exact = exact_probabilities(&residues, case.modulus);
     let source = examples().join(case.file);
     let label = case.file.trim_end_matches(".c");
@@ -496,7 +509,7 @@ fn compare(case: &Case) {
         let measuring = link(&source, &format!("handles-shor-{label}-{level}-measure"), flags, "BQ_UNBOUNDED");
         let budget = measured_budget(&measuring);
         let module = link(&source, &format!("handles-shor-{label}-{level}-result"), flags, &budget.to_string());
-        let (emitter, built) = first_attempt(&module, case, &exact);
+        let (emitter, built) = first_attempt(&module, case, period, &exact);
         for oracle in [&emitter, &built] {
             check_oracle(&oracle.compiled[0].0, &residues);
         }
@@ -505,8 +518,8 @@ fn compare(case: &Case) {
         assert_eq!((emitted, hand), (case.emitted, case.hand), "{label} {level}: the benchmark's circuits");
         assert!(emitted.toffolis <= 2 * hand.toffolis, "{label} {level}: Toffolis {emitted:?} against {hand:?}");
         if level == "O0" {
-            let (emitted_runs, emitted_consoles) = whole_runs(&module, case, case.seeds, false, &exact);
-            let (hand_runs, hand_consoles) = whole_runs(&module, case, case.seeds, true, &exact);
+            let (emitted_runs, emitted_consoles) = whole_runs(&module, case, case.seeds, false, period, &exact);
+            let (hand_runs, hand_consoles) = whole_runs(&module, case, case.seeds, true, period, &exact);
             println!("{label} {level} whole runs: emitted {emitted_runs:?}, hand-built {hand_runs:?}");
             assert_eq!(emitted_consoles, hand_consoles, "{label}: the two circuits print the same, seed by seed");
             assert_eq!(
@@ -519,7 +532,7 @@ fn compare(case: &Case) {
             }
             consoles = emitted_consoles;
         } else {
-            let (runs, printed) = whole_runs(&module, case, &case.seeds[..1], false, &exact);
+            let (runs, printed) = whole_runs(&module, case, &case.seeds[..1], false, period, &exact);
             assert_eq!((runs.as_slice(), &printed[..]), (&case.emitted_runs[..1], &consoles[..1]), "{label} {level}");
         }
     }
