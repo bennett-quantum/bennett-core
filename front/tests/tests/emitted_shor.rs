@@ -1,11 +1,11 @@
 //! Run period finding with a modular exponentiation compiled from C.
 
-#[path = "shor_support/baseline.rs"]
+#[path = "../../../crates/emit/tests/support/shor/baseline.rs"]
 mod baseline;
 #[allow(dead_code)] // The shared runner also provides sampling and destination exhaustion.
 #[path = "../../../crates/emit/tests/support/bits.rs"]
 mod bits;
-#[path = "shor_support/count.rs"]
+#[path = "../../../crates/emit/tests/support/shor/count.rs"]
 mod count;
 
 use std::f64::consts::TAU;

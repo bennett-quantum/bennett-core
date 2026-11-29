@@ -4,7 +4,7 @@
 #[path = "support/bits.rs"]
 mod bits;
 #[allow(dead_code)]
-#[path = "../../../front/tests/tests/shor_support/count.rs"]
+#[path = "support/shor/count.rs"]
 mod count;
 
 use bennett_emit::{ApplyInput, ApplyMemory, ApplyMode, Argument, compile_apply_with};
