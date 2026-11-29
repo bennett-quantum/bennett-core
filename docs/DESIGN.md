@@ -646,11 +646,10 @@ of writes that change that bit. Disjoint guards make this the selected value on 
 input. A single positive guard can be used directly as the byte's new bit, with a
 separate byte-version identity. Guards cancel by their canonical source and polarity.
 Bits with the same old value and writes share one parity computation. Symbolic byte
-values use ordinary selection. Any unproved store address disables folding for all
-declared bytes, including those in a disjoint declared region.
-
-Earlier versions are available to reverse the call. The compiler can prove an
-address definite on its dispatch guard by replaying forward gates over at most eight distinct argument qubits and at most $2^{20}$ gates.
+values use ordinary selection. A byte with a queued varying-address store follows
+the selection path regardless of data declarations. For other bytes, the emitter
+keeps the existing selection circuit for declared data if any copied store lacks
+a definite address. Earlier versions stay available to reverse the call.
 
 **Constant values and remainder bounds.** The emitter proves a literal zero, a zero shifted
 by a qubit-dependent amount, and `(x*x) XOR x` on one bit. A remainder by a known
@@ -661,12 +660,19 @@ divisor's magnitude supplies its own remainder. A nonzero signed remainder takes
 the dividend's sign. The emitter extends the result above its proved width. Both arithmetic analysis and gate
 emission use the bounds. A zero divisor still faults at the instruction.
 
-**Varying addresses.** A `data` segment declares a region for varying-address accesses.
-For small argument interfaces, the emitter replays every assignment allowed by the dispatch guard.
-The fallback interval from known address bits covers every configuration.
-Each non-faulting candidate span must fit entirely in a declared segment. An unproved bound
-is refused at the attempted instruction. The executor's bounds
-and held-byte checks still determine faults, in that order.
+**Varying addresses.** The emitter enumerates the in-bounds starting addresses whose
+bits agree with the known address bits. An address bit that equals the dispatch guard
+or its complement is known on enabled inputs. Candidate spans can overlap or extend beyond data
+declarations. The executor's bounds and held-byte checks determine access faults in that order.
+
+With `k` distinct input wires, gate replay packs the `2^k` assignments into
+`ceil(2^k / 64)` machine words. A request can replay behind a guard when that many
+words times the number of newly replayed gates and one guard check fits the work of
+enumerating and reading the known-bit candidate starts. The latter always visits each
+start twice, even when the candidate bytes share constants and no selection gates are
+needed. Replay retains the gate state for the next access. If replay covers the request,
+only the addresses taken on enabled inputs participate in selection. A single proved
+address uses the direct access.
 
 The equality to a candidate address selects the bytes for that candidate. A load copies selected
 bits from the pre-tick map into a fresh word, leaving equal constant bits as literals. A store
@@ -726,7 +732,7 @@ plus `cells` of the target of each direct call site planning can reach (up to a 
 instruction fault), in `u128` arithmetic that saturates instead of wrapping; a cycle has unboundedly many call
 paths. The *activation route* makes a copy when a call enters it. A run of one definite input of at most `B`
 steps enters at most `B` calls, and where the replay below prunes every edge no input takes, each copy is
-entered by some input: at most `I * B` frames for `I` inputs. Past eight input qubits there is no replay, and at
+entered by some input: at most `I * B` frames for `I` inputs. Without dispatch replay, at
 most `sum_{t<B} d^t` frames, where `d` is the most successors a point can have (two for a branch, a switch's
 cases and default, the module's functions for an indirect call). A frame has at most the cells of the module's
 largest function. The applied function's own frame is common to both routes, and the planner wins a tie.
@@ -747,9 +753,10 @@ every step, so a later step with another address keeps that target. The register
 in which an absent slot holds zero. An entry writes the copy's parameters and, under its enable, zero to every
 slot of the copy the map holds, as direct evaluation zeroes every slot at each entry. Every copy has stack
 slots, the applied function's at the stack floor plus the available stack, and no store is assumed to have a
-definite address, so a store to declared bytes takes the selection path. Where the apply has at most eight
-input qubits (an apply to a block's in fields, or a register form's arguments, with memory or without), a
-replay of the gates over every definite input runs without its gate cutoff and decides each dispatch edge
+definite address, so a store to declared bytes takes the selection path. The activation route can replay
+every dispatch when the number of assignment words fits both the input cell count (one cell for an empty
+interface) and the apply's step budget. It uses a block's in fields or a register form's arguments.
+The replay decides each dispatch edge
 before any of its gates: a branch whose condition is the same on every enabled input jumps without its AND,
 and a switch case or indirect target whose value no enabled input has gets no comparison and no copy. So every
 active point holds at least one input, and at most one point per input is active in a step. `CompiledApply`
@@ -1254,9 +1261,8 @@ of each input (8, 19 to 24 and the faults of ordinary code), placement, setup an
 over 64 and over 128 qubits, partial bytes, shared *in* qubits, an out field in the fault register's sixth
 qubit (a result, not a fault), controls, the checks of 6.2 and the compiler's own interface checks (an
 unmarked function, a control at the last wire), a function pointer in the image beside a recursive function of
-its type, and a 512 KiB image under a 192 MiB address-space limit. A varying address inside the block is
-refused by name, as for any memory outside declared data ("a proved address bound within a declared memory
-region"): a cost and coverage debt.
+its type, and a 512 KiB image under a 192 MiB address-space limit. A varying address inside the block selects from the same private image, including bytes
+beyond its data declarations.
 
 The counting and OpenQASM devices use the compiler for each `apply` they reach. Pass
 `--apply-circuit auto` to run the same gates on the simulator, or `--apply-circuit step-machine`
@@ -3361,10 +3367,9 @@ The handle interface's front end ("The declaration check" above; the old layer s
 | Refused inside emitted `apply` | Construction needed |
 |---|---|
 | An indirect call candidate that recurses where planning's analysis reaches it, or a recursive call reached on the activation route | Shared call frames and return positions |
-| Past eight input qubits the activation route's count grows as `d^t` with no replay to prune, so the planner takes almost every apply with calls, however large its copies (measured: a 64-case switch with nine inputs planned two million copies of a cold helper in about four seconds); and on that route a load or store whose address was computed under an enable has no proved bound | A replay or a symbolic count of active points over more inputs |
+| When dispatch replay exceeds its allowance, the activation route's count grows as `d^t`, so the planner can take an apply with a large cold call tree | A symbolic count of active points over more inputs |
 | An indirect call whose joined address bits admit an impossible recursive target, for example addresses 1 and 2 held in a loop parameter | Track sets of possible addresses at joins if a measured program needs the precision |
 | `retaddr` | Pass the suspended callers' return sites in one field of the apply input and derive the applied function's return sites from its copied calls |
-| Varying-address `load` or `store` without a proved bound within a declared memory region | Prove the range or declare its full span |
 | `setjmp`, `longjmp` | Private memory and non-local control transfer |
 
 The simulator's storage is a named stop only where an allocation adds columns or a release records what it keeps

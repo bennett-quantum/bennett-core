@@ -11,7 +11,7 @@
 //! reached at different ticks with different targets; a called copy that switches, calls and carries hundreds of
 //! cold blocks; three functions calling each other that no input recurses through; a stack allocation first met
 //! in a called copy; a store to declared bytes under a qubit-dependent enable; refusals of a reached recursive
-//! call, of a reached `retaddr` and of a two-address load outside declared data, and acceptance when the first
+//! call or a reached `retaddr`, loads outside declared data, and acceptance when the first
 //! two are cold; a register-form apply with and without memory; a tie between the routes (the planner's); an
 //! applied function without calls, planned at every budget; and the doubling call trees the planner once refused
 //! for their size, at budgets of zero and 40.
@@ -249,10 +249,9 @@ fn an_interpreter_with_cold_cases_runs_where_execution_reaches() {
 
 /// The selector of a switch is loaded from a table at an address that depends on one input bit, so where the
 /// loaded bits differ they are fresh wires that the known bits do not constrain. `wide` puts the input in a
-/// nine-qubit field, past the replay's eight inputs.
+/// ten-qubit field, whose 16 packed words exceed its ten input cells.
 ///
-/// The cases store nothing: without the replay, a value written under an enable is no longer a literal, so a
-/// store at an address computed after the switch is refused by name (a proved address bound).
+/// The switch has no writes under an enable, so the row measures dispatch pruning alone.
 fn table_switch(wide: bool, cases: &[u8]) -> ValidModule {
     let mut body = String::from(
         "entry:
@@ -279,12 +278,12 @@ go:
     }
     body.push_str("\ndone:\n    ret");
     // A shallower helper still passes the bound with the replay, and keeps the planner's work small without it.
-    module(if wide { 9 } else { 1 }, 2, "data 512 = i8 0, i8 63\n", &body, &large_helper(14), 100)
+    module(if wide { 10 } else { 1 }, 2, "data 512 = i8 0, i8 63\n", &body, &large_helper(14), 100)
 }
 
 /// (c) With the replay, active points stay at most the two inputs and no comparison is written for a case no
-/// input takes: the circuit equals the one for a switch that lists only the two taken cases. Without it (nine
-/// inputs) the activation route's bound grows without limit, so the planner compiles the apply.
+/// input takes: the circuit equals the one for a switch that lists only the two taken cases. With ten
+/// input wires the 16 replay words exceed the ten input cells, so the planner compiles the apply.
 #[test]
 fn replay_pruning_keeps_one_active_point_per_input() {
     let all: Vec<u8> = (0..64).collect();
@@ -294,9 +293,9 @@ fn replay_pruning_keeps_one_active_point_per_input() {
     assert!(counts.peak_active <= 2, "{counts}");
     assert_eq!(counts.peak_holding, Some(counts.peak_active));
     assert_eq!(pruned[0].gates, listed[0].gates, "no gate for an untaken case");
-    // Past eight input qubits there is no replay: the activation route's bound grows with 65^t (the switch's
-    // edges) and passes any count, so the planner takes the apply, and agrees with direct evaluation.
-    let (_, _, symbolic) = agree(&table_switch(true, &all), "64 cases, nine input bits");
+    // With ten input wires the activation bound grows as 65^t (the switch's edges). The planner
+    // takes the apply at B=100 and agrees with direct evaluation.
+    let (_, _, symbolic) = agree(&table_switch(true, &all), "64 cases, ten input bits");
     assert_eq!(symbolic[0].reached, None, "the planner");
 }
 
@@ -705,11 +704,10 @@ done:
     assert_eq!((counts.route_cells, counts.copies), (u128::MAX, 3), "{counts}: unbounded");
 }
 
-/// A load whose enabled inputs take two addresses outside every declared segment is still refused by name on
-/// this route (the next step's subject); with one address it is an ordinary access.
+/// A varying load can read ordinary bytes outside declared segments on the activation route at B=100.
 #[test]
-fn a_two_address_load_outside_declared_data_is_refused_by_name() {
-    for (offset, refused) in [("%x", true), ("0", false)] {
+fn a_two_address_load_outside_declared_data_reads_private_memory() {
+    for offset in ["%x", "0"] {
         let body = format!(
             "entry:
     %x = load i8 %b
@@ -727,16 +725,10 @@ start:
     ret"
         );
         let module = module(1, 1, "", &body, &large_helper(HELPER_DEPTH), 100);
-        if !refused {
-            agree(&module, "one address");
-            continue;
-        }
-        let main = module.function_named("main").expect("main");
-        for mode in MODES {
-            let mut executor = Executor::new(&module, main, &[], Options::default()).expect("start");
-            let outcome = executor.run_emitted(&mut GateCompiler::new(mode, |_: &str, _: &CompiledApply| {}));
-            let text = format!("{outcome:?}");
-            assert!(text.contains("a proved address bound within a declared memory region"), "{mode:?}: {text}");
+        let (state, _, measured) = agree(&module, "undeclared addresses");
+        assert_eq!(measured[0].counts().copies, 0);
+        for (config, _) in &state.quantum.amplitudes {
+            assert_eq!(config[1], 0);
         }
     }
 }

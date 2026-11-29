@@ -28,10 +28,10 @@ front/test.sh                                # builds bennett-front, runs its te
 ```
 
 Counting compiles supported applied integer functions into gates. It can use control gates for
-qubit-dependent choices and loops with program-proved pass counts. Loads and stores at
-definite addresses use a private byte map. Varying addresses use the same map for accesses
-proved to fit in declared data regions. Memory and stack operations under qubit-dependent
-control use the shared step machine. Run the same circuits on the
+qubit-dependent choices and loops with program-proved pass counts. Loads and stores use a private
+byte map. Varying accesses select among addresses consistent with their known bits or with a replay
+of the enabled inputs. Memory and stack operations under qubit-dependent control use the shared
+step machine. Run the same circuits on the
 simulator with `bennett run --apply-circuit auto program.bn`. The simulator, counter and OpenQASM device accept
 `--apply-circuit step-machine` to select general instruction dispatch when control depends on qubits.
 The simulator defaults to direct evaluation. Either `--machine-meaning` or `--allow-region-faults`

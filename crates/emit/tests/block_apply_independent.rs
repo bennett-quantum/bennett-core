@@ -2,8 +2,8 @@
 
 use std::fmt::Write;
 
-use bennett_emit::{ApplyError, ApplyMode, Construction, CountingDevice, GateCompiler};
-use bennett_exec::{ApplyReport, Device, Executor, Options, Outcome, RunError, Snapshot};
+use bennett_emit::{ApplyMode, Construction, CountingDevice, GateCompiler};
+use bennett_exec::{ApplyReport, Device, Executor, Options, Outcome, Snapshot};
 use bennett_ir::{Fault, ValidModule, load};
 
 const MODES: [ApplyMode; 2] = [ApplyMode::Automatic, ApplyMode::StepMachine];
@@ -528,7 +528,7 @@ entry:
 }
 
 #[test]
-fn a_varying_address_in_the_block_is_refused_by_name() {
+fn a_varying_address_reads_from_the_private_block() {
     let data = format!("data 128 = i32 0x00a2b000\n{}", words(160, [1, 0, 1, 0, 1, 2, 0, 8, 3, 2]));
     let body = "
     %index = load i8 %p
@@ -542,22 +542,12 @@ fn a_varying_address_in_the_block_is_refused_by_name() {
     let setup = format!("{REGISTERS}\n    h %q[0]\n    s %q[0]");
     let call = CALL.replace("160, 0", "160, 2");
     let (module, steps) = block_program(&data, body, &setup, &call);
-    let mut direct = paused(&module, steps);
-    let before = direct.snapshot();
-    assert_eq!(direct.step(), None);
+    let (before, after, _) = compare(&module, steps, "varying block address at B=64");
     for (config, amplitude) in &before.quantum.amplitudes {
         let mut target = config.clone();
         target[1] = if config[0] == 0 { 0xb0 } else { 0xa2 };
-        assert!((direct.snapshot().quantum.amplitude(&target) - amplitude).norm() <= 1e-9);
+        assert!((after.quantum.amplitude(&target) - amplitude).norm() <= 1e-9);
     }
-    let error = ApplyError::Unsupported {
-        callee: module.function_named("block").expect("block"),
-        block: bennett_ir::BlockId(0),
-        index: 4,
-        operation: "load",
-        route: "a proved address bound within a declared memory region",
-    };
-    assert_failed_step(&module, steps, Outcome::Stopped(RunError::Apply(error)), "varying block address", false);
 }
 
 #[test]

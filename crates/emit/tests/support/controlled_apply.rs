@@ -201,45 +201,27 @@ fn qubit_choice_in_an_ordinary_loop_uses_control_gates() {
 }
 
 #[test]
-fn varying_stores_under_and_after_a_qubit_choice_are_refused_before_apply_gates() {
-    for (line, choice, store_block) in [
-        ("yes:", "br %bit, yes, no", 3),
-        ("latch(i8 %value):", "br %bit, yes, no", 5),
-        ("yes:", "switch i1 %bit, 1: yes, default: no", 3),
+fn varying_stores_under_and_after_a_qubit_choice_use_private_memory() {
+    for (line, choice) in [
+        ("yes:", "br %bit, yes, no"),
+        ("latch(i8 %value):", "br %bit, yes, no"),
+        ("yes:", "switch i1 %bit, 1: yes, default: no"),
     ] {
         let source = ORDINARY_LOOP
             .replace("entry:", "entry:\n    %p = zext i3 %x to i64")
             .replace(line, &format!("{line}\n    store i8 9, %p"))
-            .replace("br %bit, yes, no", choice);
+            .replace("br %bit, yes, no", choice)
+            .replace("    ret %acc", "    %read = load i8 %p\n    %result = xor i8 %acc, %read\n    ret %result");
         let module = control_example(&source, 3, ", i3 3");
         for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
             compare_controls(&module, 0, mode, |_| (0, 1));
-            let mut device = CountingDevice::default();
-            let mut compiler = |input: ApplyInput<'_>| Ok(compile_apply_with(input, mode)?.block);
-            let entry = module.function_named("main").expect("main function");
-            let run = Executor::run_on_with_apply(
-                &module,
-                entry,
-                &[ORDINARY_LOOP_STEPS + 4],
-                None,
-                &mut device,
-                &mut compiler,
-            )
-            .expect("run to the compiler refusal");
-            assert!(matches!(
-                run.outcome,
-                Outcome::Stopped(RunError::Apply(ApplyError::Unsupported {
-                    block: bennett_ir::BlockId(actual),
-                    index: 0,
-                    operation: "store",
-                    route: "a proved address bound within a declared memory region",
-                    ..
-                })) if actual == store_block
-            ));
-            let counts = device.counts();
-            assert_eq!((counts.one_qubit, counts.two_qubit, counts.toffoli), (6, 1, 0));
-            assert_eq!(counts.peak_qubits, 17);
-            assert_eq!(counts.zero_released_qubits, 0);
+            compare_controls(&module, ORDINARY_LOOP_STEPS + 6, mode, |x| {
+                let odd = x % 2 == 1;
+                let delta = 3 * x as u8;
+                let accumulator = if odd { delta } else { 0u8.wrapping_sub(delta) };
+                let stored = if odd || line.starts_with("latch(") { 9 } else { 0 };
+                (u64::from(accumulator ^ stored), 0)
+            });
         }
     }
 }

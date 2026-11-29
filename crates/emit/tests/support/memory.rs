@@ -4,7 +4,7 @@ use bennett_emit::{
     ApplyError, ApplyInput, ApplyMemory, ApplyMode, Argument, CompiledApply, Construction, MemoryCounts,
     compile_apply_with,
 };
-use bennett_exec::{Executor, Options, Outcome, RunError};
+use bennett_exec::{Executor, Options, Outcome};
 use bennett_ir::{Fault, ValidModule, load};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -467,7 +467,7 @@ fn held_zero_and_out_of_bounds_respect_the_first_attempt() {
 }
 
 #[test]
-fn a_varying_address_is_refused_only_when_attempted() {
+fn a_varying_address_reads_ordinary_bytes_outside_declarations() {
     let module = module(
         r#"
 func @f(i3 %x) -> i8 {
@@ -480,17 +480,9 @@ entry:
         "",
     );
     compare(&module, "before varying address", 1, ApplyMode::Automatic);
-    let entry = module.function_named("main").expect("main");
-    let mut executor = Executor::new(&module, entry, &[2], Options::default()).expect("executor");
-    let mut compile = |input: ApplyInput<'_>| Ok(compile_apply_with(input, ApplyMode::Automatic)?.block);
-    assert!(matches!(
-        executor.run_emitted(&mut compile),
-        Outcome::Stopped(RunError::Apply(bennett_exec::ApplyError::Unsupported {
-            operation: "load",
-            route: "a proved address bound within a declared memory region",
-            ..
-        }))
-    ));
+    let (_, counts, actual) = compare(&module, "varying address without a declaration", 3, ApplyMode::Automatic);
+    assert_eq!(actual, vec![(0, 0); 8]);
+    assert_eq!((counts.varying_loads, counts.candidate_bytes), (1, 8));
 }
 
 #[test]
@@ -1162,7 +1154,7 @@ entry:
 }
 
 #[test]
-fn a_varying_load_checks_the_full_span_against_its_declaration() {
+fn a_varying_load_can_cross_the_end_of_a_declaration() {
     let module = module(
         r#"
 data 32 = i16 513
@@ -1180,17 +1172,9 @@ entry:
     );
     for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
         compare(&module, "before an undeclared span", 3, mode);
-        let entry = module.function_named("main").expect("main");
-        let mut executor = Executor::new(&module, entry, &[4], Options::default()).expect("executor");
-        let mut compiler = |input: ApplyInput<'_>| Ok(compile_apply_with(input, mode)?.block);
-        assert!(matches!(
-            executor.run_emitted(&mut compiler),
-            Outcome::Stopped(RunError::Apply(ApplyError::Unsupported {
-                operation: "load",
-                route: "a proved address bound within a declared memory region",
-                ..
-            }))
-        ));
+        let (_, counts, actual) = compare(&module, "varying span across a declaration", 6, mode);
+        assert_eq!(actual, (0..8).map(|x| (1 + x % 2, 0)).collect::<Vec<_>>());
+        assert_eq!((counts.varying_loads, counts.candidate_bytes), (1, 4));
     }
 }
 
@@ -1438,88 +1422,67 @@ done:
 }
 
 #[test]
-#[ignore = "heavy: 2^20 gate replay cutoff"]
-fn address_replay_includes_the_gate_limit_and_stops_above_it() {
-    const LIMIT: u64 = 1 << 20;
-    const XORS_PER_PASS: u64 = 64;
-    const PASSES: u64 = LIMIT / (16 * XORS_PER_PASS);
-    const PADDING_END: u64 = 8 + (XORS_PER_PASS + 3) * PASSES;
-    let padding = (0..XORS_PER_PASS).map(|i| format!("    %padding{i} = xor i8 %pad, %rotated\n")).collect::<String>();
-    let module = load(&format!(
-        r#"
-memory {MEMORY}
+fn replay_uses_the_work_of_the_known_bits_fallback() {
+    for (padding, varying_loads) in [("", 0), ("    %extra_gate = and i1 %low, %next\n", 1)] {
+        let module = module(
+            &format!(
+                r#"
 data 33 = i8 42
-func @f(i8 %pad, i1 %extra) -> i8 {{
+func @f(i3 %x) -> i8 {{
 entry:
-    %active = trunc i8 %pad to i1
-    %offset = zext i1 %active to i64
-    %p = or i64 %offset, 32
-    %lower = lshr i8 %pad, 1
-    %upper = shl i8 %pad, 7
-    %rotated = or i8 %lower, %upper
-    %other = trunc i8 %rotated to i1
-    br emit(i16 0)
-emit(i16 %pass):
-{padding}    %next = add i16 %pass, 1
-    %finished = icmp eq i16 %next, {PASSES}
-    br %finished, tail, emit(%next)
-tail:
-    br %extra, one_more, dispatch
-one_more:
-    %extra_gate = and i1 %active, %other
-    br dispatch
-dispatch:
-    br %active, read, done
+    %low = trunc i3 %x to i1
+    %shift = lshr i3 %x, 1
+    %next = trunc i3 %shift to i1
+    %product = and i1 %low, %next
+    %offset = xor i1 %product, %next
+{padding}    %wide = zext i1 %offset to i64
+    %address = or i64 %wide, 32
+    br %low, read, done
 read:
-    %v = load i8 %p
+    %v = load i8 %address
     ret %v
 done:
     ret 7
 }}
 "#
-    ))
-    .expect("gate replay module");
-    let held = Default::default();
-    let mut image = [0; MEMORY];
-    image[33] = 42;
-    let compile = |extra, budget| {
-        compile_apply_with(
-            ApplyInput {
-                module: &module,
-                callee: module.function_named("f").expect("f"),
-                args: &[Argument::Register(0..8), Argument::Value(extra)],
-                out: 8..16,
-                fault: 16..21,
-                budget,
-                entry_fault: None,
-                stack_available: MEMORY as u64,
-                memory: Some(ApplyMemory::new(&image, &held)),
-                scratch_start: 21,
-            },
-            ApplyMode::StepMachine,
-        )
-    };
+            ),
+            "",
+        );
+        // Two possible starts cost four cells to enumerate and check. The guard word
+        // and the three gates computing the offset use all four. An extra gate makes
+        // the proof decline, so the load can use both starts across the declaration.
+        let budget = 10 + u64::from(!padding.is_empty());
+        let (_, counts, actual) = compare(&module, "address proof allowance", budget, ApplyMode::StepMachine);
+        assert_eq!(actual, (0..8).map(|x| (if x % 2 == 0 { 7 } else { 0 }, 0)).collect::<Vec<_>>());
+        assert_eq!(counts.varying_loads, varying_loads);
+    }
+}
 
-    // Each XOR uses two CNOTs per bit. The budget fault at the end of the
-    // padding adds its XOR, and the reverse path repeats the padding.
-    let padded = compile(0, PADDING_END).expect("emit the padding at the replay limit");
-    assert_eq!(padded.block.ops().len() as u64, 2 * LIMIT + 2 + u64::from(Fault::Budget.code().count_ones()));
-
-    // The extra AND adds one gate. Only replay can exclude undeclared byte 32.
-    let budget = PADDING_END + 16;
-    assert!(
-        matches!(
-            compile(1, budget),
-            Err(ApplyError::Unsupported {
-                operation: "load",
-                route: "a proved address bound within a declared memory region",
-                ..
-            })
-        ),
-        "address proof must fall back above the gate limit"
+#[test]
+fn replay_covers_the_high_input_bit_when_candidate_work_pays_for_it() {
+    let module = module_with_width(
+        r#"
+data 256 = i8 42
+func @f(i9 %x) -> i8 {
+entry:
+    %address = zext i9 %x to i64
+    %selected = icmp eq i9 %x, 256
+    br %selected, read, done
+read:
+    %value = load i8 %address
+    ret %value
+done:
+    ret 7
+}
+"#,
+        "",
+        9,
     );
-    let at_limit = compile(0, budget).expect("the guard proves address 33 at the gate limit");
-    assert_eq!(at_limit.memory.varying_loads, 0);
+    // At B=5, only address 256 is read. Replaying eight words can replace
+    // enumerating and checking all 512 addresses compatible with the known bits.
+    let (_, counts, actual) = compare(&module, "nine-input address replay", 5, ApplyMode::StepMachine);
+    assert_eq!(actual, (0..512).map(|x| (if x == 256 { 42 } else { 7 }, 0)).collect::<Vec<_>>());
+    assert_eq!(counts, MemoryCounts::default());
 }
 
 #[test]
