@@ -1,11 +1,12 @@
 # HANDOFF
 
-Updated on 2026-11-29 through `4fb745f7`, after the maintainer stopped the run of 27 to 29 November at 13:41 UTC
-("stop new work; land what is left"). Nothing is running. The file of 2026-11-28 (through `6e608d2`) is kept whole in
-`docs/RECORDS.md`, part two, "The HANDOFF of 2026-11-28": its older decisions, the refusals and debts of the frozen
-layer and the landing and review lists are there. The detail of the stop (each branch left, its checks and review
-findings, the prototypes) is in `docs/RECORDS.md`, part one, "The stop of 2026-11-29". Measurements and earlier
-decisions are in `docs/RECORDS.md`.
+Updated on 2026-11-30 through `7c98c3b4`, after the run that settled the branches left when the maintainer stopped
+the run of 27 to 29 November at 13:41 UTC ("stop new work; land what is left"): two steps landed, the rest is
+archived. Nothing is running. The file of 2026-11-28 (through `6e608d2`) is kept whole in `docs/RECORDS.md`, part
+two, "The HANDOFF of 2026-11-28": its older decisions, the refusals and debts of the frozen layer and the landing and
+review lists are there. Each branch left by the stop, its checks and review findings, is in `docs/RECORDS.md`, part
+one, "The stop of 2026-11-29"; what became of each, in "The branches settled on 2026-11-30". Measurements and
+earlier decisions are in `docs/RECORDS.md`.
 
 ## Milestone 1 is reached (2026-11-29)
 
@@ -38,14 +39,14 @@ default `-O2`. One budget per `apply` for bind, step, read and reset with every 
 is restored byte for byte and the fault register holds 0 with certainty; the final distribution equals the
 stand-in's within 10^-6 (ID 15 at 0.961319). Heavy tier, 2,101 s and 2.3 GB:
 `SQLITE_DIR=<amalgamation directory> front/test.sh --test handles_sqlite -- --ignored`. A witness of the same shape
-without SQLite runs in every test pass. This is the simulator's direct evaluation. SQLite in gates has a first count,
-on a branch whose review found defects (`wip/o19-sqlg1`, below), so it is not a result yet: 16 rows at `-O0`,
-7,383,678 Toffolis per oracle and a peak of 1,223,561 qubits.
+without SQLite runs in every test pass. This is the simulator's direct evaluation. SQLite in gates is not a result:
+its step 1 was archived on 2026-11-30 (below), and the counts measured on it are an archived branch's, in
+`docs/RECORDS.md`.
 
-## The run stopped (2026-11-29)
+## The run stopped (2026-11-29), its branches settled (2026-11-30)
 
-Landed since the last documents commit (`de5c9ec2`), each by its unit tip with the four checks: the front tests
-clippy clean with `--all-targets`, and `scripts/check.sh` runs `cargo clippy --workspace --all-targets` (`41b8a492`);
+Landed in the stopped run after its documents commit `de5c9ec2`, each by its unit tip with the four checks: the
+front tests clippy clean with `--all-targets`, and `scripts/check.sh` runs `cargo clippy --workspace --all-targets` (`41b8a492`);
 Shor for 15 and 21 in handle form against the hand-built circuit, the factor of two asserted (`de0fccfc`); C Collatz
 through the emitter in handle form, right at every budget, with a cost debt (question 11; `045d9724`); the
 journal-content lookups in handle form, slopes equal to the old form's within 0.002 words per step (`7abc5c26`);
@@ -53,21 +54,31 @@ reductions in a floating-point runtime expanded before its own lowering, so no c
 routine needed (`b981696a`); argument bits a system call does not define answered as Linux v7.0 answers them, for
 `mmap`, `mprotect`, `open`, `fcntl`, `newfstatat` and `unlinkat` (`20506bba`, `4fb745f7`).
 
-Branches left on the remote, none landed; each has its next step in `docs/RECORDS.md`. The `wip/` branches not named
-here hold work that is on `main` and are kept as the stop ordered.
+On 2026-11-30 the branches left by the stop were landed or archived. Landed, each with a review and its re-check,
+by tip with the four checks (at `7c98c3b4`: `cargo test` 915/0/17, `front/test.sh` 609/0/64):
+- Rename onto an ancestor directory answered as Linux v7.0 does: the old name over the new `EINVAL`, the new over the
+  old `ENOTEMPTY`, after the lookups and `EBUSY`, before the trailing-slash `ENOTDIR` and the type checks; the case
+  `rename-ancestor` has 30 rows, 7 of which differed from Linux before, and passes twice in a row (`79dcfec5`,
+  `a923c856`).
+- Test files and scripts only: the harnesses' whole-run step limits counted; the Shor and in-place configuration
+  peaks computed from fixture widths, periods and attempts, the address-space limits from the storage each witness
+  excludes, the partial-write limit from the full trace size; the two wall-clock deadlines of the manual
+  `rt/musl/test-sigjmp.py` comparison removed (`c2e61b24`, `14ef0945`, `7c98c3b4`).
 
-| Branch, tip | What | State |
-|---|---|---|
-| `wip/o19-sqlg1` `0c03b612` | SQLite in gates, step 1: copies made where execution reaches them; the 16,384 copy limit replaced by the smaller of two computed counts | checks pass, every count row equal; review: F1 blocker (slot numbers wrap past 32 bits), F2–F8 major; fixes for six written outside the tree, not built; F5 and F9 for the advisor |
-| `wip/o19-sqlscale` `aead0007` | the SQLite scaling harness on step 1 (16, 64, 512 rows) | the 16-row count above; 64 interrupted, 512 not run |
-| `wip/o19-consts` `5632814c` | `docs/CONSTANTS.md` and its check in `scripts/checks.py` | three rounds; the last: S1–S5 major, S6–S7 minor (scanner gaps) |
-| `wip/o19-limtools` `7ae82ea9` | bare limits outside the emitter (M1, B12, B13, B16, B21–B27) | checks pass (musl suite not run); review: two regressions |
-| `wip/o19-limemit` `a20947a5`, `wip/o19-limemitb` `5efbb361` | the emitter's caps B3–B5, B7, B9–B11 | work in progress; B6 and B8 wait for question 11 |
-| `wip/o19-rtnext` `a45a4cf3` | rename onto an ancestor answered as Linux (step 2) | its test fails on a rerun (a directory left behind) |
-| `wip/o19-port4` `d106d015` | the coherent class restated in handle form; 308 old tests matched one by one; ports of the in-place updates, Grover and the journal checks | review: R1–R12, the fix round half done outside the tree |
-| `wip/o19-portp-a` `fb67e314`, `wip/o19-portp-c` `bf16afd9` | 61 and 32 of the 157 old tests of class P in handle form (`portp-b`'s 64 are outside the tree) | drafts, never run |
-| `wip/o19-shapes` `6dd135ee` | the two shapes without a handle equal beside explicit-apply programs | counts not run |
-| `wip/o19-ttol`, `-tbudget`, `-tcaps`, `-ttime` | test tolerances, run budgets, configuration caps and timeouts derived or removed | default `cargo test` passes; the other checks unfinished |
+Archived under `refs/archive/2026-11-30/wip/` on the remote, the fix rounds kept outside the tree; each is redone
+after the restructure ("Next steps"). The remote holds `main` and no `wip/` branch.
+- SQLite in gates step 1 and its scaling harness (`o19-sqlg1`, `o19-sqlscale`): the fix round's rule crediting a
+  function's proof once made the emitter refuse a nonrecursive indirect call that `main` compiles.
+- The emitter's charge weights (`o19-limemit`): with the eight-input cap gone a newly eligible in-place modular plan
+  replaced a one-bit circuit of 0 Toffolis and 0 scratch qubits by one of 196 and 10; the fix made another row worse.
+- The bare limits outside the emitter (`o19-limtools`): after the fix round a gate can still exceed a lowered memory
+  allowance and return success, and the fix's reservation refuses a program that `main` runs.
+- The handle-form ports and the coherent class restated (`o19-port4`): after two fix rounds three tests still
+  checked less than they claim and one row of the restatement misplaced a phase; no finding about a compiler result.
+- The two shapes (`o19-shapes`): built on `o19-port4`, so run for their numbers only (question 8). The test
+  tolerances (`o19-ttol`): after two fix rounds some were still wider than their derivations.
+- Archived by the advisor before the run: the constants table (`o19-consts`), the second emitter-caps branch
+  (`o19-limemitb`) and two drafts of class-P ports (`o19-portp-a`, `o19-portp-c`).
 
 Three prototypes of saved decisions over the private block, kept outside the repository, reach the old form's
 Collatz counts at both levels (20,252 Toffolis, peak 15,327, against 150,974 and 62,193 today); one checked every
@@ -132,7 +143,7 @@ says why the handle interface has no counterpart of each. Full text: the 2026-11
 
 From the repository root, in the foreground (`CARGO_BUILD_JOBS=3` on the shared laptop):
 
-- On `4fb745f7` with this file: `cargo test` 915 passed, 0 failed, 17 ignored; `front/test.sh` 608 passed, 0 failed,
+- On `7c98c3b4` with this file: `cargo test` 915 passed, 0 failed, 17 ignored; `front/test.sh` 609 passed, 0 failed,
   64 ignored; `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` and `scripts/checks.py` pass. Ignored
   tests name their reasons (heavy runs, defect witnesses, musl-linked checks after `rt/musl/build.py`).
   `front/test.sh` needs LLVM 18, clang 18 and CMake.
@@ -163,9 +174,12 @@ The newest first. Decisions before 2026-11-25 stand as the 2026-11-28 file lists
 about code under a qubit (D1–D4 of 2026-11-19, several of 2026-11-17 and 2026-11-18) become history with the old
 layer's removal.
 
-**Taken by the advisor during the run of 27 to 29 November: advisor's decisions, cheap to reverse, listed for the
+**Taken by the advisor from 27 to 30 November: advisor's decisions, cheap to reverse, listed for the
 maintainer to confirm or reverse.**
 
+- **2026-11-30, settling the stop's branches:** a branch with a finding open after its last fix round is archived,
+  not patched further (`o19-port4` by the advisor's ruling); the test harnesses' limits landed without the
+  tolerances, which they do not depend on. Reason: the stop allowed landing with review and checks, not new rounds.
 - **2026-11-29, coverage counts are not limits:** seeds, samples and repetitions in tests stay named parameters,
   exhaustive where the domain is small; a statistical test states its false-failure probability and derives its
   counts from it. Awaiting the maintainer (question 10).
@@ -186,7 +200,8 @@ maintainer to confirm or reverse.**
   `refs/archive/2026-11-28/wip/o19-reachbuild`); modular exits landed with their compile-work debt; sleeps copy the
   whole request before checking it; a program's claims on its own functions trusted as clang trusts them.
 
-Each in full, with its reason: `docs/RECORDS.md`, part two, "Decisions the advisor took, 27 to 29 November".
+Each in full, with its reason: `docs/RECORDS.md`, part two, "Decisions the advisor took, 27 to 29 November"; the
+one of 2026-11-30 in part one, "The branches settled on 2026-11-30".
 
 **Taken within the run, cheap to reverse, not reversed:** the baseline is compiled beside every unit (no cache);
 `returns_twice` stays on calls through pointers; the optimisation after the check is clang run again on the checked IR
@@ -198,11 +213,14 @@ a block"); the C library steps landed with one tooling defect open, fixed since 
 - **2026-11-29, the stop:** no new work; land what is left with its review and the four checks; the old layer stays.
 - **2026-11-29, no bare numeric limits** (binding). Every fixed limit, threshold or cap in the tools is a definition
   with its reference or is derived in writing; a new bare limit is a review finding that stops a landing. The table
-  that records them and its check did not land (`wip/o19-consts`). On `main` 39 bare rows are left by that table's
-  count at `b981696a`: the emitter 13, the CLI and executor 4, the runtime's link and build scripts 6, the native stand-in 6, the
-  front end and `bq.h` 3, the mutation script 2, the frozen layer 5. The tests add, by the inventory at `41b8a492`, 143
-  tolerance lines, most whole-run step budgets and four configuration caps. The branches above would remove the copy limit (SQLite step 1), 11 rows
-  outside the emitter (`wip/o19-limtools`) and 75 tolerance rows of the tests (`wip/o19-ttol`).
+  that records them and its check did not land (archived). By that archived table's count at `b981696a`, 39 bare
+  rows are in the tools: the emitter 13, the CLI and executor 4, the runtime's link and build scripts 6, the native
+  stand-in 6, the front end and `bq.h` 3, the mutation script 2, the frozen layer 5; nothing landed since changes
+  them. In the tests the inventory at `41b8a492` counted 143 tolerance lines, 66 whole-run step budgets, 7
+  configuration caps (3 derived), 4 address-space caps and 3 timeouts. Since then the harnesses' whole-run step
+  limits, configuration peaks, address-space limits and partial-write limit were counted or derived and two
+  deadlines removed (`c2e61b24`, `14ef0945`, `7c98c3b4`), a few kept bare where a derived one would check less
+  (`docs/RECORDS.md`); not recounted. The tolerance lines are unchanged.
 - **2026-11-27, the eighteen choices of the handle interface**, none open: names and codes, handles and layouts,
   device operations, named stops and fault reporting, block placement and budgets, musl allocation, the
   floating-point environment, wires and OpenQASM comments, one value identity in the emitter's proofs, the native
@@ -245,13 +263,23 @@ a block"); the C library steps landed with one tooling defect open, fixed since 
 7. **Strict mode at a faulting handle `apply`.** The register form stops the run in strict mode when it faults for
    some input; the block form never stops, it records the fault count and weight (`docs/DESIGN.md`, "`apply` to a
    block"). Should strict mode stop there too?
-8. **The coherent class during the removal.** The nine shapes are restated in handle form on `wip/o19-port4`, each
-   with its handle test and proved under the claims' premises, claim 12 open (the review asks that the rows say so,
-   R6 to R9). Two forms have no handle equal: qubits in C memory after a store (row 5's form) and the inference
-   itself; `wip/o19-shapes` sets each beside an explicit-apply program, counts not run.
-   Of the 308 old tests, 75 have a handle equal; of the other 233, 157 test a property worth keeping (class P, ports
-   drafted) and 76 test the inference itself (class I). May the class lose the two shapes, and the 76 go with the
-   layer?
+8. **The coherent class during the removal.** The archived `o19-port4` restated the nine shapes in handle form, each
+   with its handle test, proved under the claims' premises with claim 12 open (question 12). Two forms have no handle
+   equal: a held byte (qubits in C memory after a store, row 5's form) and an inferred control. The archived
+   `o19-shapes` set each beside an explicit-apply program; both forms agree before the first measurement at `-O0`
+   and `-O2`, by direct evaluation and with emitted gates. Its numbers, old form / handle form, steps = controller +
+   applied, summed over the inputs (from an archived branch, not in the tree):
+
+   | Shape | Level | Returns | Budget | Steps | Toffolis | Scratch | Peak |
+   |---|---|---|---|---|---|---|---|
+   | Held byte | `-O0` | 4, 7 | 5 | 76 + 9 / 376 + 10 | 0 / 0 | 0 / 0 | 39 / 14 |
+   | Held byte | `-O2` | 4, 7 | 5 | 76 + 7 / 60 + 10 | 0 / 0 | 0 / 0 | 39 / 14 |
+   | Inferred control | `-O0` | 0, 1, 2, 7 | 7 | 38 + 3 / 575 + 28 | 1 / 2 | 0 / 1 | 39 / 9 |
+   | Inferred control | `-O2` | 0, 1, 2, 7 | 7 | 38 + 3 / 103 + 28 | 1 / 2 | 0 / 1 | 39 / 9 |
+
+   The archived match of the old tests counted 322: 70 with a handle equal (57 full, 13 partial) and 252 without,
+   of which 157 test a property worth keeping (class P), 76 test the inference itself (class I) and 19 were
+   downgraded from claimed equals. May the class lose the two shapes, and the 76 go with the layer?
 9. **The device's memory size** (B14, B15). The runtime's arena and the link's stack default to 1 MiB each, bare
    numbers. The advisor recommends one required input, the device's memory size, with the arena being what is left
    after static data and stack. Alternatives: two required inputs, or a cited default (Linux's 8 MiB stack).
@@ -264,23 +292,32 @@ a block"); the C library steps landed with one tooling defect open, fixed since 
     (B6) and the work allowance (B8) cannot be replaced by "a proof spends at most the replaced emission" without
     making rows worse. Keep a stated allowance for that one analysis (a definition you accept), emit both and keep
     the cheaper (about twice the time), or charge per input against a bound on the saving (none written yet)?
+12. **A warning on a tested-only shape while claim 12 is open?** `docs/DESIGN.md` asks the front to warn on a shape of
+    the coherent class that is tested only, not proved. As the archived restatement was built, every row except
+    gates without a control list and the phase rotation rests on claim 12, which is open (question 4). Warn on those
+    rows while claim 12 is open, or check claim 12 first? The advisor recommends checking claim 12 first, with no
+    warning meanwhile.
 
 ## Next steps
 
-In order, when the maintainer resumes; nothing here changes the old layer before its removal. Each branch's next
-step in detail: `docs/RECORDS.md`, "The stop of 2026-11-29".
+In order, when the maintainer resumes; the archived work is redone after the restructure of the work that the
+maintainer is deciding, from its archived branch and the fixes kept outside the tree; nothing here changes the old
+layer before its removal. Each branch's findings: `docs/RECORDS.md`, "The stop of 2026-11-29" and "The branches
+settled on 2026-11-30".
 
-1. **Bring the branches near landing to it:** the runtime's rename (cleanup in its test, then the checks), the
-   constants table (S1–S7), the tools' limits (the two regressions, the musl suite, a full review), then the
-   test-harness branches once their checks pass.
-2. **SQLite in gates, step 1:** build the audit fixes, F5 and F9 to the advisor, the count test; then the scaling
-   rows (16, 64, 512) on the reviewed step, and the design note's later steps.
+1. **The limits:** the constants table with its scanner gaps closed (S1–S7); outside the emitter, M1, B13, B16, the
+   stand-in's `strtok_r` and the column bound (they passed review), then the memory allowance (B12) checked inside a
+   gate too, without refusing a program `main` runs; the test tolerances, none wider than its derivation.
+2. **SQLite in gates, step 1:** the audit's fixes with a proof-credit rule that keeps every call `main` compiles;
+   then the scaling rows (16, 64, 512) on the reviewed step, and the design note's later steps.
 3. **Collatz:** saved decisions over the private block as a reviewed emitter step from the prototypes (question 11).
-4. **Replacements, then the removal:** port4's fix round, the 157 class-P ports, the two shapes and question 8; then
-   the removal commit on `wip/o19-remove-old` (pinned first under `refs/archive/<date>/old-layer`; about 8,500 lines
-   of `front/src`, `bennett.h`, `docs/MARKERS.md` and 25 test files), reviewed, the four checks and the heavy tier on
-   its tip; it lands on the advisor's order only.
-5. **The emitter's caps** (B3 to B11) after question 11; the runtime's arena and stack after question 9.
+4. **Replacements, then the removal:** the restatement and ports of `o19-port4` with tests that check what they
+   claim, the 157 class-P ports, the two shapes and questions 8 and 12; then the removal commit on a branch of
+   its own (the old layer pinned first under `refs/archive/<date>/old-layer`; about 8,500 lines of `front/src`,
+   `bennett.h`, `docs/MARKERS.md` and 25 test files), reviewed, the four checks and the heavy tier on its tip; it
+   lands on the advisor's order only.
+5. **The emitter's caps** (B3 to B11) after question 11, no row worse than `main`; the runtime's arena and stack
+   after question 9.
 6. **Front and runtime debts** below, in their order.
 
 ## Debts
@@ -294,7 +331,8 @@ kept as calls, code under a qubit) are in the 2026-11-28 file in `docs/RECORDS.m
   `setjmp`/`longjmp`, a varying address with no proved bound, an impossible recursive target from joined address
   bits. Saved decisions trace at most eight argument qubits and 2^20 attempts; the modular value proof enumerates at
   most eight exponent qubits; the call planner knows the block's bytes only in the entry block. These limits are
-  bare and the rule forbids them (the maintainer's decision above); their replacements are on the branches above.
+  bare and the rule forbids them (the maintainer's decision above); the replacements written for them were archived
+  (Next steps 2 and 5).
 - Collatz in handle form takes the step machine, not saved decisions, since the emitter tries saved decisions only
   for an applied function without memory: 150,974 Toffolis against 20,252. Route: saved decisions over the
   private block, as the prototypes do (question 11).
@@ -322,7 +360,7 @@ kept as calls, code under a qubit) are in the 2026-11-28 file in `docs/RECORDS.m
 - A whole-register measurement or a register-form `apply` operand over 128 qubits is refused (route: slice
   measurement, or a copy into a narrower register). † `out_of_handles` is tested by the device only.
 - The simulator's live-qubit total is capped at 2^32 − 1 by its 32-bit counters, below what the device admits
-  (route on `wip/o19-limtools`).
+  (route: 64-bit counts, written on the archived `o19-limtools` and passed review there; Next steps 1).
 
 **Front (handle path) and driver.**
 - † The mark says where a function was compiled, not that nobody forged it in hand-written IR. † Refused by name: a
@@ -350,7 +388,6 @@ kept as calls, code under a qubit) are in the 2026-11-28 file in `docs/RECORDS.m
   legaliser).
 
 **Runtime** (`rt/musl/README.md`).
-- Rename of a file onto its own ancestor directory answers `EISDIR` or `ENOTDIR` where Linux answers `ENOTEMPTY`.
 - Flags Linux defines that the model does not (`O_ASYNC`, `O_DIRECT`, `O_NOATIME`, `O_PATH`, `AT_EMPTY_PATH`,
   `PROT_EXEC`, the lock, owner, lease, pipe, seal, hint and delegation commands of `fcntl`) stop by name.
 - A request past the end of device memory stops with `out_of_bounds` where Linux gives `EFAULT` (route: the runtime
@@ -372,14 +409,15 @@ non-strict 16-bit helper inlined into a strict caller can be refused at `-O2`; `
 no seconds-long guarantee; the attribute inventory covers the measured envelope only. `docs/DESIGN.md`:
 `stackrestore` accepts an in-range pointer never saved, and the `apply` finite-state argument needs the bound on
 zero-slot call depth from `B`. Coherence: the front should warn on a tested-only shape, and proofs are missing for
-gate loops, updates in loops, applied calls and retained overwrites (question 8). Old names
+gate loops, updates in loops, applied calls and retained overwrites (questions 8 and 12). Old names
 (`ApplyJournal::branches`, `BranchJournal`, `Stats::leftover_qubits`, the front's `branches`) and large files: each
 when next changed. The model paper's `pf2.sty` has no redistribution licence. A passing suite is evidence, not proof.
 
 ## Which commits no independent check has covered
 
 Every code step of the 27 to 29 November run had a review of record before it landed, and its fix rounds a
-re-check; test-only steps landed on a read of their diff. Steps that landed with a finding open are named above (the
+re-check; test-only steps landed on a read of their diff. The five commits landed on 2026-11-30 each had a review
+and a re-check. Steps that landed with a finding open are named above (the
 modular exits' compile work, the reductions inside a floating-point runtime). Not independently checked: the documents-only commits,
 this one included, and `58d6e4b` in the frozen layer. The list commit by commit up to 2026-11-28 is in the 2026-11-28
 file in `docs/RECORDS.md`.
@@ -395,4 +433,4 @@ file in `docs/RECORDS.md`.
 - Experiments: `experiments/c-corpus`, `sqlite-on-device`, `northstar-ladder`, `journal-content`, `lua-probe`,
   `libc-probe`; runtimes: `rt/musl`, `rt/softfloat`, `rt/libgcc` (each with a `README.md`).
 - Git keeps everything removed; `f81a70a` is the last commit with `mark` and `rewind`; withdrawn emitter work is
-  under `refs/archive/2026-11-28/`.
+  under `refs/archive/2026-11-28/`, the branches archived on 2026-11-30 under `refs/archive/2026-11-30/wip/`.

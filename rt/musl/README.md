@@ -404,11 +404,13 @@ patches is applied: every upstream file, including floating-point stdio, is inta
 
 ## On the corpora
 
-Measured on 2026-11-15 at `b961292` and again at `8bbb56c`, with the same outcome for every program
-(`experiments/c-corpus/README.md`, "The three corpora at `8bbb56c`" and "at `b961292`"):
-on GCC's C torture tests 1,560 of 1,575 runnable programs agree with native on status and stdout, on
-c-testsuite 217 of 220, on GCC's `ieee/` 64 of 67; none is wrong and none crashes. What still does not run,
-and what removes it:
+Last measured on 2026-11-18 at `babaa5c`, with the totals and named exceptions of the run at `1e06f2f`
+(`experiments/c-corpus/README.md`; `docs/RECORDS.md`, "Corpus results and independent testing of calls"):
+on GCC's C torture tests 1,574 of 1,575 runnable programs agree with native on status and stdout (`990413-2`,
+inline assembly, is refused by name), on c-testsuite 219 of 220 (`00040` reaches the step budget), on GCC's
+`ieee/` 64 of 67; none is wrong and none crashes. The three `ieee/` refusals agree since 2026-11-25 (the table
+below). On 2026-11-15 (`b961292`, `8bbb56c`) the counts were 1,560, 217 and 64; what did not run then, and what
+removed it or removes it:
 
 | refused or faulted | programs | what removes it |
 |---|---:|---|
