@@ -66,10 +66,16 @@ static void every_call(const char *c, const char *p)
     errno = 0; r = access("efault_path.file", F_OK); report(c, "file-still-there", r, errno);
 }
 
-/* The names rename-ancestor makes, deepest first: removed at its start (an interrupted run's) and at its end, so a
- * second run in the same directory starts from the same state. */
+/* The names rename-ancestor makes, deepest first (ra.dir/sub as it stands, or moved into ra.dir/subx by a run that
+ * stopped between the two prefix rows): removed at its start (an interrupted run's) and at its end, so a second
+ * run in the same directory starts from the same state. efault_path.file is main's: every case starts by making it
+ * empty and leaves it. */
 static void remove_rename_ancestor_names(void)
 {
+    rmdir("ra.dir/subx/new/deep");
+    unlink("ra.dir/subx/new/file");
+    rmdir("ra.dir/subx/new");
+    rmdir("ra.dir/subx");
     rmdir("ra.dir/sub/deep");
     unlink("ra.dir/sub/file");
     rmdir("ra.dir/sub");
@@ -205,13 +211,16 @@ int main(int argc, char **argv)
         /* Linux's __start_renaming, after both walks, EBUSY and both lookups: an old name that is an ancestor of
          * the new one is EINVAL, a new name that is an ancestor of the old one ENOTEMPTY, both before the
          * trailing-slash ENOTDIR of a non-directory and before vfs_rename's type checks. */
-        static char long_old[NAME_MAX + 32];
-        char long_name[NAME_MAX + 2];
+        /* A last component one byte longer than NAME_MAX, then "ra.dir/" before it: the prefix's bytes and the
+         * name with its terminating zero. */
+        static char long_name[NAME_MAX + 1 + 1], long_old[sizeof "ra.dir/" - 1 + sizeof long_name];
         memset(long_name, 'n', NAME_MAX + 1);
         long_name[NAME_MAX + 1] = 0;
         snprintf(long_old, sizeof long_old, "ra.dir/%s", long_name);
         remove_rename_ancestor_names();
-        if (mkdir("ra.dir", 0755) || mkdir("ra.dir/sub", 0755) || mkdir("ra.dir/sub/deep", 0755)) return 94;
+        if (mkdir("ra.dir", 0755) || mkdir("ra.dir/sub", 0755) || mkdir("ra.dir/sub/deep", 0755)
+            || mkdir("ra.dir/subx", 0755))
+            return 94;
         int f = open("ra.dir/file", O_CREAT | O_RDWR, 0644), g = open("ra.dir/sub/file", O_CREAT | O_RDWR, 0644);
         if (f < 0 || g < 0 || close(f) || close(g)) return 95;
         errno = 0; r = syscall(SYS_rename, "ra.dir/file", "ra.dir"); report(c, "file-to-parent", r, errno);
@@ -224,7 +233,10 @@ int main(int argc, char **argv)
         errno = 0; r = syscall(SYS_rename, "ra.dir/sub/", "ra.dir/"); report(c, "dir-slash-to-parent-slash", r, errno);
         errno = 0; r = syscall(SYS_rename, "ra.dir/sub/deep", "ra.dir"); report(c, "deep-to-grandparent", r, errno);
         errno = 0; r = syscall(SYS_rename, "ra.dir/sub/deep", "ra.dir/sub/.."); report(c, "deep-to-dotdot", r, errno);
-        errno = 0; r = syscall(SYS_rename, "ra.dir/file", "/"); report(c, "file-to-root", r, errno);
+        /* "." names the working directory, an ancestor of ra.dir/file on the same mount (a root new name would
+         * cross to the root's mount where the working directory is on another, and Linux answers EXDEV first). */
+        errno = 0; r = syscall(SYS_rename, "ra.dir/file", "."); report(c, "file-to-dot", r, errno);
+        errno = 0; r = syscall(SYS_rename, "/", "/"); report(c, "root-to-root", r, errno);
         errno = 0; r = syscall(SYS_rename, "ra.dir/missing", "ra.dir"); report(c, "missing-to-parent", r, errno);
         errno = 0; r = syscall(SYS_rename, long_old, "ra.dir"); report(c, "long-to-parent", r, errno);
         errno = 0; r = syscall(SYS_rename, "ra.dir", "ra.dir/sub"); report(c, "dir-to-child", r, errno);
@@ -238,6 +250,9 @@ int main(int argc, char **argv)
         errno = 0; r = syscall(SYS_rename, "file", "../../ra.dir"); report(c, "relative-file-to-grandparent", r, errno);
         errno = 0; r = syscall(SYS_rename, "deep", "."); report(c, "relative-deep-to-dot", r, errno);
         errno = 0; r = syscall(SYS_chdir, "../.."); report(c, "chdir-back", r, errno);
+        /* A shared prefix is no ancestor: ra.dir/sub is not above ra.dir/subx/new, nor the reverse. */
+        errno = 0; r = syscall(SYS_rename, "ra.dir/sub", "ra.dir/subx/new"); report(c, "dir-to-prefix-sibling", r, errno);
+        errno = 0; r = syscall(SYS_rename, "ra.dir/subx/new", "ra.dir/sub"); report(c, "dir-back-from-prefix-sibling", r, errno);
         errno = 0; r = access("ra.dir/file", F_OK); report(c, "file-still-there", r, errno);
         errno = 0; r = access("ra.dir/sub/file", F_OK); report(c, "sub-file-still-there", r, errno);
         errno = 0; r = access("ra.dir/sub/deep", F_OK); report(c, "deep-still-there", r, errno);
