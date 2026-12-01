@@ -1,3 +1,5 @@
+> This is the vision of 28 October 2026, written for a design replaced on 25 November 2026.
+> A new vision is to be written.
 # Bennett — North Star (iteration 8 — maintainer review)
 
 **Iteration 8, 2026-11-13.** The maintainer reviewed the 26 passages that
