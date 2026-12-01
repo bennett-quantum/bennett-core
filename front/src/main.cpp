@@ -15,6 +15,7 @@
 #include "Outline.h"
 #include "HandleProgram.h"
 #include "Passes.h"
+#include "Primitives.h"
 #include "Reductions.h"
 #include "RelativeLoads.h"
 #include "SoftFloat.h"
@@ -152,6 +153,7 @@ int main(int argc, char **argv) {
   // The input and each runtime the front links, each noted before it is changed (UnitMark.h).
   bennett::LinkedMarks marks(*module);
   bennett::checkHandleProgram(*module); // the handle interface's declaration check (docs/HANDLES.md, section 4)
+  bennett::checkEffectDeclarations(*module);
   bennett::checkMarkers(*module);
   bennett::lowerStartup(*module, entryName);
   verify(*module, "after constructor/destructor startup");
@@ -203,6 +205,7 @@ int main(int argc, char **argv) {
   }
   bennett::finishStartup(*module, entryName);
   verify(*module, "after deciding constructor/destructor startup");
+  bennett::checkEffectDeclarations(*module);
   bennett::checkMarkers(*module, /*floatsAreBits=*/true);
   bennett::lowerParameterAttributes(*module);
   bennett::scalarise(*module);

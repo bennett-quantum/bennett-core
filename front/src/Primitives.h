@@ -67,6 +67,13 @@ void checkRedirection(const llvm::Module &module, const std::string &note = "");
 // (status 2) otherwise.
 void checkCallShape(const llvm::Module &module);
 
+// Refuses by name (status 2) a declaration of __bennett_effect, __bennett_exit or __bennett_out_of_memory that is
+// defined, has another signature (void(i8), noreturn void(i32), noreturn void()), or carries attributes that let
+// LLVM remove or move its calls (read-only memory, willreturn, speculatable; for __bennett_out_of_memory also on a
+// call), and a __bennett_out_of_memory defined by an alias or as data. bennett-front runs it on the input and again
+// after the optimiser.
+void checkEffectDeclarations(const llvm::Module &module);
+
 // Whether the module calls or takes the address of one of the seven interface functions.
 bool usesHandleInterface(const llvm::Module &module);
 
