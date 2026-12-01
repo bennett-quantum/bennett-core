@@ -32,7 +32,6 @@ fn lower_bitcode(bitcode: &Path, name: &str, extra: &[&str]) -> ValidModule {
             .arg("-o")
             .arg(&program)
             .arg(format!("--stack-bytes={STACK_BYTES}"))
-            .arg("--region-budget=100000")
             .args(extra),
     );
     bennett_ir::load(&std::fs::read_to_string(program).expect("read device program")).expect("valid device program")

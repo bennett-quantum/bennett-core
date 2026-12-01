@@ -2,7 +2,7 @@
 #include <stdio.h>
 #define emit(c) ((void)putchar(c))
 #else
-#include "bennett.h"
+void __bennett_effect(char byte); /* the device console, docs/HANDLES.md 5.6 */
 #define emit(c) __bennett_effect(c)
 #endif
 volatile int seed = 5;

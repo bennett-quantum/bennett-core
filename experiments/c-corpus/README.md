@@ -42,7 +42,7 @@ copied to `.tmp/c-corpus/s5-r5/bin/`). Its results follow the floating-point sec
    options are ignored.
 2. Device: the README's command (`clang -O0 -Xclang -disable-O0-optnone -gline-tables-only -emit-llvm`) with the
    same dialect options; `llvm-link-18 rt.bc --override prog.bc` (the whole runtime, the test's own definitions
-   win); `bennett-front --region-budget 100000 --stack-bytes 1048576`; `bennett check`; then
+   win); `bennett-front --stack-bytes 1048576`; `bennett check`; then
    `bennett run --budget 100000000`. A `main` with parameters gets `argc = 1, argv = 0` (38 GCC tests).
 3. Every stage runs in `systemd-run --user --scope -p MemoryMax=2G -p MemorySwapMax=0`. The device run is bounded by
    its step budget (10^8 steps, about 1.7 s at the measured 6·10^7 steps/s). `bennett-front`, clang and the native

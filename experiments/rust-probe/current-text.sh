@@ -18,7 +18,7 @@ s=s.replace(' range(i8 37, 0)', '').replace(' nocreateundeforpoison', '').replac
 p.with_name('attributes-dropped.ll').write_text(s)
 PY
 llvm-as-18 "$out/attributes-dropped.ll" -o "$out/attributes-dropped.bc"
-target/front/bennett-front "$out/attributes-dropped.bc" -o "$out/attributes-dropped.bn" --region-budget 100000 --stack-bytes 4096 --emit-llvm "$out/lowered.ll"
+target/front/bennett-front "$out/attributes-dropped.bc" -o "$out/attributes-dropped.bn" --stack-bytes 4096 --emit-llvm "$out/lowered.ll"
 rustc --edition 2021 -A unused-attributes -A unexpected_cfgs -C panic=abort -C opt-level=2 -C overflow-checks=off experiments/rust-probe/native.rs -o "$out/native"
 "$out/native" > "$out/native.bin"
 target/debug/rust-probe-harness "$out/attributes-dropped.bn" "$out/native.bin" all | tee "$out/results.tsv"

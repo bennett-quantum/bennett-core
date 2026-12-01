@@ -12,7 +12,8 @@ const EMIT: &str = r#"
 #define emit(c) do { char byte = (c); write(1, &byte, 1); } while (0)
 #define finish(c) _Exit(c)
 #else
-#include "bennett.h"
+void __bennett_effect(char);
+_Noreturn void __bennett_exit(int);
 #define emit(c) __bennett_effect(c)
 #define finish(c) __bennett_exit(c)
 #endif

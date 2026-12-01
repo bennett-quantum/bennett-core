@@ -74,7 +74,6 @@ def main():
     parser.add_argument("--driver", type=Path, help="bennett-cc (default: beside --front)")
     parser.add_argument("--arena-bytes", type=int, default=1 << 20)
     parser.add_argument("--stack-bytes", type=int, default=1 << 20)
-    parser.add_argument("--region-budget", type=int, default=100000)
     parser.add_argument("--clang-flag", action="append", default=[])
     parser.add_argument("--keep", type=Path, help="retain intermediate files in this directory")
     parser.add_argument("--clock-start", type=int, default=0, help="run input: initial unsigned nanoseconds")
@@ -223,7 +222,7 @@ def main():
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         run(["llvm-as-18", scratch / "linked.ll", "-o", scratch / "linked.bc"])
         result = subprocess.run([str(args.front.resolve()), str(scratch / "linked.bc"), "-o", str(args.o),
-                                 "--stack-bytes", str(args.stack_bytes), "--region-budget", str(args.region_budget)],
+                                 "--stack-bytes", str(args.stack_bytes)],
                                 capture_output=True, text=True)
         if result.returncode == 0:
             return

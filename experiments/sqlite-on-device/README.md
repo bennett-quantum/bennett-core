@@ -146,6 +146,10 @@ or crash occurred in these successful forward/backward runs.
 
 ## Stage 3: a query under a qubit
 
+*The marker interface was removed from the front on 2026-12-01; `marker.c`, `applied.c` and `refusals.py`, which used
+it, were deleted with it (git keeps them). The sections below that cite them record what was measured then.*
+
+
 **Pass**, N=4, `like_note`, native bits `[0,0,0,1]`. The database and all prepared statements are
 fixed by classical `experiment_setup` before allocating the qubits. Two Hadamards give uniform row
 indices 0..3; the query still binds rowid = index + 1. Output is the query's Boolean XORed into one
@@ -155,8 +159,6 @@ needed (simulator limit 8). This is the nonconstant LIKE query, not a hand-writt
 ```sh
 cargo build -j 4 --offline --manifest-path experiments/sqlite-on-device/harness/Cargo.toml --target-dir target
 python3 experiments/sqlite-on-device/coherent.py target/sqlite-on-device/n4
-# These write the same ignored artifact names: run sequentially.
-python3 experiments/sqlite-on-device/refusals.py target/sqlite-on-device/n4
 ```
 
 `coherent.py` appends device text to the ordinary lowered module. **All SQLite and driver functions,

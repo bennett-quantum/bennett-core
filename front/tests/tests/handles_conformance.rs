@@ -33,11 +33,7 @@ fn compile(name: &str, c: &str) -> Vec<(String, ValidModule)> {
             let device = out_dir().join(format!("{label}.bn"));
             for command in [
                 Command::new(front().with_file_name("bennett-cc")).args(flags).arg("-o").arg(&bitcode).arg(&source),
-                Command::new(front())
-                    .arg(&bitcode)
-                    .arg("-o")
-                    .arg(&device)
-                    .args(["--stack-bytes=8192", "--region-budget=64"]),
+                Command::new(front()).arg(&bitcode).arg("-o").arg(&device).args(["--stack-bytes=8192"]),
             ] {
                 let output = command.output().unwrap_or_else(|error| panic!("{command:?}: {error}"));
                 assert!(output.status.success(), "{label}: {command:?}\n{}", String::from_utf8_lossy(&output.stderr));

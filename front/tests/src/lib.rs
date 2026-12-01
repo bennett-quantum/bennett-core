@@ -12,11 +12,6 @@ use bennett_exec::{Executor, Options, Outcome, Snapshot, Stats};
 use bennett_ir::{FuncId, Inst, ValidModule};
 use num_complex::Complex64;
 
-/// Steps allowed for each run of an applied function. The longest coherent computation in the tests,
-/// `collatz_steps` on 8-bit inputs (at most 127 iterations of about ten instructions), needs a few
-/// thousand.
-pub const REGION_BUDGET: u64 = 100_000;
-
 /// Stack bytes above static data. The deepest recursion in the tests, `split` on 8-bit inputs, is eight
 /// frames of a few slots each.
 pub const STACK_BYTES: u64 = 65_536;
@@ -95,27 +90,6 @@ pub const CLANG_FLAGS: &[&str] =
 /// Compiles `source` with `clang_flags`, lowers it with `bennett-front` and `front_flags`, and returns the
 /// device program text, or `bennett-front`'s error output. `name` names the build products.
 pub fn lower_text(source: &Path, name: &str, clang_flags: &[&str], front_flags: &[&str]) -> Result<String, String> {
-    lower_text_with_budget(source, name, clang_flags, front_flags, REGION_BUDGET)
-}
-
-/// [`lower_text`] with a region budget of `region_budget` steps.
-pub fn lower_text_with_budget(
-    source: &Path,
-    name: &str,
-    clang_flags: &[&str],
-    front_flags: &[&str],
-    region_budget: u64,
-) -> Result<String, String> {
-    lower_text_and_diagnostics(source, name, clang_flags, front_flags, region_budget).map(|(text, _)| text)
-}
-
-fn lower_text_and_diagnostics(
-    source: &Path,
-    name: &str,
-    clang_flags: &[&str],
-    front_flags: &[&str],
-    region_budget: u64,
-) -> Result<(String, String), String> {
     let dir = out_dir();
     let bitcode = dir.join(format!("{name}.bc"));
     let program = dir.join(format!("{name}.bn"));
@@ -131,17 +105,15 @@ fn lower_text_and_diagnostics(
             .arg(&bitcode),
     )
     .unwrap_or_else(|e| panic!("clang failed on {source:?}:\n{e}"));
-    let (_, diagnostics) = tool_output(
+    run_tool(
         Command::new(front())
             .arg(&bitcode)
             .arg("-o")
             .arg(&program)
-            .arg(format!("--region-budget={region_budget}"))
             .arg(format!("--stack-bytes={STACK_BYTES}"))
             .args(front_flags),
     )?;
-    let text = std::fs::read_to_string(&program).unwrap_or_else(|e| panic!("cannot read {program:?}: {e}"));
-    Ok((text, diagnostics))
+    Ok(std::fs::read_to_string(&program).unwrap_or_else(|e| panic!("cannot read {program:?}: {e}")))
 }
 
 /// Compiles `source` to bitcode with `clang_flags` and returns the file, named after `name`.

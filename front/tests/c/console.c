@@ -1,4 +1,4 @@
-#include "bennett.h"
+void __bennett_effect(char byte); /* the device console, docs/HANDLES.md 5.6 */
 __attribute__((noinline)) void emit(char c) { __bennett_effect(c); }
 int main(void) {
     const char bytes[] = {'h', 'i', '\n', 0, (char)255};

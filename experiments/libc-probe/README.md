@@ -78,7 +78,7 @@ above 2^40 is classified **wrong** on both the return and the exit path; one wit
 **Per program** (`probe-one.sh`, fanned out by `probe-all.sh`, 40 wide): native `clang-18 -O0` and `-O2` against the
 system C library, which must agree on stdout and status (no time limit beyond 60 s; a native failure is *not* a skip:
 the device must reproduce it); device: clang with the README's flags against the library's own headers, link as
-above, `bennett-front --region-budget 100000 --stack-bytes 1048576` under `/usr/bin/time -v` and a 900 s timeout,
+above, `bennett-front --stack-bytes 1048576` under `/usr/bin/time -v` and a 900 s timeout,
 `bennett check`, `bennett run --entry __bennett_entry --budget 1000000000`. Every stage runs under the c-corpus
 harness's 2 GiB memory cap without swap. Dialect options from GCC's `dg-options` as in c-corpus. Classes as in
 c-corpus, with **agrees** now meaning output and status equal native, and **wrong** meaning the run succeeded with

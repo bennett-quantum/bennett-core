@@ -10,7 +10,7 @@ still open. Explain design changes in the commit.
 2. **Correct first, cheap second.** Where the toolchain does not know something it takes the expensive correct route
    and reports the cost. It never needs an exact analysis to be correct. In the end nothing is refused: coverage is
    total unless physics forbids it, and then the reason is stated. A "not handled yet" is a debt, acceptable only
-   because it beats a wrong answer; misuse of a marker may be refused with a clear error.
+   because it beats a wrong answer; misuse of the interface may be refused with a clear error.
 3. **One of each.** One definition of the device program, one reader, one validator, one executor. A module that needs
    another module's internals is a sign the boundary is wrong.
 4. **Look first for what would sink us.** The nightmare is to build for a long time and then find that one
@@ -83,8 +83,7 @@ controlled phase and a controlled `rz` is not. A routine written with `p` theref
 under a control. Each acts where every control is 1, like every gate.
 Rotations accept any angle: a finite `f64` literal, or an ordinary value computed by the control program, an
 `i64` read as the bits of a binary64 when the gate runs (`docs/SYNTAX.md`), as the one-control-qubit Shor
-program needs; an angle that is not finite is the fault `bad_angle`. The C markers do not take a computed
-angle yet (the front is stopped). A device with a finite gate set approximates rotations.
+program needs; an angle that is not finite is the fault `bad_angle`. A device with a finite gate set approximates rotations.
 
 ## The device program (`ir`)
 
@@ -97,7 +96,7 @@ A module is a list of functions, an initial memory image and a memory size.
   `apply` (else `RegionOperandTooWide`); a wider register is measured in slices of at most 64 qubits and
   applied to in parts copied into narrower registers with controlled X (`docs/SYNTAX.md`, "Registers are not
   integers"). Objects with more than 8
-  bytes holding qubits are not built: they are code under a qubit, which is frozen (`HANDOFF.md`, "State").
+  bytes holding qubits are not built: only the marker interface, removed on 2026-12-01, wrote such objects.
   There are no floating-point values: floating point arrives as library code.
 - **Functions** have typed parameters and at most one result. Bodies are basic blocks in SSA form with block
   parameters. Every name is resolved to a dense index when the module is loaded; nothing is looked up by name at
@@ -817,10 +816,10 @@ the tripled value plus one before selecting the odd or even result, so that inte
 needs at most 16 bits. The emitted circuit uses saved decisions and keeps one budget across
 the wrapper and helper.
 
-Run `front/test.sh --test emitted_collatz c_collatz_budget_sweep_and_counts -- --ignored --exact --nocapture`
-to check the C row and compare the gates with the executor on all 256 inputs at 250 distinct
-budgets, including immediately before, at, and after every return cutoff. A budget one full pass
-beyond the last return produces the same gate list.
+The C row was measured on the marker interface's form of the program (`emitted_collatz.rs`, against the executor
+on all 256 inputs at 250 distinct budgets, including immediately before, at, and after every return cutoff; a
+budget one full pass beyond the last return produced the same gate list). That form and its test were removed with
+the marker interface on 2026-12-01; the handle form below is the one that runs now.
 
 The same function in the handle interface (`front/tests/handles/collatz.c`: `bq_apply` of a private block whose
 in field is the 8-bit value and whose out field is the step count) gets the step machine, not saved decisions: the
@@ -1077,8 +1076,9 @@ and guards across passes. The in-place construction reuses the residue and the
 accumulator and adder work qubits. The benchmark enforces the factor-of-two limit
 on both the Toffoli count and the full harness peak.
 
-Run `front/test.sh --test emitted_shor c_shor_period_distribution_and_counts -- --exact --nocapture`
-to repeat the comparisons and counts.
+The C rows were measured on the marker interface's form of the program (`emitted_shor.rs`), removed with that
+interface on 2026-12-01. The handle form equals them: "Shor for 15 and 21 against the hand-built circuit" below,
+`front/test.sh --test handles_shor_baseline -- --nocapture`.
 
 **Private-block argument passing.** The emitter test models the scalar form
 in `docs/HANDLES.md`, sections 6 and 8.3. It compares the register form with a
@@ -1322,90 +1322,17 @@ counter, OpenQASM writer and `--apply-circuit` are; a compiler without the form 
 ## From C to a device program (`front`)
 
 `front` is the only module that links LLVM. It reads the bitcode stock `clang` emits, runs LLVM's own pipeline
-(without vectorisers, and without letting it change what the language's rules depend on: "What LLVM's passes may
-not change" below), and writes the text form; the reader and validator in `ir` check what it wrote. The marker
-surface is `docs/MARKERS.md`. Input LLVM's reader cannot parse, stops on or crashes on (damaged metadata), or its
-verifier rejects, is named "the input is not valid LLVM IR" with status 2, and no device program is written; an empty file is LLVM's empty module and gives
-an empty device program (`front/src/main.cpp`, `readInput`).
+(without vectorisers), and writes the text form; the reader and validator in `ir` check what it wrote. Input
+LLVM's reader cannot parse, stops on or crashes on (damaged metadata), or its verifier rejects, is named "the input
+is not valid LLVM IR" with status 2, and no device program is written; an empty file is LLVM's empty module and
+gives an empty device program (`front/src/main.cpp`, `readInput`).
 
-The handle interface that replaces the marker surface, built beside it, is designed in `docs/HANDLES.md`. Its
-declaration check, the front end's first part of that path, is "The declaration check" below.
-
-- **A qubit is a variable, not a value.** A local variable whose address is passed to a marker becomes a quantum
-  register as wide as the variable. There is no allocation call.
-- **A store into a qubit variable applies the whole computation of the stored value into it.** `v ^= expr` is an
-  `apply` into `v`; an assignment to a variable known to be clean likewise. There are no temporaries and no
-  uncompute ordering; the price is recomputation when one value feeds several stores.
-- **An in-place update `x = g(x, a)`**, where g is a bijection in x that the front can invert, is three
-  XORs through a fresh register n: `n ^= g(x, a); x ^= g⁻¹(n, a) ^ n; n ^= x`. g is the chain of LLVM
-  operations from a load of x to the store, each a bijection in its x operand: add, sub, xor, multiply
-  by an odd constant, rotation, byte swap, a select whose condition does not read x, and the truncations
-  and extensions across which ring operations keep their low bits (`InPlace.h`). The other operands must
-  not read x. Anything else that overwrites x keeps x's old value in a register that is released at once
-  ("Overwrites that keep the old value" below), unless the old value can be computed again (next).
-  After measuring the unfused Shor program, add a device form that specifies the update and its
-  inverse. Its expansion computes the new value into a fresh register, exchanges it for the old
-  value, and clears the old value by applying the inverse. The emitter can check the pair and fuse
-  those steps. In the long term the optimiser should discover these opportunities itself.
-- **An overwrite whose old value is a function of registers unchanged since** clears the variable by computing
-  that value again. When x was last given a value `v` that depends on a qubit, by a whole store, and every
-  qubit variable `v` reads (x not among them) is unchanged between the read and the overwrite, and every call
-  in `v` sees the same memory there (`Control.cpp`, `recomputable`), the overwrite `x = g` is `apply @v -> x`
-  (x is 0) then `apply @g -> x`; where `g` reads x, as `if (r) x = 7` stores `r ? x : 7`, that read is `v`'s
-  computation. A load that read a known ordinary value (with `--taint-all` every load is treated as a qubit
-  read) is given that value. Nothing is kept and no warning is written; the dataflow's third kind of fact,
-  `Computed`, records `v` (`Taint.h`).
-- **A one-bit update `x = e(x)` with `e(1) == e(0) ^ 1`** is `x ^= e(0)`. The identity is proved by LLVM's
-  simplifier on two clones of `e`, or, where `e` reads no ordinary value and the other qubit variables it
-  reads have at most `maxEnumeratedSupportBits` (8) bits that may be 1, by folding both clones on every
-  assignment of those bits (`Control.cpp`, `provesFlipByCases`): InstCombine rewrites the negated `select` of
-  `q && !r` by De Morgan into another `select`, so `(s ^ 1) ^ s` did not fold and `y ^= q && !r` was refused
-  until 2026-11-17 (the fallback oracle's `coherent_xor`, and `coherent_nested` at O0).
-- **Conditional jumps, joins and loops that depend on a qubit** are outlined into ordinary functions and
-  applied. A store into memory in them makes the bytes it writes hold qubits ("Memory written under a qubit"
-  below); a call in them that may write memory is refused by name. The control program applies an outlined
-  function where its value is used, which may be after memory it read has changed (a span of held bytes may
-  start in between). It reads a fixed address before the region and passes the value in only if LLVM's
-  `isSafeToLoadUnconditionally` allows the read on every path and the front can establish that the bytes
-  are ordinary there (`Outline.cpp`, `HeldBytes.h`). The front checks fixed offsets within globals
-  against earlier exchanges, stores and quantum calls that can reach the same object, following incoming
-  control flow and callers. When it cannot establish that the bytes are ordinary, the load stays in the
-  applied function, subject to the memory checks in "Applied calls", "Where the value is computed". A read of
-  memory that may hold qubits is treated the same way: read before the region only where that proof holds
-  (the read then runs for inputs where C does not run it, and cannot fault there), otherwise kept in the
-  applied function under its conditional jumps, where the simplifier runs on the front's copies cannot
-  move it ("What LLVM's passes may not change" below).
-- **Code without gates under such a condition that writes qubit variables is one applied function** for all
-  the variables it writes, its loops and nested loops included ("Code under a qubit" below; `RegionResults.h`).
-- **Quantum operations under such a condition are predicated** otherwise (`Predicate.h`). For each basis configuration
-  the outlined code runs one path; its gates and stores are moved after it, in a topological order of the
-  code, each acting only where its path reaches it. A gate becomes a gate controlled by "this configuration
-  reaches it"; a store `x = v` becomes `x ^= (reached ? v ^ x : 0)`, or, when that still reads x, the
-  straight-line `x = reached ? v : x` that the in-place update then inverts. Each condition and change is
-  an ordinary function copied from the outlined code, control flow and all, so nothing is computed for a
-  configuration whose path would not compute it. A condition that LLVM's simplifier proves to be a conjunction of
-  single qubits becomes the gate's controls (a CNOT, a Toffoli); any other is computed into a fresh
-  qubit, controls the gate, and is computed again to clear it. A gate whose condition reads the gate's
-  own variable, a value read before an operation of the outlined code changed it and needed after, and a
-  measurement are refused by name. A loop with gates is kept as a loop ("Code under a qubit", gate loops).
-- **No new device instruction was needed** for any of this: gates take control lists, and `apply` XORs
-  into any register.
-- **Every `apply` has a fault register of its own**, released when the function returns (inside a loop: right
-  after the `apply`), so the codes of two faults never cancel. A fault the run was allowed to go past stays in
-  its register until the release, which drops it (the partial trace, "Releasing a register" below); the
-  simulator reports that release.
-- **The budget** (`--region-budget`) is the `B` of every `apply` the front writes. Code whose control flow
-  depends on a qubit, a loop whose trip count depends on one included, runs under one `apply` and one `B` for
-  everything it does (or, for several results, a pair of `apply`s that each run all of it, one pair for each 64
-  bits of results), as does a function called whole. An update of a qubit variable inside a loop of the control program, whose trip count is
-  an ordinary value, is one `apply` per pass: separate computations, one after another, not one computation
-  cut up (the maintainer's decision of 2026-11-17).
-- **Each qubit variable is Known** (it holds an ordinary value: fresh, assigned, just measured) **or Quantum.**
-- **What it cannot do yet it refuses by name**, with the source location: a qubit-dependent value used by
-  ordinary code or by an access with an effect of its own (an atomic update, a volatile or atomic read, even
-  with its result unused), reading a qubit variable's old value after it changed, qubit variables passed to functions or
-  written partially, and the cases under qubit control above.
-- **`--taint-all`** treats more as tainted; tests check that no result changes.
+Quantum C uses the handle interface, designed in `docs/HANDLES.md`: its declaration check is "The declaration
+check" below and its translation "Translating the handle interface". Every other program is ordinary C, which the
+front lowers as the rest of this section says. The marker interface of the front's first months (qubit variables
+named by the addresses given to `bennett_h` and the other markers, with code that depends on a qubit outlined and
+applied by the front) was removed on 2026-12-01; a program that uses one of its functions is refused by name
+(`front/src/HandleProgram.cpp`, `refuseMarkers`). `docs/RECORDS.md` and git keep its design and measurements.
 
 Ordinary C that the device program has no instruction for is rewritten into what it has, with LLVM's own passes
 and utilities where they exist (`Abi.h`, `Normalise.h`):
@@ -1727,11 +1654,13 @@ The driver `bennett-cc [clang options] -o OUTPUT UNIT` (`front/src/Driver.cpp`) 
    the interface is decided on what the front links (`LinkedMarks`), as each runtime is read and again once both
    are linked, so that a runtime given with `--float-runtime` or `--complex-runtime` that calls the interface
    counts: then a function without the mark in the input or in either runtime is refused by name, naming it and its
-   module. No runtime function is exempt. A program that does not use the interface is not held to the mark: the marker path (`docs/MARKERS.md`) is compiled by clang. In a module whose every defined function
+   module. No runtime function is exempt. A program that does not use the interface is not held to the mark:
+   ordinary C may be compiled by clang alone. In a module whose every defined function
    has the mark, a primitive whose address the program takes gets a callable device address entry,
    `primitive func @<name>.address`, with the primitive's signature and operation. A call through `void (*)(char)`
-   to the output primitive issues `effect` with its byte at the call step. Any other module keeps the old layer's
-   behaviour for the effect primitives (the frozen checks of `front/src/Markers.cpp`).
+   to the output primitive issues `effect` with its byte at the call step. In any other module a call of an effect
+   primitive through a pointer is refused by name (`front/tests/tests/device.rs`); the declarations of the effect
+   primitives are checked in every module (`front/src/Primitives.h`, `checkEffectDeclarations`).
 
 What clang 18 does with a rename after the array, pinned by tests: `#pragma redefine_extname`, `#pragma weak` and a
 `weak` redeclaration leave the IR as it was (calls stay on the external `@bq_free`), and an assembler label after
@@ -1795,24 +1724,12 @@ library with that type (`free`) is an apply target like any other. The device ch
 24 and 19. Output and exit give 7 and 13. An indirect call checks the address and signature before issuing the
 primitive. The last available private step can issue any of these faults.
 
-The rest of the pipeline is the one every C program takes, less the classification of "What LLVM's passes may not
-change": an input whose every function carries the mark of `bennett-cc`, read on the input as given before the front links its own
-runtimes, that uses no marker function and has no local variable with the qubit variables' metadata has none of
-the classification's sources of a dependence on a qubit, so `bennett-front` skips it
-(`refuseQubitArgumentsLoweredAway` and `classify`) and runs only the SROA it starts with
-(`front/src/HandleProgram.h`, `runsQubitClassification`). Every other module, a marker program through
-`bennett-cc` included, and every input without the mark whatever runtime is linked into it, is classified as
-before; the check against mixing the two interfaces runs first, on the module as read. `--report-classification`
-says on standard error which way the front went. Measured on Grover over SQLite (the example linked with the
-amalgamation and musl at `-O0`, 5.8 MiB of bitcode, the same input both times): the front took 382 s wall and
-367 MiB peak resident memory with the classification, and 63 s and 230 MiB without. A separate run of the front
-with the classification, in an earlier link of the same example and amalgamation that was stopped before it
-finished, was sampled by a CPU profile for about four seconds; its hottest stack was in the classification's alias
-analysis. The two device programs differ only where the optimiser kept one more 4-byte constant table. The old
-layer's later analyses find no marker call in such a program and leave it to the ordinary writer. Tests:
-`front/tests/tests/handles_classification.rs` (a handle program from `bennett-cc` skips the classification; a
-marker program from `bennett-cc` is still classified; a marked floating-point runtime does not let an unmarked
-input skip it; a program linked from a marker unit and a handle unit is refused by name).
+The rest of the pipeline is the one every C program takes. Until 2026-12-01 a program from `bennett-cc` that used
+no marker skipped the marker interface's classification, which every other module ran: measured on Grover over
+SQLite (the example linked with the amalgamation and musl at `-O0`, 5.8 MiB of bitcode, the same input both times),
+the front took 382 s wall and 367 MiB peak resident memory with the classification and 63 s and 230 MiB without,
+and the two device programs differed only where the optimiser kept one more 4-byte constant table. The
+classification was removed with the marker interface; no module runs it.
 
 Tests (`front/tests/tests/handles_translate.rs`): one C program of 86 cases through `bennett-cc` and
 `bennett-front` four ways, at `-O0` and `-O2`, with the operands of the calls under test written as constants and
@@ -1928,620 +1845,6 @@ released while entangled keeps its values in the state: Shor for 15 releases its
 every attempt, and the number of basis configurations grows fourfold per attempt: at most 256 in the first, 4,096
 measured in the third. The test allows 2^16, five attempts; its seeds need at most three.
 
-## What LLVM's passes may not change
-
-LLVM's optimiser, and every simplifier the front runs on code it made, keep the behaviour of native C. The
-language has rules native C lacks: an ordinary read or write of a byte that holds qubits is the fault
-`qubit_memory_access`; a call whose argument depends on a qubit is applied, so its writes are undone; a store of
-a value that depends on a qubit makes the bytes it writes hold qubits. A change that is invisible in native C can
-change what these rules give: reading a byte before the test that guards it, removing a qubit-dependent
-argument so that a call is no longer applied, merging an ordinary store with a qubit-dependent one so that the
-bytes hold qubits on both paths. Each was a wrong result of the front before the instructions were classified.
-
-**Classification** (`Classify.h`), on the program as clang hands it over, after SROA (which turns only local
-variables whose address never escapes into values, and moves, merges and removes no other access). Six classes:
-a read of memory that may hold qubits; a store of an ordinary value into such memory; a store whose value or
-address depends on a qubit, or that runs under a conditional jump that depends on one; a call (a call through a
-pointer included) with an argument that depends on a qubit; a memory intrinsic on such memory or depending on a
-qubit; an atomic update or exchange on such memory or depending on a qubit. "Depends on a qubit" is decided by
-the text: a value depends on a qubit at a place if, on some path to that place, it was computed from a qubit
-(the maintainer's decision of 2026-11-19). So in `if (n) g = q; else g = 2;` only the first store makes `g` hold
-qubits, while `x = n ? q : 2; g = x;` stores a value that depends on a qubit on both paths. A qubit variable is
-known at a load exactly when the front's later analysis would find it known (one ordinary value, stored whole or
-measured, or the fresh 0, reaches the load on every path); a variable whose address goes anywhere but loads,
-stores and markers is never known here. Memory "may hold qubits" when the front's alias analysis says it may
-share bytes with what a qubit store, a qubit-dependent memory intrinsic or atomic update writes, or with a global
-a marker acts on; a `restrict` parameter counts as what its calls pass, since bytes written through it hold qubits
-after the call too. A memory intrinsic that copies from such memory or from a qubit variable makes its destination
-memory that may hold qubits. A memcpy, memmove or memset of 1, 2, 4 or 8 bytes is first rewritten, as LLVM's
-InstCombine rewrites the copies in the optimiser, into an integer load and store (for memset a store of the
-repeated byte, also when the byte is computed at run time, which InstCombine leaves alone), which the classes cover; sealed as a call it would reach the front unrewritten, be expanded into a guarded loop, and change
-where the front places the exchanges of memory written under a qubit. A copy out of a qubit variable of any length
-up to its 8 bytes is rewritten the same way (sealed as a call it would keep the variable's address in ordinary
-code, which the front refuses). A qubit variable whose address
-leaves what the front follows (returned by a helper, stored, passed to a call that may keep it) is treated like memory
-that may hold qubits: a read or a copy through a pointer the front cannot bound away from it depends on a qubit. A
-local variable, or a global of local linkage, whose address never escapes is reached only through pointers based
-on it, never through one the front cannot follow (an exported function's pointer parameter, say). SROA, which runs
-first, folds a join of equal values (`if (q) t = n; else t = n;` passes `n` itself on), although by the text `t`
-depends on a qubit after the choice; so each integer stored into a local variable first goes through a call of
-its own that returns it, the join stays a phi the classification sees, and the calls are removed after it
-(pointers are not wrapped: the analysis follows them through SROA's own rewriting). The analysis runs before inlining, so it follows markers applied
-through a helper's parameter. Where it is coarser than the later analysis it classifies more, which costs only
-optimisation: the front decides again, after the passes, how each instruction is translated. It is not meant to be
-finer; one way it can be is known and listed in "Not yet". An `invoke` or `callbr` with an argument that depends
-on a qubit, and an intrinsic or `va_arg` that may touch memory that may hold qubits, can be neither classified
-nor left to the optimiser, and are refused by name.
-
-**Sealing** (`Passes.h`). Every run of an LLVM pass that can move, merge, copy or remove instructions goes
-through one module: the optimiser (O2 without the vectorisers), the Scalarizer with InstCombine, and the
-simplifier runs on predicated copies, on regions applied whole and on the scratch functions of proofs. For the
-run each classified instruction becomes a call of a declaration of its own, without a body and with one
-attribute, `noduplicate`. A pass must assume such a call reads and writes any memory and may not return, so it
-keeps the call where it is, in order with every other access to memory and under its conditions; it cannot
-merge two of them (they call different functions), and it may not copy one (without the attribute, LLVM's loop
-rotation copied a store that depends on a qubit into the block before a loop, measured on a generated program;
-the attribute was decided on 2026-11-19, with its cost below). After the run each call is the instruction it stood for again, with its type,
-alignment, volatility, ordering, attributes and metadata, and the front checks that each one is there exactly
-once: an instruction a pass removed or copied is refused by name (a pass may delete a declaration once nothing calls
-it; the front holds each declaration by a handle that a deletion clears, so the refusal does not depend on it). This relies on one property of LLVM's passes
-(a call of an unknown function stays as it is), not on a list of their steps. A test fails when any file
-under `front/src` or `front/include` other than `Passes.cpp`, whatever its extension, names LLVM's pass machinery
-(`front/tests/tests/sealed_operations.rs`). Passes
-that only infer attributes, or delete what nothing refers to, see the real instructions, because sealed the
-attributes they infer would be too weak; the front infers them again after the optimiser. A classified vector
-load or store is split into one access per element before the Scalarizer runs, each at the element's packed offset
-in memory (the elements of a vector lie side by side at their store size: an `i24` lane takes 3 bytes there, 4
-alone), each part with the class of the whole, since sealed the Scalarizer cannot split it. A sealed call's callee
-is kept in `llvm.compiler.used` for the run when it is not there already; that entry alone is taken away again,
-and `llvm.used` is not touched.
-
-**The class decides the translation.** After the passes, the front translates a classified instruction by its
-class, never by what its operands look like then: the optimiser may fold `f(q & 0u)` to `f(0)`, and `f` must
-still be applied. Translating such a call as applied when its arguments have become ordinary is not built, so
-where the front would translate a call classified as applied as an ordinary call it refuses it by name: in the
-control program, and in every function that may run as ordinary code (one the host may call, one whose address is
-taken, one the control program calls as ordinary code, and whatever those call). A call in a function that only
-ever runs under an `apply` (an outlined region, the callee of an applied call) runs applied and is left alone.
-Likewise the front's own lowering of the calling convention, which runs before the
-classification, must not hide a dependence: a variadic argument goes into an area in memory, a structure passed
-by value is a copy in memory, a vector argument is copied to memory, and a call through another prototype may
-lose an argument, after which the call would carry only an ordinary address. A call that passes an argument
-that depends on a qubit in one of these ways is refused by name, decided as the classification decides, on a
-copy of the program before that lowering. Route: carry the argument's dependence through the lowering to the
-call.
-
-**What the optimiser no longer sees.** It keeps the sealed instructions as they are, and it cannot see through a
-sealed applied call into its callee or inline it. Because the sealed calls are `noduplicate`, it also does not
-inline a function that contains one into more than one caller (the inlined copies would duplicate the call),
-nor unroll or rotate a loop that contains one. Measured on SQLite stage 4: the results are unchanged and the
-applied steps grow by 0.03 %. Some shapes the front handled only after the optimiser had merged two stores are
-now refused by name: an ordinary overwrite of held bytes under a qubit-dependent condition, which the optimiser
-used to fold with the store before it into one store of a chosen value (`docs/RECORDS.md`).
-
-The meaning is promised for C compiled with the project's flags (`front/test.sh`). IR that an optimiser changed
-before it reached the front (clang `-O2`) is translated as it is handed over, and the language's rules apply to
-that IR (the maintainer's decision of 2026-11-19); tests that depend on this section run in the project's modes
-only.
-
-## Code under a qubit
-
-Control code cannot branch on a value that depends on a qubit, so the front takes the smallest single-entry,
-single-exit piece of code around such a branch or join (`Outline.h`). What happens to it depends on what it
-contains. Without gates and without stores into qubit variables it is one ordinary function, applied once, with
-one budget, whatever loops and calls it contains. With gates it is predicated (above). Stores into memory in it
-make their bytes hold qubits, kept in a qubit variable while they do ("Memory written under a qubit").
-**Without gates but with stores into qubit variables** it is also one applied function, for all the variables it writes
-(`RegionResults.h`), with one budget for everything it does, loops and nested loops included; the front creates
-no loop, counter or bound that is not in the C, and none of the code's loops stays in the control program.
-
-For each qubit variable `y` the code writes, the applied function returns `final XOR start`: the variable's value
-where the code ends XOR its value where it begins, computed for each definite value of what the code reads, with
-`y` in a private local of the applied function that starts at
-
-- **its known value**, when the variable holds an ordinary value before the code (it is fresh, was assigned an
-  ordinary value, or was just measured): the code may then read and overwrite `y` as it likes; or
-- **0**, when the code only accumulates into `y` by XOR: every value it computes from `y` is `y XOR d` for a `d`
-  that does not read `y` (loads of `y`, XOR with what does not read `y`, extensions, truncations and masks that
-  keep the bits `y` may hold, `!=` and `==` between values of at most one bit, joins of such values on
-  conditions that do not read `y`), and nothing else uses them. Then the code's control flow does not depend
-  on `y`, and its final value is `y XOR` its final value from 0.
-
-The variable is then XORed with that result: `final XOR start XOR start = final`. One result is one `apply` into
-the variable, the variable being the target. Several share a fresh register `N`: one `apply` into `N`, a CNOT
-from each bit of `N` into the bit of its variable, the same `apply` again, `qfree N`. Neither `apply` has a
-written variable among its arguments (their starting values are ordinary values or 0), and the variables the
-code only reads are not changed between the two, so the second `apply` computes the same value and returns `N`
-to 0. Each `apply` runs the whole code: two runs of `B` steps however many results fit in one register.
-Afterwards a variable whose value before the code was known holds that value XOR its field of the result, a
-value the front can compute again from the registers the code read while they are unchanged, as after one
-`apply` into the variable: a later overwrite of it clears the old value by computing it again and keeps
-nothing (the front records the value for its analysis, `bennett.holds` in `Taint.h`, which emits no code).
-
-When the results take more than 64 bits, the front packs them into words of at most 64
-bits, each a register of its own, and the one applied function takes the word's number as an ordinary argument
-and returns that word: every word is computed and the one asked for chosen at the end, so each run takes the
-same steps whichever word it returns. Each word is then one `apply` into its variable (a word of one variable)
-or a pair around a fresh register as above, with the same arguments and the same `B`: two runs of the whole
-code for each register. There is never a second copy of the code. Registers may now be wider than 64
-qubits ("The device program"); the front still packs by 64 bits, and held objects of more than 8 bytes are
-not built.
-
-What LLVM moves out of the code is still the code's. When it promotes a variable that a loop of the code
-writes to a register (scalar promotion), the stores in the loop become one store after it, in the block where
-the code ends, of a value the code computes. That store counts as a write of the code, and the value is a
-result of the same applied function, when the block is entered from the code only and begins with the store
-(after phis and code that touches no memory), the store writes all of a qubit variable the code does not touch,
-and the variable's value before the code is known: its result is `final XOR start` with the stored value as
-`final`, and the store goes. Otherwise the store stays, and the value is computed again by the `apply` that
-writes it (below, a debt).
-
-A variable whose value before the code is not known and which the code does more with than XOR into it is
-an overwrite of its old value. Without a loop in the code, predication handles such a store (an in-place
-bijection, or the forms of "Overwrites that keep the old value"). With a loop, the variable is **exchanged**:
-it is a store by exchange ("Overwrites that keep the old value") whose stored function `g` is the whole code,
-with the variable's old value among its arguments. The applied function starts the variable's private local at
-that argument and returns its final value, in a word of its own; with `x` the variable and `n` a fresh
-register of its width,
-
-```
-n = qalloc w
-apply @code(a, x, word) -> n        for each definite value: n = final value of x
-x n[b] ctrl x[b]                    three CNOTs per bit exchange n and x:
-x x[b] ctrl n[b]                    x = final, n = x_old
-x n[b] ctrl x[b]
-n ^= x_old                          where x_old is known or can be computed again (below)
-qfree n                             0 if cleared; otherwise the old value, dropped (partial trace)
-```
-
-Several exchanged variables of one piece of code share the one applied function and take one fresh register
-each: every final value is applied first, while all the old values are still in their variables (each run reads
-all of them), then every exchange, then every clearing. The results XORed into their variables are applied
-before the exchanges too. `n` is cleared with the old value where it was known, or by computing it again where
-it is a value computed from registers unchanged since it was stored, none of them a variable of the group (the
-clearing of a store by recomputation, `ControlWriter::recomputable`: a value stored before the code, returned by
-an applied call, or left by earlier code under a qubit applied whole, an exchanged variable's final value,
-computed from its old value computed again, among them). Then `n` returns to 0 for every definite
-value of what the code reads, nothing is kept, and the code's loops, nested loops and calls run inside the
-applied function under its one budget: one run of the whole code for each exchanged variable, and one
-computation of each old value. An old value that is neither known nor computable again (`x` was changed by
-a gate, or computed from a register that has changed since) is kept: `n` is released as it is, by `qfree`, the
-partial trace, and the front warns, naming the variable and the qubits kept, one register of its width for
-each time the store runs (the retained form of "Overwrites that keep the old value", with what it loses: no
-interference between configurations whose old values of `x` differ, full coherence where they are equal; if
-the applied function faults for some argument values, interference between those values and the rest can be
-lost when the fault register is released). In one group some registers may be cleared and others kept.
-
-A value the code leaves for later code that was read from a variable after the code wrote it is refused too,
-as predication refuses it. Where LLVM keeps a loop's variables in registers through the loop and stores them
-after it, the code writes nothing and each store after it may read a variable stored just before; such a read
-reads, there, the value the variable held where it was read, computed again from registers unchanged since
-(`ControlWriter::xorInto`). clang `-O2`'s own vectoriser can turn an accumulation into vector lanes, which the front
-does not follow; the tests disable it in that loop (`front/tests/c/region_whole.c`).
-
-A value the code leaves for later code is one of its results even when no instruction of the code computes
-it: a value selected where the code ends by the edge it leaves on (an LLVM phi, a *join*, of constants or of
-values from before the code, as for `if (q) a = 2;` when LLVM keeps `a` in a register), whose value is decided
-by the path the code took. Such a join, like any value of the code used after it, keeps the code's control flow
-in place for the computation that uses it (below), and a store LLVM moved to the join is a store of that value.
-
-Debt: a value the code computes that later code uses in any other way (a plain local assigned in a loop under
-a qubit and used in arithmetic after it, or such a join) is computed again, by a copy of the code inside the
-`apply` of the computation that uses it: the result is right, but that `apply` runs the code and its loops once
-more. Route: make the value a field of the code's results, held in a fresh qubit variable until its last use,
-then cleared by the same results computed again while their arguments are unchanged, or kept as an overwrite
-keeps its old value.
-
-Acceptance (`front/tests/tests/region_whole.rs`): two nested loops whose trip counts depend on a three-qubit
-register `x`, XORing into two variables of values the front does not know and counting into a third, agree
-with native C for all eight values of `x` at O0, O2 and with `--taint-all`, every other register back at 0; so
-do the parity of `x` accumulated into a `_Bool` and an overwrite in a loop of a variable of known value. The
-control program has no loop left, and one pair of `apply`s into one register carries all three results (the
-counter's stores are among those LLVM moves out of the loops). The smallest budget for all values is 150 steps;
-at 149 the longest runs fault, the others do not. Results of 64 + 32 + 16 + 8 bits from one loop take one
-applied function, one `apply` into the 64-bit variable and one pair for the other three, and agree with a hand
-computation for every value of a three-qubit register in all three modes.
-Exchanged variables (`front/tests/tests/qubit_differential.rs`, `loop_overwrite_*`): a loop whose trip count
-depends on a three-qubit register overwrites a variable whose old value was stored before it, returned by an
-applied call, or written (two variables, beside an accumulator) by earlier code under a qubit, and the form
-LLVM keeps in registers through the loop; each agrees with native C for every value of the register in all
-three modes, with nothing released that is not 0, and its state before measurement has native C's values with
-the preparation's amplitudes and phases (a Z on one qubit), every other register at 0. After a gate on the
-variable (`loop_overwrite_*keeps*`): native C's values, the warning and its count, exactly one release that is
-not 0, of the variable's width, and the reduced state of the kept registers equal to the prediction, with
-coherence exactly between the register's values whose old values are equal (all different; equal in pairs; one
-variable kept beside one cleared in the same loop).
-`front/tests/tests/qubit_differential.rs` compares seeded short C programs (conditional stores, updates, short
-loops and helpers under a two- or three-qubit register) with native C for every definite value of the
-register; among its fixed cases, joins of constants and of values from before the code, a store LLVM merged at
-a join, a store LLVM merged at a join into memory whose span starts after the code that reads it
-(`if (!q) a = 5; else { a ^= q; b += q; }` on globals), and a later update that reads a join agree with C in
-all three modes; the same shape with the read of `a` in a helper the code calls is refused by name.
-
-**Gate loops.** A loop with gates under a condition that depends on a qubit stays a loop of the control
-program, run as written: the circuit model needs a definite list of gates, and the loop's trip count is an
-ordinary value written in the C, so the control program issues the gates of every pass, controlled by the
-condition that the code reaches the loop (`Predicate.h`). Nothing in the loop depends on a qubit (what does is
-refused, below), so which gates act in which pass is decided by the loop's own ordinary code, which the control
-program runs. The condition is computed once before the loop, by one `apply` into a fresh qubit (or is one
-qubit as it is, `if (q)` on a `_Bool`), controls every gate of the loop in every pass, and is computed again
-after the loop by the same `apply`, which returns the qubit to 0. Its applied function runs the path to the
-loop and none of the loop's passes, so its steps do not grow with the trip count or with where in the loop a
-gate is. Nothing is unrolled or created: the loop is the C's loop, entered where its ordinary guard holds,
-and ordinary values it needs from the code before it are computed again before it. The guard is the ordinary
-part of every test on the way into the loop, from the branch that enters the code under the qubit down to the
-loop (each conditional branch one of whose edges every path to the loop takes): LLVM may have merged the
-loop's own guard into the branch on the qubit, and put code of its own between them (a nested loop's guard
-hoisted into a block before the outer loop). The loop also runs for the configurations whose path would not
-reach it, as ordinary code that writes no memory, its gates acting on none of them. For each definite value of
-what the condition reads the result is the product of the gates the C applies there.
-
-The loop's ordinary code, and what the front computes again before it, therefore runs *unasked*: for definite
-inputs on which C does not run it. It is accepted only from an allow-list (`Unasked.h`), each instruction
-checked where the device runs it, for every input that reaches it there, using only the tests the device
-makes there:
-
-- it cannot fault there: integer arithmetic other than division, comparisons, choices, casts, address
-  arithmetic and funnel shifts, which never fault on the device (a shift by too much gives 0, signed overflow
-  wraps); a division or remainder whose divisor's range, computed with the device's wrapping arithmetic from
-  constants, excludes 0 (`(n & 255) + 1`; a shift counts only where its amount is below the width, since the
-  device gives 0 beyond, so `-3 >> n` proves nothing), or which a conditional jump of the control program tests nonzero on
-  every path to the division (in the loop, or an ordinary test outside the qubit-dependent condition); a test
-  inside the code under the qubit proves nothing, since that code becomes applied code;
-- it changes nothing later code can see: no store and no call, except the marker that numbers a bit, the
-  funnel shifts and byte swaps the front keeps as intrinsics until after outlining, and intrinsics that do
-  nothing on the device.
-
-Everything else is refused by name ("in a loop with gates under the control of a value that depends on a qubit,
-whose ordinary code the control program runs for every input, ..."): a read of memory (it can be out of bounds,
-or read a byte that holds qubits, where C reads nothing), a division by a divisor not proved nonzero (also one
-computed before the loop under the condition, as `m = n / d` for `for (i < m)`), a reservation of stack, a
-trap, a store, a call. Routes, not built: for what can fault, write the fault code under the control of the
-loop's condition qubit; for what the loop needs from a call or memory, compute it under its condition in one
-applied function before the loop (the table of control bits below).
-
-Nothing is proved about the number of passes (the maintainer's decision of 2026-11-19). The loop is issued in
-full whatever the qubits hold: where the logic guarantees that the condition is 0 and the count is huge, the
-device runs every pass, its gates acting on nothing, which a larger step limit cures; a loop that never ends once
-entered (an ordinary stride that never meets its bound, a subtraction by an ordinary zero) does not end on the
-device for any input, also where C skips it. Where LLVM's loop analysis (ScalarEvolution) finds no count for
-the loop or for a loop nested in it, the front warns at that loop that the gates are issued whatever the qubits
-hold and that the loop must end for every ordinary input; the warning also appears for loops that do end but
-whose count the analysis cannot find, and it is silent for a counted loop of `2^64` passes. An ordinary test
-the control program makes before the loop skips it on the device too: one written outside the qubit-dependent
-condition (`if (d != 0) if (q) loop`), or one the front keeps as the loop's guard. A test written inside the
-condition may be removed by the optimiser where the condition implies it (`if (q & n) if (n) loop`: LLVM drops
-`if (n)`, and for `n = 0` the device runs the loop). The loop then runs its full count on the device for that
-input, `2^32` passes for `do { ... } while (++j != n)` at `n = 0`; the warning appears only where no count is
-found, so a counted loop after a folded guard runs silently. Both are ignored witnesses in
-`front/tests/tests/coherence_regressions.rs` (`a_folded_guard_keeps_*`) until ordinary guards under a qubit are
-protected.
-
-Refused by name, each with its route:
-
-- a loop whose number of passes depends on a qubit: a circuit is a definite list of gates, so the number of
-  passes must be written as an ordinary value, the condition tested inside the loop. Such a loop is a
-  different program from `while (x > 0) { gates; x--; }`: it does not consume its loop variable, which keeps
-  its value afterwards;
-- a loop whose passes decide on values that depend on a qubit carried from pass to pass (`t = x; for (i < n)
-  { if (t & 1) h(y); t = step(t); }`). First support constant counts when the table of control bits,
-  one bit per pass per gate site, fits in 64 bits. One `apply` computes the table before the loop and
-  the same `apply` clears it afterwards. Then support any ordinary count by recomputing that pass's
-  decision with one small `apply` per pass. Recomputing the prefixes takes about `n²/2` passes of work,
-  with a budget for each applied computation.
-- a gate in the loop on a variable the condition reads. The table form is correct when every gate leaves
-  what the table function reads unchanged (those registers may be controls; targets elsewhere). A loop
-  whose gates change the tested register without ever changing whether the condition holds could later be
-  accepted with one control qubit computed once and cleared by computing it again; everything else keeps a
-  record of the passes, the retained case of an overwrite (not built);
-- a store into a qubit variable in such a loop (not built).
-
-Acceptance (`front/tests/tests/gate_loops.rs`): the front audit's witness `if (q) for (i < n) x(y)`, and a
-computed condition with two gate sites, one on odd passes only, give the state computed by hand for n = 0, 1,
-2, 3, 6 at O0, O2 and with `--taint-all`, every other register 0; the loop has one controlled gate line. Two
-nested gate loops give the state computed by hand for every pair of trip counts 0 to 2, a zero outer or inner
-count included, and a gate at pass 199 of 200 under a budget of 16 steps gives it too, in all three modes.
-`front/tests/tests/coherence_regressions.rs`: a read of memory that holds qubits, a division and a remainder by
-a divisor that is zero only where C skips the loop (in the loop, and computed before it), and a call in the
-loop, and a division whose divisor is tested on another path, are refused by name in all three modes, where the
-front used to fault on the inputs C skips (also a division by `-3 >> n`, and one after a test of the divisor
-whose two edges rejoin before the division); divisions by a constant, by a divisor the loop tests, by a divisor of
-range 1 to 256 and by one an ordinary test outside the condition guards give native C's values; the loop shapes
-whose counts can be huge where C skips them (a 64-bit counter started at 2 where C would start it at 0 and run to
-the bound, a widened 32-bit bound, a count read from a local before the qubit is prepared, a count compared with
-the qubit), run at counts of 1 to 3, give native C's values without the warning; a loop whose stride is an
-ordinary input, alone, nested in a counted loop, and inside `if (q & n) if (n)`, gives native C's values for
-stride 1 and the warning.
-
-## Overwrites that keep the old value
-
-An overwrite of a qubit variable whose old value the front can neither XOR away (it is not known), undo by an
-inverse (the update is not a bijection it can invert) nor compute again from registers unchanged since it was
-stored (`x = x * x`, `x = 5` on an `x` prepared by gates, or computed from a variable that has changed since,
-`*y = 0`) is accepted (the maintainer's decision of 2026-11-17). With `n` a
-fresh register as wide as the variable `x` and `g` the stored value as an ordinary function of the qubit
-variables it reads (`x` among them, as an argument):
-
-```
-n = qalloc w
-apply @g(a, x) -> n          for each definite value: n = g(a, x)
-x n[b] ctrl x[b]             three CNOTs per bit exchange n and x:
-x x[b] ctrl n[b]             x = g(a, x_old), n = x_old
-x n[b] ctrl x[b]
-qfree n                      the partial trace of the old value
-```
-
-The exchange maps definite states to definite states one to one (`|a, x, n> -> |a, n XOR g(a,x), x>`), so
-the whole is unitary until `qfree`. What `qfree` drops is the old value: where it was the same for every
-configuration present, nothing is lost and the result is exact; where it differed, amplitudes belonging to
-different old values no longer interfere in any later gate (the record distinguishes them). That loss is
-physics, not a limit of the compiler: no unitary sends two definite states to one. Dropping the record at
-once, at the function's end, or never gives the same statistics for everything else. The front warns, naming
-the variable and the number of qubits kept: one register of the variable's width for each overwrite that
-runs (the warning counts per executed overwrite). If an applied function faults for some argument values,
-interference between those values and the rest can be lost when the fault register is released.
-
-This is the form for qubit variables in registers; stores into memory reach it through their shadows (next
-section). Code under a qubit applied whole that reads and overwrites a variable in a loop uses the same
-exchange with the whole code as `g` ("Code under a qubit", exchanged variables); there the register is cleared
-when the old value is known or can be computed again, and released as here, with the same warning, otherwise.
-
-Acceptance: `front/tests/tests/retained.rs` (`x = x * x`, `x += x`, `x = x / 3`, `x = 5`, a conditional
-square on a three-qubit `x`: the weights of the values of `x` are those of C, at O0, O2 and with
-`--taint-all`; the warning's count); the fallback oracle's `outside_class` (`*y = 0` on a `y` in superposition:
-exact basis results, exact Born weights of every preparation, 512 samples, the warning), un-ignored.
-
-## Memory written under a qubit
-
-A store into memory whose value, or whether it runs, depends on a qubit makes the bytes it writes hold qubits
-and keeps its value in superposition there (the maintainer's decision of 2026-11-17); the compiler inserts no
-measurement. The front (`front/src/HeldBytes.h`) names the bytes by their object, a global variable, the
-memory a pointer argument points to, or a local variable, and their offsets (one shadow per object, so
-where two objects may share bytes the front must know it; below): constant offsets, or, inside
-code under a qubit without gates (which is applied whole), the offsets LLVM's bound on a position allows (a
-loop over a small array, `memset`, `memcpy` of a length that depends on a qubit). The union of the bytes the
-writes of one object may touch, currently at most 8 (one register), gets a qubit variable of its width, its **shadow**
-`m`, for a stretch of the function, its **span**. With `p` the address of the bytes, `w` their width in bits
-and `v` their old value:
-
-```
-%v = load iw [p]             the old value: the bytes are ordinary here
-x m[b] ctrl [p:b]            three CNOTs per bit b exchange m (0) and the bytes:
-x [p:b] ctrl m[b]            m = v, a value the front knows; the bytes hold qubits at 0
-x m[b] ctrl [p:b]            (the first gate at a byte makes it hold qubits)
-...                          every access to the bytes is an access to m
-x m[b] ctrl [p:b]            at the end, the same exchange: the bytes hold the value, m is 0 again
-x [p:b] ctrl m[b]
-x m[b] ctrl [p:b]
-```
-
-Between the two exchanges `m` is a qubit variable whose value before the first store is known, so the forms of
-qubit variables apply: code under a qubit without gates that writes it, loops included, is one `apply` with
-one budget ("Code under a qubit"); a store elsewhere is XORed in, inverted in place, or exchanged into a
-fresh register that keeps the old value ("Overwrites that keep the old value", with its warning and count).
-Written out for one store `x = g(a, x)` this is the exchange form of a store at memory: the new value is
-applied into a fresh register, exchanged with the bytes by gates on address-named bits, and the register is
-returned to 0 because the old value is known (`v`, or a function of registers unchanged since, computed again,
-or computed back by an inverse); where none holds the old value is kept and dropped by `qfree`. The exchange maps definite
-states to definite states one to one, so the span is unitary on the registers and the bytes except where the
-retained form releases a register; the shadow starts at 0 and ends at 0 for each definite value of what it
-depends on, outside those releases.
-
-Where the span starts and ends. It starts before the first such write, outside the code under a qubit that
-contains it. A store of a value that depends on a qubit that runs before the first code under a qubit on every
-path, and is in no loop (so no qubit controls it), is held first: a later write under a qubit into the same
-bytes is then an access to the same shadow, and the last write is the one the bytes keep, as in C. It ends before each return and before each `bennett_measure_bytes` that touches the bytes (the
-programmer's measurement, `docs/MARKERS.md`): there the bytes get their value, and the bytes measured are
-ordinary memory again, holding the result ("Qubits in memory"); the others keep holding qubits, so ordinary
-code may then touch the measured bytes and not the others. Where a path on which the shadow still holds the
-bytes joins a path on which the span has ended (a measurement on one path, a return after the join) or never
-started (an ordinary condition skipped the write, and nothing after the join touches the bytes but a
-measurement), the span also ends on the edges from the first: the same exchange, on those edges, or in a block
-of its own after code under a qubit when the edges leave that code.
-Any other disagreement between paths is refused by name (below): the start is never moved.
-
-The exchange that starts a span must run only on ordinary paths on which a write of a value that depends on a
-qubit into those bytes runs: on another path the language says the bytes stay ordinary. The placement of the
-exchange denies by default:
-
-1. The exchange stands at the store that needs it, or before the code under a qubit that contains it, and is
-   never moved earlier. Where paths with different states of the bytes meet and ending the span on the joining
-   edges does not settle them, the program is refused by name ("whose exchange would have to move earlier than
-   the store that needs it").
-2. Every ordinary path from the exchange writes every byte it takes. A block is *sure* for a byte when, whatever
-   the ordinary values, some configuration of the qubits writes that byte from it before the function returns,
-   by a store of exactly that byte (a constant position covering it) whose value, or whether it runs, depends on
-   a qubit (its block depends directly on a jump on such a value); or when it jumps unconditionally or on an
-   ordinary value only to sure blocks, or on a value chosen by qubits alone (read as free, as the text reads) to
-   at least one. A jump back into a loop is credited nothing, and a write of another byte proves nothing about
-   this one. A span from which some path does not write every byte is refused by name ("from whose exchange
-   some ordinary path does not write every byte"): an ordinary condition inside code under a qubit
-   (`if (q) { if (n) g = q; }`, which LLVM makes one condition `n && q`), a loop over an ordinary count before
-   the write, a store at a position that is not constant, a byte of the object no store writes.
-
-Between the exchange and the first store on each path that makes all the bytes hold qubits, an ordinary read of
-them is refused by name (it would see the shadow where C sees memory); code under a qubit, a read whose value
-goes only into a qubit-dependent store back into the same bytes (the old value of an update LLVM made
-`x = q ? v : x`), and an ordinary store (it only sets the shadow, which the write settles) are not. Shapes that
-are right but refused by these rules are listed with their routes in "Not yet".
-
-Which pointers may reach the bytes (`front/src/Aliasing.h`). What a pointer argument may point to is the union
-of what the calls of its function in the module pass; a function the host may call (external linkage), or one
-called through a pointer, may be given any address. A pointer the front cannot follow (loaded from memory,
-returned by a call) may point into any object whose address escapes. An argument never points into a local
-variable of its own call, and a `restrict` argument shares no bytes with another pointer unless its address
-escapes (a pointer loaded from where a copy of it was stored is based on it, and may reach its bytes). Where every call of
-a static function passes the same pointer for two arguments, the two are one object. A call reaches what its
-pointer arguments point to and what its callee, through the functions it calls, accesses, a
-`bennett_measure_bytes` in a callee included (it reads the bytes it measures). For a local variable of the
-function the shadow takes `v` by XOR instead and the stack bytes are left as they are, so they never hold
-qubits after the function returns; the exchange happens only before a measurement of all of them, after which
-`m` holds `v` and is returned to 0 with the function's other known variables.
-
-What is refused, by name: ordinary code that needs a definite value from the bytes while they hold qubits
-(for printing, a jump or an exit code, the front asks the programmer to write the measurement), a call that
-may read or write them meanwhile (given their address, or reaching their object
-directly, as a function reading the global variable does), an access through another pointer that may reach
-them, stores under a qubit through two objects that may share bytes (the route for these two: a static
-function whose calls pass distinct objects or the same pointer, `restrict`, or a check of the addresses at run
-time, not built), a second shadow of the same bytes while the first holds them (an earlier store of a value
-that depends on a qubit that does not run before the code under a qubit on every path, or that is in a loop;
-route: one shadow from the earliest write, not built), a callee that measures them (route: measure them in the
-caller first; for the front, ending the span before a call whose only access to them is that measurement, not
-built), after an exchange that runs also where C does not write them an ordinary access before their
-measurement, a return at which they may still hold qubits, or bytes not shown ordinary before it (above), an
-access that touches them only in part, a
-position that is not constant outside code applied whole, more than 8 bytes of one object (planned
-with wider registers), an object the
-front cannot name, and a store into memory in code that also has gates (each listed in the 2026-11-28 HANDOFF in `docs/RECORDS.md`, "What is refused"). The
-front assumes the bytes are ordinary where a span starts: if an earlier call left them holding qubits, the
-load of `v` faults as `qubit_memory_access`. The front refuses by name if an externally callable
-function's pointer arguments may alias bytes that hold qubits. The bytes the front
-cannot rule out are the bytes held: where LLVM's bound is wider than what the C writes (`memcpy` of 2 or 4
-bytes is bounded at 6), the extra bytes are bytes no configuration writes, and the span is refused by name
-where they could still hold qubits at a return (above; route: prove which bytes a write at a position that is not
-constant covers, and hold only those). If an applied function faults for
-some argument values, interference between those values and the rest can be lost when the fault register is
-released.
-
-Acceptance (`front/tests/tests/memory_held.rs`): the fallback oracle's `store`, `memset` and `nested` fixtures
-(its `loop` and `memcpy` fixtures are refused by name, "Not yet"), with the cells measured by `bennett_measure_bytes`, give native C's q, r, y and whole
-twelve-byte image (guard bytes included, bytes that still hold qubits read from their registers) for every
-definite input, with no register released that is not 0, and native C's exact weights of every result for
-the oracle's ten preparations, at O0, O2 and with `--taint-all`; a store under a qubit followed by its inverse
-under the same qubit leaves `q` unentangled (a Hadamard then gives 0 every time); a straight store of a value
-that depends on two qubits, a local array, an overwrite whose old value is computed again from the unchanged
-`q` (nothing kept), and the same after a gate on `q`, which keeps its old value (8 qubits, the warning), give
-C's values; an earlier straight store and later code under a qubit writing the same bytes (one shadow, the last
-write kept, nothing kept); and the refusals, a second shadow, a copy of a `restrict` argument read back and a
-callee that measures held bytes among them. `front/tests/tests/held_span_independent.rs`: whole and partial
-measurements, a span ended by a measurement on one path and a return on another, the overwrites that clear
-by computing the old value again (exact amplitudes, nothing kept) and the one that cannot, a region writing
-two objects (every bit of each change), pointers that may share bytes (refused by name; merged, distinct and
-`restrict` accepted with C's values), and a callee reading the global variable (refused by name).
-`front/tests/tests/coherence_regressions.rs`: a store under an ordinary condition, read ordinarily by the caller on
-the path that skips it, gives C's 0 (it faulted before); the same store under a qubit and an ordinary condition,
-in a loop over an ordinary count, in a loop every pass of which may skip it, a write of one array byte beside a
-skipped write of another, the same measured before the return, a later store on every path after the
-condition, and an ordinary copy before that later store are refused by name.
-`front/tests/tests/held_regions_independent.rs`: two held objects of unequal width with bytes no store writes
-(refused by name), a second region over held objects, gate barriers before an overwrite, pointer pairs and call
-chains, seeded short loops against native C (or refused by name), a straight store before a region writing the same byte (C's value), a callee measuring a
-held global and a callee reading a saved copy of a `restrict` argument (both refused by name).
-
-## Applied calls
-
-The language rule, in plain words: **a call whose arguments depend on a qubit, to an ordinary function, is
-applied whole; the writes it makes are undone when it ends, and only its result survives.** An *ordinary
-function* is one of the program's functions that performs no quantum operation, directly or through anything
-it can call (`controlFunctions`, `Outline.h`). The rule follows from what `apply` is: for each definite value
-of the arguments the function runs on a private copy of memory, its result is XORed into the target, and the
-private memory is discarded. This is the permanent meaning of an applied call. Calls that must share
-state are written inside one applied function, where they see each other's writes on the same private
-copy. If the caller reads that memory after the `apply`, it sees its value from before the `apply`.
-Nothing more is needed for a function that writes memory than for one that only
-reads it, and nothing about the function's size: musl's allocator, its stdio buffers, the file model, the
-clock counter and the entropy image are ordinary device code over device memory (`rt/musl/README.md`), so
-under `apply` they run on the private copy and are undone with it.
-
-- **One budget for the whole call.** The `apply` has one step bound `B` (`--region-budget`) for everything the
-  function does: its loops, nested loops whose trip counts depend on the arguments, its calls, allocation and
-  file operations. There is no bound per loop and no unrolling. A value of the arguments that needs more
-  than `B` steps gives the fault `budget` for that value only; the others get their result.
-- **What is a fault inside.** Console output (`effect`) and `exit` cannot be undone; reached inside the
-  applied call they are the named faults `effect_in_region` and `exit_in_region` for the values that reach
-  them. musl writes its stdout buffer out at a newline: a `printf` of a line inside
-  is the fault, while output without a newline stays in the buffer, which is memory and is undone with the
-  rest (`front/tests/tests/applied_calls.rs`).
-- **Where the value is computed.** The front applies the computation of a value where the value is stored
-  into a qubit variable or controls a gate, not where the call is. So the memory the call reads must be the
-  same there (`ControlAnalysis::memoryUnchangedBetween`; refused by name otherwise). A value used several
-  times is computed again for each use, which gives one value for arithmetic and reads of unchanged memory; for
-  a call whose value depends on the frames it does not, a known defect ("Evaluations the front repeats or moves",
-  below).
-  The applied function's remaining loads and its callees' accesses are both checked. Loads moved before
-  the region are passed in by value ("Conditional jumps, joins and loops" above).
-  The memory a call reads is what it, and the functions it calls, may reach outside their own frames
-  (`Aliasing::reachesOutsideFrames`): a local variable of a callee exists only in a frame the call creates, so a
-  function whose only accesses are to its own local variables (a `volatile` scratch value, or one a helper it
-  calls fills through a pointer) reads no memory that can change, and its writes are seen by no other call.
-- **What the front refuses.** A call whose result is not used, to a function that may write memory: applied,
-  it would do nothing at all, while its writes are its only purpose (also when LLVM has removed the unused
-  result and the call, which passes nothing by address, returns nothing). Two such calls in one computation when one may write memory outside
-  the frames of its own calls: under the rule each starts from the memory as it was, but in one applied
-  function the second would see the first's writes; the route is one register for each call's result, computed and
-  cleared around the computation that uses it when a program needs that shape. The front also refuses
-  a memory-writing call under a qubit-dependent condition ("Conditional jumps, joins and loops" above).
-  Its writes would survive the condition in native C.
-- **The rule is about calls**, so what a program computes depends on its calls reaching the front as calls.
-  With the project's clang flags (`-O0 -Xclang -disable-O0-optnone`, `front/test.sh`) clang marks every
-  function `noinline`, and the front's own pipeline removes `noinline` only together with `optnone`, so every
-  call stays a call (an `always_inline` function is inlined, as the programmer asked). IR compiled otherwise
-  (clang `-O2`, say) may arrive with a small callee already inlined: its writes are then stores in the
-  calling function with qubit-dependent addresses or values, which the front refuses by name today. The front
-  does not yet check where IR came from; mark such a callee `noinline`, or compile with the project's flags.
-- **What the warning means.** Natively the writes would remain, so a program whose later code reads what the
-  applied call wrote computes something else on the device. The rule is the language's, not a defect, but
-  where the front sees the case it says so: a warning (the program is still lowered) when the called function,
-  or a function it calls directly, writes a global variable or memory passed to it by pointer that code after
-  the call in the same function reads, directly or through a function it calls directly (`Applied.h`). Writes
-  through other pointers (into the heap, say) and reads through indirect calls are not followed.
-  Extend the warning beyond direct callees when a program needs it.
-- **`--taint-all`** does not move an ordinary call with ordinary arguments that may write memory into an
-  `apply`: there its writes must survive. A call of a function that reads memory at most is treated as
-  computable coherently and is moved into the applied functions that use its value (an evaluation, counted as
-  one in "Evaluations the front repeats or moves").
-  Such a call does not count as one of "two calls that depend on a qubit", and in the applied function it
-  runs before anything that depends on a qubit, so it reads memory as it is at its own site, never what an
-  applied call in the same computation wrote on the private copy.
-
-The acceptance target of the rule is SQLite (`experiments/sqlite-on-device`, stage 4): C entries that set a
-database up with ordinary code and then apply one query whose key depends on a three-qubit register; each of
-eight queries gives the native result on each of the eight rows, and memory is unchanged across each `apply`
-(`front/tests/tests/sqlite_applied.rs`, ignored by default since it needs the SQLite sources).
-
-## Evaluations the front repeats or moves
-
-The front applies a computation where its value is consumed, not where C computes it: once per consumer, and
-once more where a register is cleared by computing its value again. Each such `apply` runs a function the front
-generates, which makes the calls the C code made. A run of an applied function is fixed by the function, its
-arguments, its budget, the frames below it with their positions, the stack pointer, and the bytes of memory it
-reads and whether they hold qubits (`docs/APPLY-STEP.md`). Two runs equal in all of these give the same result or
-the same fault, whatever the function looks at. So (`front/src/Evaluations.h`):
-
-- **Copies.** Arithmetic and reads of memory unchanged between the places (checked as in "Applied calls") may be
-  computed by as many generated functions as there are consumers. Anything else is one *evaluation*: a call, a
-  reservation or release of stack, a saved stack pointer, a return address. Its value may depend on the frames
-  around it (the address of a local, `__builtin_return_address`, `__builtin_frame_address`), and copies in
-  generated functions of different shape run under different frames.
-- **One evaluation, one generated function.** The front names every evaluation of a function with quantum
-  operations before it outlines anything, and every copy it makes keeps the name (a copy of code under a qubit
-  for each of its results included). A generated function whose
-  text equals one written before is that function, so computing a value into a register and clearing it again by
-  the same computation is one generated function applied twice. Not yet: an evaluation whose value C consumes in
-  two ways (one call whose value C stores twice, or stores and uses again after the code under a qubit) is still
-  computed by one generated function per consumer, and a value that depends on the frames (a frame address, a
-  byte of a pointer to a local) can differ between the copies: a known wrong result with ignored witnesses.
-  Route: compute it once into a register of its own, which every consumer reads and the same `apply` clears.
-- **The same stack pointer.** Where one generated function with an evaluation is applied at two places, no
-  reservation or release of the control function's own stack may lie between them (a variable-length array, a
-  `stackrestore`); refused by name otherwise, in every mode (an ordinary call `--taint-all` moves in counts).
-- **Frames that C does not have.** Code in a generated function runs under a frame the C program lacks. Nothing
-  applied may reach, through its calls, `__builtin_return_address(N)` with `N >= 1` (a call through a pointer
-  may reach every function whose address is taken): an ancestor's return address would be the generated
-  frame's. Refused by name, also where the read stays below the generated frame (route: count call depth, or let
-  generated frames not count, a change to the device program). A return address or saved stack pointer of the C
-  function is not moved into code applied under a qubit (refused by name; route: compute it before and pass it
-  in). Label addresses need nothing: computed goto is lowered before outlining to block numbers that are
-  constants of the module, which moved code sees unchanged.
-
-Acceptance (`front/tests/tests/coherence_regressions.rs`): a full return address computed into a word and cleared
-by computing it again gives 0 in the word; a replay across a variable-length array and a helper comparing its
-caller's return address one level up are refused by name in all three modes (each gave a wrong value before);
-arithmetic with two consumers is copied and gives C's values with the preparation's amplitudes. A call feeding
-two stores, and a frame address or a byte of a pointer to a local feeding two words, are ignored witnesses of the
-defect above.
-
 ## Non-local jumps (`setjmp`, `longjmp`)
 
 C's `setjmp` saves "the calling environment" and `longjmp` returns to it, from any depth. On a machine with
@@ -2575,16 +1878,7 @@ from any depth:
   before the jump is undone (every later write to them is journalled and undone first). So un-running through
   jumps restores the state exactly, checked step by step (`crates/exec/tests/setjmp.rs`).
 - **In an applied function** a jump within it works for every argument value, the record living in the
-  private memory; a jump to a frame outside it is `bad_longjmp` for every argument value. From C, a
-  qubit-dependent call of a function that uses `setjmp` and `longjmp` within itself is applied whole like any
-  other call of an ordinary function ("Applied calls"; `front/tests/tests/setjmp.rs`).
-- **A `setjmp` in a function with qubit variables** is refused by name. The front's facts about each qubit
-  variable (its value known, or held in its register only) and its checks that a variable or memory is
-  unchanged between two points follow the function's control-flow edges; a `longjmp` resumes the function
-  after its `setjmp` from any later point, or from a callee, along no such edge, so a read after the
-  `setjmp` was taken for the value of the first return. A debt, with its route: give each `setjmp` the
-  resumption edges from every later call and `longjmp` that may reach it, in the facts, in those checks, and
-  in the blocks counted as being on a cycle (which take a fresh fault register per `apply`).
+  private memory; a jump to a frame outside it is `bad_longjmp` for every argument value.
 
 The front (`Jumps.h`), after the optimiser, so that LLVM sees the C library's `returns_twice` calls as a native
 compile does: calls of the undefined library functions `setjmp`, `_setjmp` become `setjmp`; `longjmp`,
@@ -2644,11 +1938,7 @@ one instruction that reads the frames:
   it exactly, and running again gives the same address, since the frames are restored too.
 - **In an applied function** its frames sit on the run's own, so the applied function returns to its
   `apply` and a higher level reads the frames below. Those are the same for every argument value; the applied
-  function's own frames may differ between argument values, and each run reads its own. A function the front
-  outlines (`main.apply`) is a frame the native program does not have, so the address of a call made from it
-  is not the native one; it stays opaque, so nothing C defines depends on it, as long as one evaluation is one
-  generated function and nothing applied reads a return address above level 0 (both refused by name otherwise,
-  "Evaluations the front repeats or moves").
+  function's own frames may differ between argument values, and each run reads its own.
 - **The journal-content observer** (`crates/exec/src/measure.rs`) does not credit a `retaddr` result as
   recomputable from live state, which keeps its counts an upper bound.
 
@@ -2677,7 +1967,7 @@ The front writes `retaddr N` for every `llvm.returnaddress(N)` in the default ad
   bounds as a native compile does, as undefined linker symbols; the front defines them only after it, as the
   linker does. So a reference cannot vanish because a read of the array was folded into a direct call (there is
   nothing to fold), only with code that is dead or a value that is unused. Otherwise it wraps
-  `--entry` (default `main`), calls constructors first and destructors after a normal return, in reverse array
+  `--entry` (default `main`; give the run the same entry, `bennett run --entry`), calls constructors first and destructors after a normal return, in reverse array
   order. Recursive entry calls call the original body. `exit` does no automatic cleanup: the C library must run
   its exit sequence first. Associated-data constructor records, `!associated` section objects, address-taken or
   over-aligned section objects/bounds, nonnumeric section suffixes, old `.ctors`/`.dtors`, `.preinit_array`, and
@@ -2688,7 +1978,7 @@ The front writes `retaddr N` for every `llvm.returnaddress(N)` in the default ad
   faults as `exit_type_mismatch` (14). Inside an applied function it faults first as `exit_in_region` (13).
   Success changes only the outcome, journals the same finish record as an outer return, and leaves active
   frames in place for reversal. C's `_Noreturn void __bennett_exit(int)` lowers to it; like
-  `void __bennett_effect(char)`, it is an ordinary device call, not a quantum marker.
+  `void __bennett_effect(char)`, it is an ordinary device call.
 - Fault codes fit in 5 bits (`Fault::CODE_WIDTH`, widened from 4 on 2026-11-16, the maintainer's decision); a
   fault register is at least that wide, so every fault register of a program is a `q5` or wider. Twenty-two
   of the 31 nonzero codes are used: 1 to 10, 12 to 14, 16 to 18 (`bad_angle`, a rotation whose computed angle
@@ -2898,23 +2188,18 @@ with different old values.
 | Shape | Status | Guarantee |
 |---|---|---|
 | Gates | Proved | A gate is unitary and retains no record. |
-| `^=` when the expression does not read the target | Proved | XOR with a definite result is reversible, and `apply` clears its scratch. |
-| In-place bijections listed in `docs/MARKERS.md` | Proved | The inverse clears the old value in the temporary register. |
+| `apply`: the result XORed into the out register | Proved | XOR with a definite result is reversible, and `apply` clears its scratch. |
 | A computation run and then reversed with everything it read unchanged | Proved | The inverse operations undo the forward operations. |
-| A store at a definite address whose old value is known or can be recomputed | Proved | The exchange is unitary and clearing the old value returns the spare register to zero ("Memory written under a qubit"). |
-| Gate loops under a qubit with an ordinary trip count | Tested only | Each definite input gets the gates prescribed by the loop and the control register is cleared. |
-| Updates inside loops under a qubit, with the old value known or recomputable | Tested only | The resulting values retain the preparation's amplitudes and phases. |
-| Applied calls with qubit-dependent arguments | Tested only | On success the C lowering preserves the amplitudes and phases and keeps only the result of the call. The device-level `apply` construction is proved above. |
-| Overwrites that retain the old value, including those in loops | Tested only | Interference survives exactly between configurations with equal old values ("Overwrites that keep the old value"). The exchange and partial trace give this prediction, and the C lowering is tested against it. |
 
 These guarantees cover successful operations. Releasing a fault register can also remove
 interference between inputs that fault and those that succeed.
 
-The added shapes are covered by the state comparisons in `front/tests/tests/qubit_differential.rs`,
-which check phases as well as weights. The recorded test coverage and its limits are in
-`docs/RECORDS.md`, "Randomised differential runs". The front already warns when an overwrite
-keeps an old value. The warning for use of a tested-only shape and the missing proofs for gate
-loops, loop updates, applied calls and retained overwrites are tracked in `HANDOFF.md`, "Debts".
+Until 2026-12-01 the class also held the shapes the marker interface's front made of code that depends on a qubit:
+in-place bijections, stores at a definite address whose old value is known or can be recomputed (both proved), gate
+loops and updates inside loops under a qubit, applied calls with qubit-dependent arguments and overwrites that keep
+the old value (tested only, by the randomised state comparisons recorded in `docs/RECORDS.md`, "Randomised
+differential runs"). They went with that interface. Their restatement in the handle interface is owed
+(`HANDOFF.md`, "Next steps").
 
 ## Run arguments at the musl boundary
 
@@ -3195,87 +2480,10 @@ example list, allowed-hit count, mutation percentage, or performance threshold. 
 
 ## Not yet
 
-The optimiser, lowering the full device language to gates, certificates, target descriptions, a binary
-format, and recomputation shared between conditions (each predicated operation computes and clears
-its own).
+The optimiser, lowering the full device language to gates, certificates, target descriptions and a binary
+format.
 
-Placement of the exchange for memory written under a qubit, which denies by default ("Memory written under a
-qubit"). Shapes that give C's values on the front before it and are refused by name now, each with its route (a
-list entry with its own proof, in this order):
-
-- Writes at a position that is not constant: the front holds the bytes LLVM's bound allows, which can be wider
-  than any write (`memcpy` of 2 or 4 bytes is bounded at 6), and credits no such write as writing a byte. The
-  fallback oracle's variable-trip `loop` and `memcpy` fixtures (`memory_held.rs`,
-  `fixtures_writing_at_positions_that_are_not_constant_are_refused`, `a_held_range_wider_than_every_write_is_refused`;
-  `fallback_oracle.rs`, `waiting_for_fallback`), objects with bytes no store writes
-  (`held_regions_independent.rs`, `unequal_width_held_objects_with_unwritten_bytes_are_refused`), and loops before
-  the write (`seeded_short_loops_match_native_or_are_refused_by_name`; `qubit_differential.rs`,
-  `later_region_overwrites_an_exchanged_value_is_refused`). Route: prove which bytes such writes cover for some
-  configuration whatever the ordinary values (and credit a loop that every ordinary input leaves), and hold only
-  those.
-- No opening read where every byte is overwritten before any use of its old value, and a proof of ordinary bytes
-  that knows pointer arguments and spans ended by a full measurement: the bytes a span starts on are assumed
-  ordinary (`coherence_regressions.rs`, `a_store_into_bytes_an_earlier_call_left_holding_qubits_does_not_fault`,
-  ignored).
-- A store of every byte on every path after an ordinary condition: the exchange would have to move above it
-  (`coherence_regressions.rs`, `a_later_store_on_every_path_does_not_move_the_exchange_above_the_condition`,
-  `a_write_after_a_skipped_store_does_not_move_the_exchange`; `held_span_independent.rs`,
-  `a_span_threaded_through_an_ordinary_condition_is_refused`). Route: move the exchange only above a condition
-  after which every path writes every byte, with nothing reading them in between.
-- A measurement of the bytes before the return with nothing in between, where some path skips the write
-  (`coherence_regressions.rs`, `a_skipped_write_measured_before_returning_is_refused`). Route: accept the span when
-  every return is preceded by a full measurement, nothing else touches the bytes, and they are shown ordinary
-  before the exchange.
-- A write under a condition the front computes in outlined code under a qubit: a condition counts as chosen by
-  qubits alone only when it is computed from qubit values by instructions, so a condition that a region function
-  returns is ordinary to the placement and the path on which it fails skips the write (`qubit_differential.rs`,
-  `a_constant_argument_of_apply_is_refused_under_an_outlined_condition`, at O0 and under `--taint-all`). Route:
-  prove that the region function's result depends on its qubit arguments alone, a proof that must see through
-  what the function computes (an expression of its arguments that is always 0 is not chosen by them), not only
-  which memory it reads.
-
-Refused by name or not yet excluded around the classification of "What LLVM's passes may not change":
-
-- **A choice at a function's first block.** Code that joins a value depending on a qubit where the choice starts in
-  the function's entry block (`if (n) r = f(q); else r = f(2);` at the top of a function) is refused by name:
-  outlining cannot start a region at the entry block. Before the calls were classified, the optimiser merged
-  them into one applied call and the device returned a wrong result. Route: split the entry block so that the
-  region starts after it.
-- **A store classified before the optimiser that the front later finds ordinary is translated as ordinary.**
-  `g = q & 0u` stores a value that depends on a qubit by the text, so `g` holds qubits after it and an ordinary
-  read of `g` is the fault `qubit_memory_access`. The optimiser folds the value to 0 and the front translates an
-  ordinary store, so the device reads 0 where the language faults. Refusing such a store is not done: the
-  classification does not see that a measurement makes bytes ordinary again, and the refusal declined accepted
-  programs (a store after `bennett_measure_bytes`). Route: the classification stops at a measurement (bytes
-  measured are ordinary from there on); then such a store is translated by its class.
-- **An overwrite under a qubit after a qubit store.** A store of a value that depends on a qubit, then an overwrite
-  of the same bytes under a qubit-dependent condition, is refused by name ("an update of qubit variable holding
-  ... which neither XORs into it nor becomes straight-line code"). The optimiser used to merge the two into one
-  store of a chosen value, which the front lowered; both stores are classified now and stay two. Measured: 3 of
-  400 generated programs of seed `0x87196caa251d0f43` (`front/tests/tests/qubit_differential.rs`,
-  `an_overwrite_under_a_qubit_after_a_qubit_store_is_refused_by_name`). Route: the front itself joins the store
-  and the later overwrite into one store of a chosen value; both are classified stores, so no class changes.
-- **Joins of equal values that the keeping through SROA does not reach.** Only an integer stored directly into a
-  local variable is kept through SROA, so these qubit-dependent choices between equal values are still folded
-  before the classification, and a call after them runs as an ordinary call where by the text it is applied (the
-  same wrong results as before the classification; ignored witnesses in `front/tests/tests/sealed_operations.rs`):
-  a whole-structure copy in both arms; a choice between equal pointers (`if (q) p = &a; else p = &a;`, read or
-  compared after it); an integer stored through a pointer variable or a structure pointer; a helper called in
-  both arms that stores the same ordinary value, into a local or a global (the optimiser merges the two calls).
-  Route: keep every store into memory SROA promotes (copies and stores through pointers included) and every call
-  under a qubit-dependent condition, by its condition, until the classification has seen the join.
-- **A program function named like one of the front's own.** The front finds its exchange (`bennett.exchange`) and
-  its record of a qubit variable's value (`bennett.holds.<n>`) by name, so a program function given such a name by
-  an `asm` label is taken for the front's own: the front crashes or drops the call (the same on the front before the
-  classification; ignored witnesses in `front/tests/tests/sealed_operations.rs`). Route: remember the declarations
-  the front creates, as it remembers its keeping calls.
-- **A known value the optimiser copies.** The classification calls a qubit variable known where one ordinary value
-  reaches its load on every path. A pass that copies the store of that value into two paths makes the front's
-  later analysis meet two values and call the variable unknown, so a load the classification left to the
-  optimiser is later found to depend on a qubit. No program is known to do this. Route: let the later analysis
-  meet two known values in a phi at the join, as the optimiser's copies are.
-
-The handle interface's front end ("The declaration check" above; the old layer stays as it is):
+The handle interface's front end ("The declaration check" above):
 
 - **The call planner knows the image's bytes only in the applied function's entry block**, before its first
   jump, store or call. A function pointer loaded from the image after an unconditional jump, or after a store to
@@ -3290,8 +2498,6 @@ The handle interface's front end ("The declaration check" above; the old layer s
   exponent domain.
 - **`out_of_handles` is not tested through C.** It needs 2^64 - 1 allocations; the device's own tests cover the
   check. Route: none needed beyond the device's.
-- **A program that uses both interfaces is refused by name.** Cheap to reverse: one test in
-  `front/src/HandleProgram.cpp`.
 - **The mark says where a function was compiled, not that nobody forged it.** LLVM text written by hand can attach
   `!bennett.cc` to a function. The mark guards against a unit that skipped the driver by accident (a link by hand,
   an archive, a premerged module), not against IR made to pass. Route, if needed: `bennett-front` takes the program's

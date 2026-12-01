@@ -11,7 +11,7 @@ for src in "$here"/*.c; do
   name=$(basename "$src" .c)
   clang-18 -O0 -Xclang -disable-O0-optnone -gline-tables-only -emit-llvm -c "$src" -o "$work/$name.bc"
   status=0
-  "$bin/bennett-front" "$work/$name.bc" -o "$work/$name.bn" --region-budget 100000 --stack-bytes 65536 \
+  "$bin/bennett-front" "$work/$name.bc" -o "$work/$name.bn" --stack-bytes 65536 \
     >"$work/$name.log" 2>&1 || status=$?
   result=""
   [ $status = 0 ] && result=$("$bin/bennett" run "$work/$name.bn" 2>&1 | grep -m 1 '^result:\|^fault:' || true)

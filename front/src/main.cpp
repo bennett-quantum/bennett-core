@@ -40,8 +40,6 @@ cl::OptionCategory category("bennett-front options");
 cl::opt<std::string> input(cl::Positional, cl::desc("<input bitcode or IR>"), cl::Required, cl::cat(category));
 cl::opt<std::string> output("o", cl::desc("Output device program (default: standard output)"), cl::init("-"),
                             cl::cat(category));
-cl::opt<uint64_t> regionBudget("region-budget",
-                               cl::desc("Ignored: only the removed marker interface read it"), cl::cat(category));
 cl::opt<uint64_t> stackBytes("stack-bytes", cl::desc("Bytes of memory above the static data, for the stack"),
                              cl::Required, cl::cat(category));
 cl::opt<std::string> entryName("entry", cl::desc("Entry wrapped by automatic constructors/destructors"),

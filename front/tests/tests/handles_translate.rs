@@ -373,9 +373,7 @@ fn lower(source: &Path, name: &str, flags: &[&str]) -> String {
         output(Command::new(front().with_file_name("bennett-cc")).args(flags).arg("-o").arg(&bitcode).arg(source));
     assert!(compiled.status.success(), "{name}: {}", stderr(&compiled));
     let device: PathBuf = out_dir().join(format!("{name}.bn"));
-    let lowered = output(
-        Command::new(front()).arg(&bitcode).arg("-o").arg(&device).args(["--region-budget=64", "--stack-bytes=65536"]),
-    );
+    let lowered = output(Command::new(front()).arg(&bitcode).arg("-o").arg(&device).args(["--stack-bytes=65536"]));
     assert!(lowered.status.success(), "{name}: {}", stderr(&lowered));
     std::fs::read_to_string(&device).unwrap_or_else(|e| panic!("cannot read {device:?}: {e}"))
 }

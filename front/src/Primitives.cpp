@@ -208,7 +208,8 @@ void checkEffectDeclarations(const Module &module) {
       if (!function.isDeclaration() || !type->getReturnType()->isVoidTy() || type->getNumParams() != 1 ||
           !type->getParamType(0)->isIntegerTy(exits ? 32 : 8) || type->isVarArg() ||
           (exits && !function.doesNotReturn())) {
-        misuse("the device function " + name + " has the wrong signature or is defined; include bennett.h",
+        misuse("the device function " + name + " has the wrong signature or is defined; it is only declared, " +
+                   (exits ? "_Noreturn void __bennett_exit(int)" : "void __bennett_effect(char)"),
                &function);
       }
       if (function.onlyReadsMemory() || function.willReturn() || function.isSpeculatable()) {

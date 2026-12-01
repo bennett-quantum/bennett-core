@@ -1,7 +1,8 @@
 # bennett-core
 
-One workspace for the Bennett toolchain: ordinary programs, a few marker calls, and a toolchain that decides what
-runs classically, reversibly or coherently. Each piece of plumbing exists once, behind a module boundary.
+One workspace for the Bennett toolchain: ordinary programs, a few external calls for the quantum operations (the
+handle interface), and a toolchain that decides what runs classically, reversibly or coherently. Each piece of
+plumbing exists once, behind a module boundary.
 
 The device program is the quantum circuit model driven by ordinary code: ordinary code issues `qalloc`, gates,
 `measure` and `qfree` (the partial trace), and `apply` runs an ordinary function for each definite value of its
@@ -15,7 +16,7 @@ one applied function.
 | `exec` | the classical controller and sparse simulator: forward, reverse (undo journal), applied functions by evaluation or emitted gates, qubits in memory | step 2 |
 | `emit` | controlled gate lowering, circuit counts, and compilation of applied integer functions | M7 |
 | `cli` | `bennett run`, `bennett check` | step 2 |
-| `front` | `bennett-front` (C++, LLVM 18): bitcode with marker calls to `ir` text; taint, outlining, lowering | step 3 |
+| `front` | `bennett-front` (C++, LLVM 18): bitcode to `ir` text; lowering of ordinary C, the handle interface's check and translation | step 3 |
 | `opt` | optimiser and cost model | not started |
 | `rt` | runtime bitcode: floating point (Berkeley SoftFloat 3e under the libgcc names), the complex helpers (libgcc 13.3.0), built with `front`; the C library (musl) with journalled files, input clock and entropy images | step 3 |
 
@@ -48,11 +49,11 @@ counter's synthetic bits, with which an annotated outcome can have probability z
 request and assumes a replay with those outcomes. The file records the quantum commands reached and omits the ordinary code between them.
 See [the OpenQASM device](docs/DESIGN.md#openqasm-output).
 
-A C program goes in through `clang` and `bennett-front` (the markers are in `docs/MARKERS.md`):
+Ordinary C goes in through `clang` and `bennett-front`:
 
 ```sh
 clang -O0 -Xclang -disable-O0-optnone -gline-tables-only -Ifront/include -emit-llvm -c prog.c -o prog.bc
-target/front/bennett-front prog.bc -o prog.bn --region-budget 100000 --stack-bytes 65536
+target/front/bennett-front prog.bc -o prog.bn --stack-bytes 65536
 cargo run -p bennett -- run prog.bn
 ```
 
@@ -66,7 +67,7 @@ declaration rule by name, writing no bitcode ([the declaration check](docs/DESIG
 
 ```sh
 target/front/bennett-cc -O0 -Xclang -disable-O0-optnone -gline-tables-only -o prog.bc prog.c
-target/front/bennett-front prog.bc -o prog.bn --region-budget 64 --stack-bytes 65536
+target/front/bennett-front prog.bc -o prog.bn --stack-bytes 65536
 cargo run -p bennett -- run prog.bn
 ```
 
@@ -90,8 +91,8 @@ vector values are split into their elements, and vector reductions are expanded 
 call libgcc's six self-contained helpers (including long-double division), from
 `target/front/complex-runtime.bc` (`--complex-runtime file.bc`; source, licences and checks:
 [rt/libgcc](rt/libgcc/README.md)).
-`--region-budget` is the step bound `B` of every `apply` the front writes; the stack is the memory above static
-data.
+`--stack-bytes` is the memory above static data, for the stack; the step bound `B` of each `apply` is the
+program's own (`bq_apply`'s `budget`).
 Constructors and destructors wrap `main` by default; `bennett-front --entry name` chooses another automatic
 startup entry (use the same `bennett run --entry name`). A C runtime that references the standard init/fini
 array bounds owns startup instead; the front supplies those arrays for it.

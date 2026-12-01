@@ -1,5 +1,5 @@
 //! Independent test oracles. Semantics: DESIGN.md "`apply`: a coherent region", "Tests"; SYNTAX.md (the
-//! shared reader); MARKERS.md "Gates". No executor implementation helpers.
+//! shared reader); SYNTAX.md "Grammar sketch" (rotations). No executor implementation helpers.
 //!
 //! - `permutation::check_bijection(inputs, outputs, step)` accepts any complete, ordered, cloneable state
 //!   encoding. Source and target domains can differ for a push/pop but must have equal cardinality.

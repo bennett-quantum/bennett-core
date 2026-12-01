@@ -17,7 +17,7 @@ std::string locationOf(const llvm::Value *at);
 // Stops with "not handled yet: <what>, at <location>": ordinary code this version cannot lower yet.
 [[noreturn]] void notHandled(const std::string &what, const llvm::Value *at);
 
-// Stops with "error: <what>, at <location>": a misuse of a marker, or input that is not a program.
+// Stops with "error: <what>, at <location>": a misuse of the interface, or input that is not a program.
 [[noreturn]] void misuse(const std::string &what, const llvm::Value *at);
 
 // Records "warning: <what>, at <location>" and goes on: the program is lowered, but may not do what the C

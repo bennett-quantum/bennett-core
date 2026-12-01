@@ -21,7 +21,6 @@ fn an_over_aligned_byval_is_named_as_invalid_input_with_and_without_debug_info()
             .arg(&input)
             .arg("-o")
             .arg(&program)
-            .arg("--region-budget=1000")
             .arg(format!("--stack-bytes={STACK_BYTES}"))
             .output()
             .expect("bennett-front runs");

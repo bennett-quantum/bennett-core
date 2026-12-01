@@ -97,7 +97,6 @@ python3 experiments/lua-probe/build.py .tmp/lua-probe/lua-5.4.9.tar.gz \
   --oracle --out target/lua-probe/oracle
 cargo build -j 3 --offline --manifest-path experiments/lua-probe/harness/Cargo.toml --target-dir target
 python3 experiments/lua-probe/coherent.py target/lua-probe/oracle
-python3 experiments/lua-probe/marker.py target/lua-probe/oracle
 ```
 
 `predicate.lua` defines `((n*n + 3*n + 1) % 7 == 4) and 1 or 0`. Native Lua
@@ -180,6 +179,9 @@ can cost less. History and branch-enumeration comparison mode passes all
 counters include both implementations and are not the cost table above.
 
 ### C marker finding and its route
+
+*The marker interface was removed from the front on 2026-12-01; `marker.c` and `marker.py` were deleted with it
+(git keeps them). This section records what was measured then.*
 
 `marker.c:11` asks for the same call with a qubit-dependent argument. Against
 the identical linked Lua/musl bitcode, the front exits **3** in 10.584 s with:

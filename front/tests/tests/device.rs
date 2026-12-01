@@ -1,4 +1,4 @@
-//! Ordinary device calls stay outside the quantum marker classification.
+//! The device calls of ordinary C: console output and the end of the run.
 use bennett_exec::{Executor, Outcome};
 use bennett_front_tests::{CLANG_FLAGS, c_dir, entry, lower, lower_text, options, write_c};
 use bennett_ir::Fault;
@@ -76,7 +76,8 @@ fn exit_declarations_require_noreturn_void_int() {
 fn c_exit_into_an_entry_that_does_not_return_int_faults_by_name() {
     // The status is an `int`; a `long` or `void` entry is not silently widened to fit.
     for (tag, declaration) in [("exit_entry_long", "long f(void)"), ("exit_entry_void", "void f(void)")] {
-        let source = write_c(tag, &format!("#include \"bennett.h\"\n{declaration} {{ __bennett_exit(5); }}\n"));
+        let source =
+            write_c(tag, &format!("_Noreturn void __bennett_exit(int);\n{declaration} {{ __bennett_exit(5); }}\n"));
         let module = lower(&source, tag, CLANG_FLAGS, &["--entry=f"]);
         let mut executor = Executor::new(&module, entry(&module, "f"), &[], options(0)).expect("starts");
         assert_eq!(executor.run(), Outcome::Faulted(Fault::ExitTypeMismatch), "{tag}");
@@ -91,15 +92,15 @@ fn device_calls_through_function_pointers_are_refused_not_miscompiled() {
     for (tag, text) in [
         (
             "effect_fnptr",
-            "#include \"bennett.h\"\nvoid (*volatile p)(char) = __bennett_effect;\nint main(void) { p('x'); return 4; }",
+            "void __bennett_effect(char);\n_Noreturn void __bennett_exit(int);\nvoid (*volatile p)(char) = __bennett_effect;\nint main(void) { p('x'); return 4; }",
         ),
         (
             "exit_fnptr",
-            "#include \"bennett.h\"\nvoid (*volatile p)(int) = __bennett_exit;\nint main(void) { __bennett_effect('a'); p(9); }",
+            "void __bennett_effect(char);\n_Noreturn void __bennett_exit(int);\nvoid (*volatile p)(int) = __bennett_exit;\nint main(void) { __bennett_effect('a'); p(9); }",
         ),
         (
             "effect_address_only",
-            "#include \"bennett.h\"\nvoid (*volatile keep)(char) = __bennett_effect;\nint main(void) { return keep != 0; }",
+            "void __bennett_effect(char);\n_Noreturn void __bennett_exit(int);\nvoid (*volatile keep)(char) = __bennett_effect;\nint main(void) { return keep != 0; }",
         ),
     ] {
         let source = write_c(tag, text);

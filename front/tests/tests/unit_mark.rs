@@ -77,14 +77,8 @@ fn link(inputs: &[&Path], extra: &[&str], name: &str) -> PathBuf {
 fn front_of(input: &Path, name: &str, extra: &[&str]) -> (Output, PathBuf) {
     let program = out_dir().join(format!("{name}.bn"));
     let _ = std::fs::remove_file(&program);
-    let result = output(
-        Command::new(front())
-            .arg(input)
-            .arg("-o")
-            .arg(&program)
-            .args(["--region-budget=64", "--stack-bytes=4096"])
-            .args(extra),
-    );
+    let result =
+        output(Command::new(front()).arg(input).arg("-o").arg(&program).args(["--stack-bytes=4096"]).args(extra));
     (result, program)
 }
 

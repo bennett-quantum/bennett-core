@@ -2,7 +2,7 @@
 
 use bennett_emit::{ApplyInput, ApplyMode, Argument, Construction, CountingDevice, compile_apply_with};
 use bennett_exec::{Device, Executor, Outcome};
-use bennett_front_tests::{CLANG_FLAGS, entry, lower_text_with_budget, options, write_c};
+use bennett_front_tests::{CLANG_FLAGS, entry, lower_text, options, write_c};
 use bennett_ir::Inst;
 
 const PREDICATE: &str = r#"
@@ -44,8 +44,7 @@ entry:
 #[test]
 fn the_c_predicate_dispatches_to_two_targets() {
     let source = write_c("emitted-indirect", PREDICATE);
-    let mut text =
-        lower_text_with_budget(&source, "emitted-indirect", CLANG_FLAGS, &[], 20).expect("lower C predicate");
+    let mut text = lower_text(&source, "emitted-indirect", CLANG_FLAGS, &[]).expect("lower C predicate");
     text.push_str(HARNESS);
     let module = bennett_ir::load(&text).expect("valid device program");
 

@@ -171,11 +171,9 @@ fn check(name: &str, body: &str, cases: &[Case<'_>], seeds: std::ops::Range<u64>
             let ir = std::fs::read_to_string(&llvm).expect("read LLVM IR");
             assert!(ir.contains("llvm.loop.isvectorized") && ir.contains("store <4 x i32>"), "{stem}: scalar loop");
         }
-        checked(Command::new(front()).arg(&llvm).arg("-o").arg(&device).args([
-            "--entry=witness",
-            "--region-budget=1000",
-            "--stack-bytes=4096",
-        ]));
+        checked(
+            Command::new(front()).arg(&llvm).arg("-o").arg(&device).args(["--entry=witness", "--stack-bytes=4096"]),
+        );
         let text = std::fs::read_to_string(&device).expect("read device program");
         let module = bennett_ir::load(&text).unwrap_or_else(|error| panic!("{stem}: {error}"));
 

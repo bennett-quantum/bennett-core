@@ -2,9 +2,9 @@
 
 This is the design of the C front end on *handles*, accepted on 2026-11-25. Qubits live in the device; C holds only
 handles to them; every quantum operation is a call of an external function; and the one bridge from qubits to
-ordinary code, `apply`, names a plain C function and the qubits it is applied to. It is built beside the marker
-interface of `docs/MARKERS.md`, in new files, and replaces it once the milestone programs and Grover over SQLite
-run in the new form.
+ordinary code, `apply`, names a plain C function and the qubits it is applied to. It was built beside the marker
+interface of the front's first months, which it replaced: that interface was removed on 2026-12-01, after the
+milestone programs and Grover over SQLite ran in the new form.
 
 Sections 4 to 6 and 8 are built: `bennett-cc` checks the declarations, `bennett-front` translates each interface
 call into one device instruction, and the simulator runs them (`docs/DESIGN.md`, "The declaration check" and
@@ -17,8 +17,8 @@ status; 12 what is not claimed; 13 confirmed choices; 14 what the device must pr
 
 ## 1. Why handles
 
-The marker interface lets a C variable hold qubits and lets ordinary statements touch them: `if (q) { ... }`,
-`y = q + 3`. To translate those, the front end must decide for every value, store and statement whether it
+The marker interface (removed on 2026-12-01) let a C variable hold qubits and let ordinary statements touch them:
+`if (q) { ... }`, `y = q + 3`. To translate those, the front end had to decide for every value, store and statement whether it
 *depends on a qubit*. Taken by the program text, that property is not something a C compiler preserves: two source
 forms that differ in it can compile to the same instructions (merged stores, a guard another condition implies, a
 choice between equal arms). Taken by value, it is undecidable. All but one of the known wrong results of the marker
@@ -307,10 +307,15 @@ alignment), still returns a null result with its error code, exactly as natively
 
 ### 5.6 Output and exit
 
-`void __bennett_effect(char byte)` appends one byte to the run's console output. `_Noreturn void
-__bennett_exit(int status)` ends the whole run with `status`. Neither acts on the qubits. They are the primitives
-the C library already uses (`docs/MARKERS.md`, "Device calls (not markers)"); this interface only moves their
-declarations into the header.
+`void __bennett_effect(char byte)` appends one byte to the run's console output (the device's `effect`).
+`_Noreturn void __bennett_exit(int status)` ends the whole run with `status` as the entry's result, from a nested
+call or loop as well (the device's `exit`); an entry whose result is not `i32` gives the fault
+`exit_type_mismatch`. It does not run C cleanup: a library's `exit` runs handlers and flushing before it calls this
+primitive. Neither acts on the qubits; both are journalled in reversible execution. They are the primitives the C
+library already uses; this interface only moves their declarations into the header. Their declarations are
+checked in every module, ordinary C included: a definition, another signature, or an attribute that lets LLVM
+remove or move a call (reading memory only, `willreturn`, `speculatable`) is refused by name
+(`front/src/Primitives.h`, `checkEffectDeclarations`).
 
 ### 5.7 Primitive calls inside an applied function
 

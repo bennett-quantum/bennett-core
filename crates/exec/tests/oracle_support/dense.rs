@@ -9,7 +9,7 @@ use num_complex::Complex64 as C;
 
 pub const EPS: f64 = 1e-12;
 
-/// Standard matrices; rotations follow exp(-i theta sigma/2), MARKERS.md “Gates”.
+/// Standard matrices; rotations follow exp(-i theta sigma/2), SYNTAX.md “Grammar sketch”.
 pub fn gate_matrix(gate: Gate) -> Matrix2<C> {
     let zero = C::new(0.0, 0.0);
     let one = C::new(1.0, 0.0);

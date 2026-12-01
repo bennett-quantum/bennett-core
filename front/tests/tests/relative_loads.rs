@@ -71,7 +71,7 @@ fn a_table_of_string_pointers_is_read_at_every_level() {
             .arg(&unit)
             .arg("-o")
             .arg(&device)
-            .args(["--region-budget=64", "--stack-bytes=4096"])
+            .args(["--stack-bytes=4096"])
             .output()
             .expect("bennett-front");
         assert!(lowered.status.success(), "{name}: {}", String::from_utf8_lossy(&lowered.stderr));

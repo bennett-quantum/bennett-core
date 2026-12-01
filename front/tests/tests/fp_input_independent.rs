@@ -13,12 +13,7 @@ fn translate(name: &str, bytes: &[u8], stdin: bool, output: &str) -> Output {
     let input = out_dir().join(format!("fp-input-{name}.bc"));
     std::fs::write(&input, bytes).expect("write input");
     let mut command = Command::new(front());
-    command.arg(if stdin { std::path::Path::new("-") } else { &input }).args([
-        "-o",
-        output,
-        "--region-budget=100000",
-        "--stack-bytes=65536",
-    ]);
+    command.arg(if stdin { std::path::Path::new("-") } else { &input }).args(["-o", output, "--stack-bytes=65536"]);
     if stdin {
         let mut child =
             command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("front runs");
@@ -123,11 +118,8 @@ fn an_unreadable_file_is_distinguished_from_invalid_llvm_ir() {
     if input.exists() {
         std::fs::remove_file(&input).expect("remove input");
     }
-    let output = Command::new(front())
-        .arg(input)
-        .args(["-o", "-", "--region-budget=100000", "--stack-bytes=65536"])
-        .output()
-        .expect("front runs");
+    let output =
+        Command::new(front()).arg(input).args(["-o", "-", "--stack-bytes=65536"]).output().expect("front runs");
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
     let error = String::from_utf8_lossy(&output.stderr);

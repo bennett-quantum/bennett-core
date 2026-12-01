@@ -106,7 +106,7 @@ build() {
   if ! "$LLVM_LINK" "$rt" --override prog.bc -o linked-$1.bc >link-$1.log 2>&1; then
     emit skipped "the runtime does not link with it: $(head -n 1 link-$1.log)"
   fi
-  capped "$BIN/bennett-front" linked-$1.bc -o prog-$1.bn --region-budget 100000 --stack-bytes "$STACK" \
+  capped "$BIN/bennett-front" linked-$1.bc -o prog-$1.bn --stack-bytes "$STACK" \
     >front-$1.log 2>&1
   status=$?
   if [ $status = 3 ] && grep -q '^not handled yet: ' front-$1.log; then

@@ -605,7 +605,7 @@ int main(void) {
                 assert!(compiled.status.success(), "{label}: {}", String::from_utf8_lossy(&compiled.stderr));
                 let lowered = Command::new(&front)
                     .arg(&bitcode)
-                    .args(["--stack-bytes=65536", "--region-budget=128", "-o"])
+                    .args(["--stack-bytes=65536", "-o"])
                     .arg(&program)
                     .output()
                     .expect("lower bitcode");

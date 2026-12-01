@@ -31,7 +31,8 @@ fn standard_bounds_let_c_startup_own_both_arrays() {
     let source = write_c(
         "startup_owned",
         r#"
-#include "bennett.h"
+void __bennett_effect(char);
+_Noreturn void __bennett_exit(int);
 typedef void (*fn)(void);
 extern fn __init_array_start[], __init_array_end[], __fini_array_start[], __fini_array_end[];
 volatile int seed = 5;
@@ -82,7 +83,8 @@ fn automatic_startup_wraps_only_the_selected_entry() {
     let source = write_c(
         "startup_entry",
         r#"
-#include "bennett.h"
+void __bennett_effect(char);
+_Noreturn void __bennett_exit(int);
 volatile int seed = 5;
 int x;
 __attribute__((constructor)) static void init(void) { x = seed; __bennett_effect('i'); }
@@ -138,7 +140,8 @@ fn the_device_exit_bypasses_automatic_cleanup() {
     let source = write_c(
         "startup_ctor_exit",
         r#"
-#include "bennett.h"
+void __bennett_effect(char);
+_Noreturn void __bennett_exit(int);
 __attribute__((constructor(101))) static void first(void) { __bennett_effect('1'); __bennett_exit(11); }
 __attribute__((constructor(202))) static void second(void) { __bennett_effect('2'); }
 __attribute__((destructor)) static void fini(void) { __bennett_effect('d'); }
@@ -159,7 +162,7 @@ int main(void) { __bennett_effect('m'); return 1; }
         let source = write_c(
             tag,
             &format!(
-                "#include \"bennett.h\"\n__attribute__((destructor(101))) static void d1(void) {{ __bennett_effect('1'); }}\n__attribute__((destructor(202))) static void d2(void) {{ __bennett_effect('2');{} }}\n{body}\n",
+                "void __bennett_effect(char);\n_Noreturn void __bennett_exit(int);\n__attribute__((destructor(101))) static void d1(void) {{ __bennett_effect('1'); }}\n__attribute__((destructor(202))) static void d2(void) {{ __bennett_effect('2');{} }}\n{body}\n",
                 if tag == "startup_main_exit" { "" } else { " __bennett_exit(22);" }
             ),
         );
@@ -175,7 +178,8 @@ fn automatic_startup_forwards_the_entrys_arguments() {
     let source = write_c(
         "startup_argc_argv",
         r#"
-#include "bennett.h"
+void __bennett_effect(char);
+_Noreturn void __bennett_exit(int);
 volatile int seed = 5;
 int x;
 __attribute__((constructor)) static void init(void) { x = seed; __bennett_effect('i'); }
@@ -196,17 +200,17 @@ fn section_contributions_precede_same_priority_special_entries() {
     for (tag, text, expected) in [
         (
             "startup_tie_init",
-            "#include \"bennett.h\"\ntypedef void (*fn)(void);\nstatic void sec(void) { __bennett_effect('s'); }\n__attribute__((used, section(\".init_array\"))) static fn se = sec;\n__attribute__((constructor)) static void ca(void) { __bennett_effect('a'); }\nint main(void) { __bennett_effect('m'); return 0; }",
+            "void __bennett_effect(char);\n_Noreturn void __bennett_exit(int);\ntypedef void (*fn)(void);\nstatic void sec(void) { __bennett_effect('s'); }\n__attribute__((used, section(\".init_array\"))) static fn se = sec;\n__attribute__((constructor)) static void ca(void) { __bennett_effect('a'); }\nint main(void) { __bennett_effect('m'); return 0; }",
             b"sam".as_slice(),
         ),
         (
             "startup_tie_init_150",
-            "#include \"bennett.h\"\ntypedef void (*fn)(void);\nstatic void sec(void) { __bennett_effect('s'); }\n__attribute__((used, section(\".init_array.150\"))) static fn se = sec;\n__attribute__((constructor(150))) static void ca(void) { __bennett_effect('a'); }\nint main(void) { __bennett_effect('m'); return 0; }",
+            "void __bennett_effect(char);\n_Noreturn void __bennett_exit(int);\ntypedef void (*fn)(void);\nstatic void sec(void) { __bennett_effect('s'); }\n__attribute__((used, section(\".init_array.150\"))) static fn se = sec;\n__attribute__((constructor(150))) static void ca(void) { __bennett_effect('a'); }\nint main(void) { __bennett_effect('m'); return 0; }",
             b"sam".as_slice(),
         ),
         (
             "startup_tie_fini",
-            "#include \"bennett.h\"\ntypedef void (*fn)(void);\nstatic void sec(void) { __bennett_effect('s'); }\n__attribute__((used, section(\".fini_array\"))) static fn se = sec;\n__attribute__((destructor)) static void da(void) { __bennett_effect('a'); }\nint main(void) { __bennett_effect('m'); return 0; }",
+            "void __bennett_effect(char);\n_Noreturn void __bennett_exit(int);\ntypedef void (*fn)(void);\nstatic void sec(void) { __bennett_effect('s'); }\n__attribute__((used, section(\".fini_array\"))) static fn se = sec;\n__attribute__((destructor)) static void da(void) { __bennett_effect('a'); }\nint main(void) { __bennett_effect('m'); return 0; }",
             b"mas".as_slice(),
         ),
     ] {
@@ -237,7 +241,8 @@ fn a_deleted_bound_reference_does_not_own_startup() {
     let source = write_c(
         "startup_folded_bound",
         r#"
-#include "bennett.h"
+void __bennett_effect(char);
+_Noreturn void __bennett_exit(int);
 typedef void (*fn)(void);
 extern fn __init_array_start[], __init_array_end[];
 static int never; // never written: the optimiser folds it to 0
@@ -289,7 +294,8 @@ fn startup_order_matches_the_native_link() {
 #include <stdio.h>
 #define emit(c) ((void)putchar(c))
 #else
-#include "bennett.h"
+void __bennett_effect(char);
+_Noreturn void __bennett_exit(int);
 #define emit(c) __bennett_effect(c)
 #endif
 typedef void (*fn)(void);

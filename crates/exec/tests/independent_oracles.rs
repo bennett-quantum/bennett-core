@@ -96,7 +96,7 @@ const GATES: &[&str] = &["x", "h", "z", "s", "sdg", "t", "tdg", "rx(0.73)", "ry(
 #[test]
 fn every_gate_and_control_list_matches_all_dense_matrix_columns() {
     // 10 gates x 3 control counts x 8 basis columns, plus coherent inputs. Controls include
-    // cross-register and same-register bits and are 1-controls (SYNTAX.md / MARKERS.md).
+    // cross-register and same-register bits and are 1-controls (SYNTAX.md).
     for gate in GATES {
         for controls in ["", " ctrl %q[1]", " ctrl %q[1], %c"] {
             for basis in 0..8 {

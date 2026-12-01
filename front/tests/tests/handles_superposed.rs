@@ -9,8 +9,8 @@ use std::process::Command;
 
 use bennett_exec::{Executor, Outcome, Snapshot};
 use bennett_front_tests::{
-    CLANG_FLAGS, CLANG_O2_FLAGS, REGION_BUDGET, STACK_BYTES, c_dir, corpus_names, entry, front, native_build_with,
-    native_results, options, out_dir, root, run_with_stats,
+    CLANG_FLAGS, CLANG_O2_FLAGS, STACK_BYTES, c_dir, corpus_names, entry, front, native_build_with, native_results,
+    options, out_dir, root, run_with_stats,
 };
 use bennett_ir::{Fault, Inst, ValidModule};
 use num_complex::Complex64;
@@ -48,12 +48,7 @@ fn compile_handle(source: &Path, name: &str, extra_flags: &[&str]) -> Vec<(&'sta
                     .arg(source),
             );
             checked_output(
-                Command::new(front())
-                    .arg(&bitcode)
-                    .arg("-o")
-                    .arg(&device)
-                    .arg(format!("--region-budget={REGION_BUDGET}"))
-                    .arg(format!("--stack-bytes={STACK_BYTES}")),
+                Command::new(front()).arg(&bitcode).arg("-o").arg(&device).arg(format!("--stack-bytes={STACK_BYTES}")),
             );
             let text = std::fs::read_to_string(&device).unwrap_or_else(|e| panic!("cannot read {device:?}: {e}"));
             let module = bennett_ir::load(&text).unwrap_or_else(|e| panic!("{tag}: invalid device program: {e}"));

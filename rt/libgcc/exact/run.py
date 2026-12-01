@@ -32,7 +32,7 @@ def main():
         run([out / 'native'], stdout=f)
     run(['clang-18', *flags, '-Xclang', '-disable-O0-optnone', '-fno-vectorize', '-fno-slp-vectorize',
          '-emit-llvm', '-c', source, '-o', out / 'program.bc'])
-    run([ROOT / 'target/front/bennett-front', out / 'program.bc', '--region-budget', '100000', '--stack-bytes', '1048576', '-o', out / 'program.bn'])
+    run([ROOT / 'target/front/bennett-front', out / 'program.bc', '--stack-bytes', '1048576', '-o', out / 'program.bn'])
     start = time.monotonic()
     with (out / 'device.out').open('w') as f:
         run([ROOT / 'target/release/bennett', 'run', out / 'program.bn', '--budget', '100000000000'], stdout=f)

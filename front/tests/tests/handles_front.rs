@@ -73,7 +73,7 @@ fn front_of(input: &Path, name: &str) -> Output {
             .arg(input)
             .arg("-o")
             .arg(out_dir().join(format!("{name}.bn")))
-            .args(["--region-budget=64", "--stack-bytes=4096"]),
+            .args(["--stack-bytes=4096"]),
     )
 }
 

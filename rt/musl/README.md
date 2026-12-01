@@ -51,8 +51,7 @@ refused by name. `link.py` uses musl's public headers, preserves the program's l
 probe's static-link experiment does (`resolve.py`). It resolves undefined weak references to null except
 the standard init/fini bounds supplied by the front, and retries library dependencies introduced by LLVM
 (such as `puts` from `printf`). It never merges the entire library or internalizes the whole program.
-`--clang-flag=FLAG` passes a compiler option; `--libdir`, `--front`, `--stack-bytes`, `--region-budget`
-and `--arena-bytes` select build products and limits. Intermediate files are temporary unless `--keep DIR`
+`--clang-flag=FLAG` passes a compiler option; `--libdir`, `--front`, `--stack-bytes` and `--arena-bytes` select build products and limits. Intermediate files are temporary unless `--keep DIR`
 is supplied. The supplied program needs a defined `int main` with zero to three ordinary C parameters.
 
 `start.c` gives musl's unmodified `__libc_start_main` a correctly typed adapter to `main`, the run's
@@ -437,8 +436,8 @@ a break that shrinks and grows again, for the floating-point environment, for ru
 strings that look like options or are `--`, another `argv[0]`, writes into the strings and the array;
 `budget.c`: a step budget read with `strtoul` and passed on, in range, out of range, malformed, missing, and
 the longest argument Linux passes, 131,071 bytes; each run natively with the same `argv` and an empty
-environment; relinks of `args-apply.c` and `args.c` with arguments of another count and length give the same
-text for every function, and the same steps inside an `apply`; arguments too large for their area are refused), and for complex products,
+environment; relinks of `args-budget.c` and `args.c` with arguments of another count and length give the same
+text for every function; arguments too large for their area are refused), and for complex products,
 quotients and `cexp` (`complex.c`, over libgcc's helpers), for sleeping (`sleep.c`: the advance of each
 clock seen by later reads, the CPU-time clocks unchanged, absolute targets, and Linux's errors in its order,
 also through the raw system call), and for `setjmp`/`longjmp` across frames, `sigsetjmp` with

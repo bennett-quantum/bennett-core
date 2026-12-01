@@ -9,7 +9,7 @@ out=.tmp/rust-probe/current-debug
 rustc --edition 2021 --crate-type lib -C panic=abort -C opt-level=0 -C overflow-checks=on --emit=llvm-ir experiments/rust-probe/scalars.rs -o "$out/scalars.ll"
 sed -e 's/trunc nuw /trunc /g' -e 's/ nocreateundeforpoison//g' "$out/scalars.ll" > "$out/attributes-dropped.ll"
 llvm-as-18 "$out/attributes-dropped.ll" -o "$out/attributes-dropped.bc"
-if target/front/bennett-front "$out/attributes-dropped.bc" -o "$out/scalars.bn" --region-budget 100000 --stack-bytes 4096 > "$out/front.stdout" 2> "$out/front.stderr"; then
+if target/front/bennett-front "$out/attributes-dropped.bc" -o "$out/scalars.bn" --stack-bytes 4096 > "$out/front.stdout" 2> "$out/front.stderr"; then
     echo 'expected the missing core panic definition refusal' >&2
     exit 1
 fi
@@ -17,7 +17,7 @@ grep -q 'panic_const_add_overflow, which has no definition' "$out/front.stderr"
 rustc --edition 2021 --cfg no_ordinary_add --crate-type lib -C panic=abort -C opt-level=0 -C overflow-checks=on --emit=llvm-ir experiments/rust-probe/scalars.rs -o "$out/safe.ll"
 sed -e 's/trunc nuw /trunc /g' -e 's/ nocreateundeforpoison//g' "$out/safe.ll" > "$out/safe-dropped.ll"
 llvm-as-18 "$out/safe-dropped.ll" -o "$out/safe.bc"
-target/front/bennett-front "$out/safe.bc" -o "$out/safe.bn" --region-budget 100000 --stack-bytes 4096 --emit-llvm "$out/safe-lowered.ll"
+target/front/bennett-front "$out/safe.bc" -o "$out/safe.bn" --stack-bytes 4096 --emit-llvm "$out/safe-lowered.ll"
 rustc --edition 2021 -A unused-attributes -A unexpected_cfgs --cfg overflow_checks_probe -C panic=abort -C opt-level=0 -C overflow-checks=on experiments/rust-probe/native.rs -o "$out/native"
 "$out/native" > "$out/native.bin"
 ulimit -c 0

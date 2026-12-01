@@ -121,7 +121,7 @@ def main():
     bc, bn = out / 'witness.bc', out / 'witness.bn'
     run(['clang-18', f'-{args.level}', '-Xclang', '-disable-O0-optnone', '-ffp-contract=off',
          '-emit-llvm', '-c', HERE / 'nan_witness.c', '-o', bc])
-    run([FRONT_BUILD / 'bennett-front', bc, '--region-budget', '100000', '--stack-bytes', '1048576', '-o', bn])
+    run([FRONT_BUILD / 'bennett-front', bc, '--stack-bytes', '1048576', '-o', bn])
     result = run([ROOT / 'target/release/bennett', 'run', bn, '--budget', '10000000'],
                  capture_output=True, text=True).stdout
     (out / 'witness-device.out').write_text(result)

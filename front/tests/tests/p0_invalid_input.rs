@@ -13,7 +13,7 @@ fn translate(name: &str, bytes: &[u8]) -> (Output, std::path::PathBuf) {
         .arg(&input)
         .arg("-o")
         .arg(&program)
-        .args(["--region-budget=1000", "--stack-bytes=65536"])
+        .args(["--stack-bytes=65536"])
         .output()
         .expect("front executes");
     (output, program)

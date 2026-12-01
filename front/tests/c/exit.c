@@ -1,4 +1,5 @@
-#include "bennett.h"
+void __bennett_effect(char byte); /* docs/HANDLES.md 5.6 */
+_Noreturn void __bennett_exit(int status);
 volatile int limit = 8;
 __attribute__((noinline)) static void nested(int status) {
     __bennett_effect('n');

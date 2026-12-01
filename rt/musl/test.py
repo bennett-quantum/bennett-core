@@ -121,21 +121,14 @@ def relink(args, source, level, arguments, name):
 
 def relinked_images(args):
     """A relink with other arguments, in count and in length, changes the image's data only: every function and
-    the memory size are the same text. main sees each set of arguments; the applied function (a second entry;
-    quantum operations in main of a musl-linked program are refused today) takes the same steps in both."""
+    the memory size are the same text, and main sees each set of arguments."""
     runs = []
     for name, arguments in (("one", ["1000"]), ("three", ["77", "a longer second argument", ""])):
-        program = relink(args, HERE / "tests/args-apply.c", "-O0", arguments, name)
+        program = relink(args, HERE / "tests/args-budget.c", "-O0", arguments, name)
         classical = run([args.executor, "run", "--entry", "__bennett_entry", "--budget", 100000000, program])
         assert classical.returncode == 0 and f'console: "budget {arguments[0]}\\n"' in classical.stdout, classical
-        applied = run([args.executor, "run", "--entry", "applied_entry", "--stats", "--budget", 100000000, program])
-        assert applied.returncode == 0 and "region faults: 0 " in applied.stdout, applied
-        counts = [line.strip() for line in applied.stdout.splitlines()
-                  if line.startswith(("result: ", "steps: ", "  region steps: "))]
-        assert len(counts) == 3 and int(counts[2].removeprefix("region steps: ")) > 0, applied.stdout
-        runs.append((code_lines(program), counts))
-    (first, first_counts), (second, second_counts) = runs
-    assert first_counts == second_counts, (first_counts, second_counts)
+        runs.append(code_lines(program))
+    first, second = runs
     assert first == second, next((a, b) for a, b in zip(first, second) if a != b)
     optimised = [code_lines(relink(args, HERE / "tests/args.c", "-O2", arguments, name))
                  for name, arguments in (("none", []), ("several", ["x" * 100, "", "y"]))]
@@ -144,7 +137,7 @@ def relinked_images(args):
     refused = run(["python3", HERE / "link.py", HERE / "tests/args.c", "--libdir", args.libdir, "--front", args.front,
                    "--argument-bytes=8", "-o", args.out / "relink-refused.bn", "--", "four"])
     assert refused.returncode == 2 and "the arguments need 10 bytes" in refused.stderr, refused
-    print(f"arguments relinked: passed (code identical; {', '.join(first_counts)} in both)", flush=True)
+    print("arguments relinked: passed (code identical)", flush=True)
 
 
 def caller_frame(args):

@@ -17,7 +17,7 @@ use bennett_exec::{
     ApplyClassification, ClassifiedPosition, Executor, JournalMeasurement, Options, Outcome, Snapshot, Undo, WordClass,
     WordRole, classify, classify_with_chains, classify_with_recompute,
 };
-use bennett_front_tests::{CLANG_FLAGS, REGION_BUDGET, STACK_BYTES, front, native_build, options, out_dir, root};
+use bennett_front_tests::{CLANG_FLAGS, STACK_BYTES, front, native_build, options, out_dir, root};
 use bennett_ir::ValidModule;
 
 /// The lookups of `lookups.c`, each applied to all 256 values of x.
@@ -55,12 +55,7 @@ fn lookups_module() -> &'static ValidModule {
             .arg("-o")
             .arg(&bitcode)
             .arg(lookups_source()));
-        run(Command::new(front())
-            .arg(&bitcode)
-            .arg("-o")
-            .arg(&device)
-            .arg(format!("--region-budget={REGION_BUDGET}"))
-            .arg(format!("--stack-bytes={STACK_BYTES}")));
+        run(Command::new(front()).arg(&bitcode).arg("-o").arg(&device).arg(format!("--stack-bytes={STACK_BYTES}")));
         let text = std::fs::read_to_string(&device).unwrap_or_else(|e| panic!("cannot read {device:?}: {e}"));
         bennett_ir::load(&text).unwrap_or_else(|e| panic!("invalid device program: {e}"))
     })

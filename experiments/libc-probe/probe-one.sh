@@ -124,7 +124,7 @@ build() {
         linked-$variant.bc -o linked-$variant.bc >>link-$variant.log 2>&1
     fi
     capped /usr/bin/time -v -o front-$variant.time timeout "$FRONT_TIMEOUT" "$BIN/bennett-front" \
-      linked-$variant.bc -o prog-$variant.bn --region-budget 100000 --stack-bytes "$STACK" >front-$variant.log 2>&1
+      linked-$variant.bc -o prog-$variant.bn --stack-bytes "$STACK" >front-$variant.log 2>&1
     status=$?
     front_s=$(sed -n 's/.*Elapsed (wall clock) time (h:mm:ss or m:ss): //p' front-$variant.time |
       awk -F: '{ s = 0; for (i = 1; i <= NF; i++) s = s * 60 + $i; print s }')
