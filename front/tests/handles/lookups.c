@@ -1,5 +1,5 @@
 /* lookups.c: memory-heavy lookups over 1,024 keys for the journal-content measurement
- * (experiments/journal-content), in the handle interface. The lookups are the old form's
+ * (corpora/journal-content), in the handle interface. The lookups are the old form's
  * front/tests/c/journal_content.c, unchanged and ordinary C that knows nothing about qubits. Keys are the 1,024
  * sorted values key(i) = 4i + (i mod 3), each with value(i) = (37 key(i) + 11) mod 1000. jc_build() fills, once
  * per run and before any qubit exists, a sorted array, an open-addressing hash table of 2,048 slots, and a B-tree

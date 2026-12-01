@@ -408,7 +408,7 @@ sum to **+189**. For `regstack-1`, +137 casts, +103 binary, +23 calls/returns ea
 routine executes 23 times (299 steps); `960215-1` calls it 21 times (273 steps). In `00204`, round-pack
 executes 2,372 times (31,749 steps); the net **+20,671** includes savings elsewhere, chiefly `fmt_fp` and
 `__mulxf3` (-3,729 each), rather than being 20,671 extra arithmetic operations. The counting helper is
-`experiments/c-corpus/profile-counts.py`.
+`corpora/c-corpus/profile-counts.py`.
 
 **What it buys:** small aggregate results no longer write a return buffer, so these routines can be
 called under qubit control; it also avoids `a9ce585`'s code duplication and stack blow-up. The transfer

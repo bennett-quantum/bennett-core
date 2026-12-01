@@ -1,4 +1,4 @@
-//! The journal-content measurement (`experiments/journal-content/README.md`) on the lookups in the handle
+//! The journal-content measurement (`corpora/journal-content/README.md`) on the lookups in the handle
 //! interface: memory-heavy lookups over 1,024 keys (`front/tests/handles/lookups.c`), each applied (`bq_apply`,
 //! private block) to an 8-bit register in uniform superposition, compiled by `bennett-cc` and `bennett-front` at
 //! `-O0`. The journal of the applied function's run for each value of the register is classified as the same for

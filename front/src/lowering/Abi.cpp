@@ -1141,7 +1141,7 @@ bool mayRunAlike(FunctionType *type, const Function &callee) {
 // `unreachable`. Otherwise it is a plain call (for a call of variadic type, through an unprototyped
 // pointer: with the argument types it has), and a target it does not fit ends in the named fault of a
 // mismatched indirect call. The comparisons cost every such call, also in programs that never call
-// through another prototype (measured on the musl tests: see experiments/c-corpus/README.md).
+// through another prototype (measured on the musl tests: see corpora/c-corpus/README.md).
 void lowerCallThroughPointer(CallInst *call, const std::vector<Function *> &taken, const DataLayout &layout) {
   FunctionType *type = call->getFunctionType();
   FunctionType *plainType = type->isVarArg() ? FunctionType::get(call->getType(), argTypes(call), false) : type;

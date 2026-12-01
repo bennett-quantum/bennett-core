@@ -3,7 +3,7 @@
 //! denormal form (`0x0.0000000000001p-1022`); C leaves the first digit of a subnormal unspecified, so both
 //! libraries conform and the values are equal. A native musl 1.2.5 build prints exactly what the device
 //! prints, so the device runs musl faithfully: the difference is the library's. Found by the Lua probe's
-//! `format_corners` script (`experiments/lua-probe/README.md`). Whether the device should follow glibc
+//! `format_corners` script (`corpora/lua-probe/README.md`). Whether the device should follow glibc
 //! here, as it does for a copied `sigjmp_buf`, is a question for the maintainer.
 use bennett_exec::{Executor, Options, Outcome};
 use bennett_testkit::{native_build, out_dir, root, write_c};

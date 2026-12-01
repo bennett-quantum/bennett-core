@@ -404,7 +404,7 @@ patches is applied: every upstream file, including floating-point stdio, is inta
 ## On the corpora
 
 Last measured on 2026-11-18 at `babaa5c`, with the totals and named exceptions of the run at `1e06f2f`
-(`experiments/c-corpus/README.md`; `docs/RECORDS.md`, "Corpus results and independent testing of calls"):
+(`corpora/c-corpus/README.md`; `docs/RECORDS.md`, "Corpus results and independent testing of calls"):
 on GCC's C torture tests 1,574 of 1,575 runnable programs agree with native on status and stdout (`990413-2`,
 inline assembly, is refused by name), on c-testsuite 219 of 220 (`00040` reaches the step budget), on GCC's
 `ieee/` 64 of 67; none is wrong and none crashes. The three `ieee/` refusals agree since 2026-11-25 (the table
@@ -514,7 +514,7 @@ explicit musl build. Unsupported operations and finite tape exhaustion have not 
 successful native random or wall-clock calls.
 
 Targeted corpus confirmation: **all six prior file-system faults now agree with native**
-(`experiments/c-corpus/README.md`, "Files and clocks"). `printf-2` / `user-printf` / `fprintf-2` take
+(`corpora/c-corpus/README.md`, "Files and clocks"). `printf-2` / `user-printf` / `fprintf-2` take
 58,353 / 58,416 / 57,717 steps at `9194605`; `/dev/zero` loops `loop-2f` / `loop-2g` and c-testsuite
 `00187` agreed earlier on the file implementation at 35,235 / 35,235 / 102,998 steps. The temporary-name
 cases found musl's `readlink` probe, now routed correctly for the current non-symlink namespace.

@@ -351,6 +351,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "lua-probe-harness"
+version = "0.1.0"
+dependencies = [
+ "bennett-exec",
+ "bennett-ir",
+]
+
+[[package]]
 name = "matrixmultiply"
 version = "0.3.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -576,6 +584,16 @@ dependencies = [
  "num-traits",
  "paste",
  "wide",
+]
+
+[[package]]
+name = "sqlite-on-device-harness"
+version = "0.1.0"
+dependencies = [
+ "bennett-exec",
+ "bennett-ir",
+ "nalgebra",
+ "num-complex",
 ]
 
 [[package]]

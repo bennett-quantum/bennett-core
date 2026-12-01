@@ -6,7 +6,7 @@
 //! already pushed, tags each word with the witness that could make it recoverable, and forgets the copy
 //! unless raw records were requested. The region then unwinds exactly as it would have without it.
 //!
-//! The classification ([`classify`]) is the experiment of `experiments/journal-content/README.md`: under
+//! The classification ([`classify`]) is the experiment of `corpora/journal-content/README.md`: under
 //! two alignments, is a journal word the same on every branch, recoverable from live state, or
 //! irreducible? The definitions there are the ones implemented here.
 

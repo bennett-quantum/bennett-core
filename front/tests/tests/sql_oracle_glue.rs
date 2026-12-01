@@ -25,7 +25,7 @@ fn generated_with(n: usize, query: usize, k: usize, body: &str) -> String {
     let mut child = Command::new("python3")
         .arg("-c")
         .arg("import sys; sys.path.insert(0, sys.argv[1]); from scale import program; print(program(sys.stdin.read(), *map(int, sys.argv[2:])))")
-        .arg(root.join("experiments/sqlite-on-device"))
+        .arg(root.join("corpora/sqlite-on-device"))
         .args([query.to_string(), n.to_string(), k.to_string()])
         .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("python3");
     let base = format!(

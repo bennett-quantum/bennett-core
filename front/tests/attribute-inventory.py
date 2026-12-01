@@ -133,7 +133,7 @@ def main():
     for source in names:
         add('lua', source, lua_flags)
     # Recreate the two generated headers used by the probe's embeddings.
-    probe = ROOT / 'experiments/lua-probe'
+    probe = ROOT / 'corpora/lua-probe'
     (out / 'scripts.h').write_text('static const char *const probe_scripts[] = {\n' +
         ',\n'.join(json.dumps(p.read_text()) for p in sorted((probe / 'scripts').glob('*.lua'))) + '\n};\n')
     (out / 'predicate.h').write_text('static const char predicate_source[] = ' +

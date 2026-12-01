@@ -8,7 +8,7 @@ use std::process::{Command, Output};
 use std::time::Instant;
 
 fn fixtures() -> PathBuf {
-    root().join("experiments/northstar-ladder/fixtures")
+    root().join("corpora/northstar-ladder/fixtures")
 }
 
 fn scratch() -> PathBuf {
@@ -60,7 +60,7 @@ fn assert_snapshot(mut actual: Snapshot, expected: &Snapshot, context: &str) {
 }
 
 #[test]
-#[ignore = "full Int8 sweep; run experiments/northstar-ladder/run.py explicitly"]
+#[ignore = "full Int8 sweep; run corpora/northstar-ladder/run.py explicitly"]
 fn scalar_c_exhaustive_int8_native_forward_and_reverse() {
     let start = Instant::now();
     let sources = ["scalars.c", "scalar_native.c"];

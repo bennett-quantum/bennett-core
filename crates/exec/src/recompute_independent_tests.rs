@@ -1,5 +1,5 @@
 //! An independent check of the journal-content recomputation measurements
-//! (`experiments/journal-content/README.md`: depth-one recomputation, live chains, journal-assisted tape).
+//! (`corpora/journal-content/README.md`: depth-one recomputation, live chains, journal-assisted tape).
 //!
 //! It shares no code path with the observer (`measure.rs`) or the classifiers (`measure/chains.rs`).
 //! Each branch of each `apply` is replayed by a fresh executor that runs the wrapper to the `apply` and

@@ -41,7 +41,7 @@ const MAX_CONFIGURATIONS: usize = 1 << 12;
 const COVERAGE: &str = "-fsanitize-coverage=trace-pc-guard,pc-table,no-prune";
 /// SQLite's configuration in every build here, native and on the device, as `handles_native.rs` builds it.
 const SQLITE_OPTIONS: &[&str] = &["-DSQLITE_THREADSAFE=0", "-DSQLITE_OMIT_LOAD_EXTENSION", "-w"];
-/// The SHA-256 of the unmodified SQLite 3.54.1 amalgamation (`experiments/sqlite-on-device/build.sh`).
+/// The SHA-256 of the unmodified SQLite 3.54.1 amalgamation (`corpora/sqlite-on-device/build.sh`).
 const SQLITE_SHA256: [(&str, &str); 2] = [
     ("sqlite3.c", "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52"),
     ("sqlite3.h", "d6c84557261893439b341d2e6c35187ae3ea24fbfd843ad94616f72d89242b8c"),

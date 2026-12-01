@@ -100,12 +100,12 @@ array bounds owns startup instead; the front supplies those arrays for it.
 The current design and language guarantees are in `docs/DESIGN.md`.
 The text form of the device program is in `docs/SYNTAX.md`; `examples/` has one program per feature.
 
-The [SQLite device experiment](experiments/sqlite-on-device/README.md#larger-sql-oracles) checks
+The [SQLite device experiment](corpora/sqlite-on-device/README.md#larger-sql-oracles) checks
 unmodified SQLite as a SQL oracle: native truth tables, exact classical reversal, independent dense
 amplitudes and Grover for LIKE, integer equality, text ordering, a two-condition WHERE and a range
 aggregate. Larger sizes, measured limits and reproducible commands are recorded with the experiment.
 
-C North Star ladder checks are in [experiments/northstar-ladder](experiments/northstar-ladder/README.md).
+C North Star ladder checks are in [corpora/northstar-ladder](corpora/northstar-ladder/README.md).
 The C portion of rung 1 passes exhaustively on the declared Int8 functions, and rung 3 passes native
 output, exact reset and deterministic tape replay. Rung 2's ten original cases pass native agreement and
 byte-exact reversal at both compiler inputs, under the unchanged resource cap. An independent second
