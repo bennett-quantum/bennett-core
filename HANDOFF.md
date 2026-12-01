@@ -2,8 +2,13 @@
 
 ## State
 
-The old layer was removed and the tree was laid out on 2026-12-01. The [removal record](docs/records/2026-12-01-removal.md#state)
-names the last commits and the archive pin. Nothing is running.
+On 2026-12-01 the old layer was removed, the tree was laid out by part and the documents were sorted; `main` was
+`3399d320` when that ended. The [removal record](docs/records/2026-12-01-removal.md#state) names the last commits
+and the archive pin, and [Contributing](CONTRIBUTING.md) says how a change lands. Nothing is running.
+
+One part of that work is not done: the documents a newcomer reads first. `README.md` still opens with a table of
+steps and module states from before the removal, there is no single statement of the model, and thirteen pairs of
+passages [disagree](docs/records/2026-12-01-contradictions.md).
 
 **The front end is on handles (accepted 2026-11-25).** Qubits live in the device and C holds only `i64` handles to
 them. Every quantum operation is a call of an external function (`front/include/bq.h`): allocate, release (the
@@ -14,14 +19,19 @@ a baseline of its own before any optimiser pass, and marks every function it com
 name a handle program with an unmarked function (`7db177fd`, `24508405`). The C library and the front's runtimes go
 through `bennett-cc`.
 
-On `9b167f8d`, `cargo test` had 915 passed, 0 failed and 17 ignored. `front/test.sh` had 326 passed,
-0 failed and 27 ignored. See [Contributing](CONTRIBUTING.md) for the check commands.
+On `3399d320`, `cargo test` had 915 passed, 0 failed and 17 ignored. `front/test.sh` had 326 passed,
+0 failed and 27 ignored.
 
 ## Next steps
 
-The new introductory documents come first. The remaining order is the advisor's proposal for the maintainer to
-confirm. See [the stop](docs/records/2026-11-29-stop.md) and [the branches settled](docs/records/2026-11-30-settled-branches.md)
-for archived branch findings.
+**First, the introductory documents,** written as a manual and not as a reference: a new `README.md`; `docs/MODEL.md`,
+the model from zero in two pages and the one place it is stated; `docs/ARCHITECTURE.md`, the path of a program
+from C to gates; `docs/GLOSSARY.md`; the thirteen [disagreeing passages](docs/records/2026-12-01-contradictions.md)
+settled from the code and its tests; and a one-page draft of the new vision for the maintainer to approve
+([question 6](docs/records/2026-12-01-decisions.md#question-6)), kept out of the tree until then.
+
+The order after that is the advisor's proposal for the maintainer to confirm. See [the stop](docs/records/2026-11-29-stop.md)
+and [the branches settled](docs/records/2026-11-30-settled-branches.md) for archived branch findings.
 
 1. **Collatz:** saved decisions over the private block as a reviewed emitter step from the prototypes ([question 11](docs/records/2026-12-01-decisions.md#question-11)).
 2. **What the removal owes:** the two shapes' comparison programs; the restatement and ports of `o19-port4` with
