@@ -5,7 +5,6 @@
 - [Files, clock and entropy at the musl boundary](#files-clock-and-entropy-at-the-musl-boundary)
 - [Floating point (decided 2026-11-15)](#floating-point-decided-2026-11-15)
 - [Floating-point tests](#floating-point-tests)
-- [Not yet](#not-yet)
 
 ## Floating-point lowering
 
@@ -251,11 +250,3 @@ ignored minimal witnesses record lroundl/llroundl's unsupported-encoding differe
 native bfloat signbit's incorrect zero. Input admission is also checked through stdin and files,
 including preservation of an existing output on failure. Scope and counts: `rt/softfloat/README.md`,
 "Independent fp-front follow-up".
-
-## Not yet
-
-Floating point: the strict 16-bit refusal is drawn on the function that holds the value after clang's inlining,
-so a non-strict helper on `_Float16` or `__bf16` that clang inlines at `-O2` into a strict caller is refused
-though native code computes it (an over-refusal, no wrong result: `rt/musl/tests/fenv.rs`,
-`a_non_strict_half_helper_inlined_into_a_strict_caller_is_computed`, ignored). Route: check each operation in the
-function it was written in, before the front's own inlining, from the debug location or a mark clang leaves.

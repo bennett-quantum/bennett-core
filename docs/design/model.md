@@ -5,7 +5,6 @@
 - [Why a device can carry it out](#why-a-device-can-carry-it-out)
 - [What is promised about coherence](#what-is-promised-about-coherence)
 - [Test-writing rules](#test-writing-rules)
-- [Not yet](#not-yet)
 - [Open questions](#open-questions)
 
 This note records the current implementation, the language's guarantees and the questions
@@ -229,11 +228,6 @@ Tests constrain behavior, with witnesses that would fail for the intended defect
 The ten automatic checks, their entry points, seeded witnesses, pin scope, and hook installation are in
 `docs/CHECKS.md`. Each uses exact expectations or source/compiler discovery, without a maintained
 example list, allowed-hit count, mutation percentage, or performance threshold. Gaps stay explicit debts.
-
-## Not yet
-
-The optimiser, lowering the full device language to gates, certificates, target descriptions and a binary
-format.
 
 ## Open questions
 

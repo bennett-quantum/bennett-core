@@ -4,7 +4,6 @@
 - [The declaration check](#the-declaration-check)
 - [Translating the handle interface](#translating-the-handle-interface)
 - [Front end](#front-end)
-- [Not yet](#not-yet)
 
 ## From C to a device program (`front`)
 
@@ -488,35 +487,3 @@ measured in the third. The test allows 2^16, five attempts; its seeds need at mo
   over-aligned section objects/bounds, nonnumeric section suffixes, old `.ctors`/`.dtors`, `.preinit_array`, and
   `.init`/`.fini` code sections are refused by name; they need linker semantics not supplied here. A missing
   automatic entry is refused rather than dropping startup.
-
-## Not yet
-
-The handle interface's front end ("The declaration check" above):
-
-- **`out_of_handles` is not tested through C.** It needs 2^64 - 1 allocations; the device's own tests cover the
-  check. Route: none needed beyond the device's.
-- **The mark says where a function was compiled, not that nobody forged it.** LLVM text written by hand can attach
-  `!bennett.cc` to a function. The mark guards against a unit that skipped the driver by accident (a link by hand,
-  an archive, a premerged module), not against IR made to pass. Route, if needed: `bennett-front` takes the program's
-  units itself and runs the driver's check on each before it links them.
-- **`-fsanitize=undefined` can refuse a conforming unit.** With `-fsanitize=unreachable`, clang 18 removes
-  `noreturn` from a primitive's declaration where it emits a call of it, so a unit that does not call every
-  noreturn primitive the baseline calls differs from the baseline (rule 3) and is refused by name. The device has no
-  run-time library for the sanitizer. Route, if needed: a baseline per set of primitives the unit calls.
-- **A `const` or `pure` pointer declared `const` is refused** (rule 4): clang folds its calls into direct calls that
-  carry the claim before any pass, and in the unit's IR they cannot be told from calls through a redeclaration.
-  Route: write the pointer without `const` (it is then a call through a pointer, whose claim is removed).
-- **The table of the baseline's options is short.** A unit compiled with a code-generation option the table does not
-  name, and for which clang puts something on a primitive's declaration or call, is refused by name (the refusal
-  lists the withheld options). Measured and added on 2026-11-28: `-O4`, `-pg` and seven x86 target features
-  (`-mavx2`, `-msse4.2`, `-mfma`, `-mbmi2`, `-maes`, `-mpopcnt`, `-mno-avx`); every other `-m` feature option,
-  and the options of other targets, are still refused where they put something on a call. Route: add the option to
-  `front/src/driver/BaselineOptions.cpp` once a measured program needs it, after checking that it reads no file and
-  defines no macro of its own choosing.
-- **A pass plugin runs in the optimisation after the check** (`-fpass-plugin=`, in the user's options or a
-  configuration file): the optimiser is trusted, and a plugin is code the user adds to it, which can remove a call
-  as a compiler of the user's own could. Not measured. Route, if needed: refuse plugin options for the
-  optimisation run by name.
-- **Options that write files beside the output** (`-MD`, `-save-temps`) write them beside the driver's temporary
-  files, where they stay (measured for `-MD`: two `.d` files in the temporary folder). Route: pass the user's
-  output name to clang for those, if a build needs them.

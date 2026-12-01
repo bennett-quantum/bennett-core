@@ -3,7 +3,6 @@
 - [What a device carries out](#what-a-device-carries-out)
 - [OpenQASM output](#openqasm-output)
 - [Gate emitter](#gate-emitter)
-- [Not yet](#not-yet)
 
 ## What a device carries out
 
@@ -96,7 +95,7 @@ width of its registers. With simulated outcomes (the default) the simulation's s
 the width: an allocation whose columns the host cannot hold stops the run by name, as in `bennett run`.
 What is promised is that and no more: where the simulation grows otherwise, a gate that adds
 configurations above all, a host that cannot hold the growth ends the writer with an allocation failure
-("Running a program", "Not yet"). Synthetic outcomes need no simulation. Declared qubits accumulate over the run, so their total can exceed the counter's peak live qubits.
+("Running a program", [design detail](../DEBTS.md#design-detail)). Synthetic outcomes need no simulation. Declared qubits accumulate over the run, so their total can exceed the counter's peak live qubits.
 
 Each qubit measurement is a `measure` statement annotated with the bit the controller received.
 The writer forwards every command, after the lowering, to a `SimulatedDevice` and takes the outcomes
@@ -158,7 +157,7 @@ The emitter's full instruction subset is `add`, `sub`, `mul`, `and`, `or`, `xor`
 and direct `call` and `call_indirect` as described under "Copied calls" below. The emitter supports
 `load` and `store` at proved definite addresses, including addresses proved definite under a
 dispatch guard. It also supports `alloca`, `stacksave`, `stackrestore`, `fault`, `effect` and `exit`
-inside an applied function. The [refusal table](#not-yet) gives the excluded
+inside an applied function. The [refusal table](../DEBTS.md#gate-emitter) gives the excluded
 operations and the limits on calls. A jump reads all incoming values before assigning block
 parameters. Entry stack overflow takes precedence over the budget test. Every successful instruction
 or terminator costs one step. A reached `fault` writes its named code, `effect` gives
@@ -867,7 +866,7 @@ or call (the block not entered again) reads the memory at entry, so the call pla
 image's bytes outside the in fields: a function pointer in the image, as the library's scalar forms pass the
 function they apply (`bq_w1` in `front/include/bq.h`), is one call, not a copy of every function of its type.
 The analysis keeps no other memory facts: a load after a jump, a store or a call is unknown to the planner
-(a debt in "Not yet").
+(a debt in [design detail](../DEBTS.md#design-detail)).
 Words wider than 128 bits (out fields can be) are compared bit by bit, never as integers. Shor for 15's
 `modexp` of `examples/shor.c`, written as a device program (the block `{base, modulus, exponent,
 residue}`, the fixture's `powmod`), compiles at its measured budget of 100 steps to the register form's
@@ -938,25 +937,3 @@ state as it was before the `apply`. Either `--allow-region-faults` or `--machine
 on, for programs that read their fault registers on purpose (`examples/device/fault.bn`). Programs from `front` are
 always run with the stop in the tests. The stop is the simulator's ("The simulator's own stops and reports",
 below); the program's meaning is the fault code in the register.
-
-## Not yet
-
-- **The call planner knows the image's bytes only in the applied function's entry block**, before its first
-  jump, store or call. A function pointer loaded from the image after an unconditional jump, or after a store to
-  another byte, is unknown to the planner, which then plans every function of its type and refuses the `apply`
-  by name if one of them cannot be copied (witness: `a_pointer_loaded_after_a_jump_is_refused_by_name` in
-  `crates/emit/tests/block_apply.rs`, with a recursive function of the pointer's type beside it, "recursive call
-  frames"; the simulator gives 7). Route: memory facts in the constant analysis along control flow, the image's
-  known bytes carried across edges, met at joins and removed by any store or call that may change them.
-- **The modular value proof enumerates up to eight independent exponent qubits.** Wider inputs, or
-  recurrences that cannot be followed with exact value transfers and fixed-address memory operations,
-  use the existing lowering. Route: reuse common facts along edges without enumerating the entire
-  exponent domain.
-
-| Refused inside emitted `apply` | Construction needed |
-|---|---|
-| A reachable direct or indirect call candidate that recurses or raises the copy total above 16,384 slots and program points | Shared call frames and return positions |
-| An indirect call whose joined address bits admit an impossible recursive target, for example addresses 1 and 2 held in a loop parameter | Track sets of possible addresses at joins if a measured program needs the precision |
-| `retaddr` | Pass the suspended callers' return sites in one field of the apply input and derive the applied function's return sites from its copied calls |
-| Varying-address `load` or `store` without a proved bound within a declared memory region | Prove the range or declare its full span |
-| `setjmp`, `longjmp` | Private memory and non-local control transfer |

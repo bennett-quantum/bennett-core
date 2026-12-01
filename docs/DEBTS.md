@@ -1,0 +1,190 @@
+# Debts
+
+Each with its route. [Design detail](#design-detail) has the detail and the route of every entry marked †. The old
+layer's debts and refusals went with it.
+
+**Left by the old layer's removal (2026-12-01).**
+- The old tests of a property worth keeping (157 by the archived match), the two shapes' comparison programs and
+  the coherent class restated with tests: [What is promised about coherence](design/model.md#what-is-promised-about-coherence) now lists only the shapes the handle interface provides
+  and marks the others as owed ([Next steps](../HANDOFF.md#next-steps), 2). The Collatz count ([Next steps](../HANDOFF.md#next-steps), 1).
+- A 1-byte `memset` of a variable value became one store only as a side effect of the old classification; it is now
+  a one-pass loop (GCC `memset-2`, +0.8% steps, same result). Route: lower small fixed-size `memset`, `memcpy` and
+  `memmove` as plain stores in the shared lowering.
+- `rt/musl`'s relinked-arguments test lost the half that checked steps inside an `apply`. Route: a handle-form
+  version.
+- The corpus run through musl links from a library a concurrent check can rebuild under it (29 false link crashes,
+  all agreeing when run again). Route: a copy of the library per run.
+- Kept though their stated reason was the old layer, because removing them changes device programs:
+  `removeUnreadFlags`, `foldConstantCalls`, `promoteLocals`, `simplifyDeep`; and a few test-harness helpers with
+  few or no callers (`is_fault_register`, `is_front_register`, `branches`).
+
+**Emitter.**
+- † Refused inside emitted `apply`: recursion and more than 16,384 copied slots and program points, `retaddr`,
+  `setjmp`/`longjmp`, a varying address with no proved bound, an impossible recursive target from joined address
+  bits. Saved decisions trace at most eight argument qubits and 2^20 attempts; the modular value proof enumerates at
+  most eight exponent qubits; the call planner knows the block's bytes only in the entry block. These limits are
+  bare and the rule forbids them ([the maintainer's decision](DECISIONS.md)); the replacements written for them were archived
+  ([Next steps](../HANDOFF.md#next-steps), 6 and 7).
+- Collatz in handle form takes the step machine, not saved decisions, since the emitter tries saved decisions only
+  for an applied function without memory: 150,974 Toffolis against 20,252. Route: saved decisions over the
+  private block, as the prototypes do ([question 11](records/2026-12-01-decisions.md#question-11)).
+- Copied call results do not prove indirect addresses, switches or shift amounts in the step machine. Return
+  analysis is quadratic for distinct literal indirect targets and visits calls behind a literal condition; a
+  discarded call can exhaust the proof allowance and cause a refusal; one unproved store address disables
+  guarded-write folding for every declared byte. Route: proofs on demand ([question 2](records/2026-12-01-decisions.md#question-2)).
+- When a proof first makes the in-place circuit eligible, the ordinary candidate is still emitted to its full budget
+  (1.94 → 593 ms and 1.10 → 774 ms on two probes, counts unchanged). Route: re-measure on a quiet host; a scratch
+  lower bound skips a candidate that cannot win.
+- A register-form `apply` whose result is already fixed (entry fault, budget 0) still goes through call planning and
+  can be refused. Route: take the known result first, as the block form does.
+- Extra gates where a call ignores a target address proved on its route, a stored exponent selects a dearer
+  multiplier, or an impossible switch case adds to the next conditional. In-place updates beyond the modular loop
+  need a device form for a function and its inverse. No cost claim for the controlled `p` ([decision](DECISIONS.md)).
+
+**Device and simulator.**
+- A released register's qubits stay in the state as columns, so each Shor attempt multiplies the configurations by
+  4 (4,096 at the third; the test allows 2^16). Route: none designed yet.
+- † Storage outside an allocation's columns and a release's record is allocated infallibly (status 134 measured);
+  no test hook for a host allocation refusal; a release that finds a nonzero qubit keeps all named wires. Sampler
+  scaling can bias weights at the smallest floating-point scale, outside normalised states.
+- Primitives through pointers: the emitter's test covers the named stops only, and the reference shares
+  `bind_primitive` with the executor. Route: tests for codes 7, 8 and 13; an independent binding in the reference.
+- A whole-register measurement or a register-form `apply` operand over 128 qubits is refused (route: slice
+  measurement, or a copy into a narrower register). † `out_of_handles` is tested by the device only.
+- The simulator's live-qubit total is capped at 2^32 − 1 by its 32-bit counters, below what the device admits
+  (route: 64-bit counts, written on the archived `o19-limtools` and passed review there; [Next steps](../HANDOFF.md#next-steps), 6).
+
+**Front (handle path) and driver.**
+- † The mark says where a function was compiled, not that nobody forged it in hand-written IR. † Refused by name: a
+  conforming unit under `-fsanitize=unreachable` (claim 10's witness), a `const` pointer to a `const` or `pure`
+  primitive, an option the baseline table lacks where it marks a call; a `const` pointer to one of the three
+  terminating primitives, at every level, since clang's folded call omits `noreturn` (ignored witness). † A pass plugin runs after the check; `-MD` and
+  `-save-temps` leave files in the driver's temporary folder.
+- A `-I` folder from a clang configuration file comes before the driver's folder, so its `bq.h` is found where
+  [the declaration check](design/front.md#the-declaration-check) and `Driver.cpp` say a user's `-I` copy never is; the separate-options test checks listed entries
+  only. `usesHandleInterface` (`front/src/handles/Primitives.cpp`) has no caller.
+- The cost of removing effect claims in `bennett-cc` lacks a corpus measurement (the corpora compile with clang).
+- [the front-end note](design/front.md#from-c-to-a-device-program-front) and `Reductions.h` say every floating-point reduction in a runtime is refused,
+  but a one-lane `fmax`, `fmin`, `fmaximum` or `fminimum` leaves no operation and compiles: correct the wording.
+- The native stand-in counts basic blocks, not device steps, runs on Linux x86-64 only and does not check the
+  applied function's signature.
+- `docs/HANDLES.md`, sections 5 to 7, against `main` (a reading of 2026-11-28): a budget suffices when every
+  evaluated input finished, not one; the stand-in samples a released register and its rotations set the caller's
+  floating-point flags; 6.3 must say the candidate is fixed, that a held byte there gives 19, and the premise above;
+  the stand-in's limits (24 qubits, 1 MiB) and the fault summary's omissions; 5.6 omits the entry result type of
+  `__bennett_exit` (257 with an `i32` entry, fault 14 with `i64`); 5.2 describes 24 too narrowly; the reports of
+  disabled and invalid calls.
+- Refused in ordinary C: calls through another prototype where x86-64 does not determine what is read (nothing: the
+  native result is not determined), `musttail` with a by-value argument, `__float128`, `powi` on 16-bit floats, a
+  `volatile` vector, non-empty inline assembly (an emulator of the real machine), integers over 128 bits (a type
+  legaliser).
+
+**Runtime** (`rt/musl/README.md`).
+- Flags Linux defines that the model does not (`O_ASYNC`, `O_DIRECT`, `O_NOATIME`, `O_PATH`, `AT_EMPTY_PATH`,
+  `PROT_EXEC`, the lock, owner, lease, pipe, seal, hint and delegation commands of `fcntl`) stop by name.
+- A request past the end of device memory stops with `out_of_bounds` where Linux gives `EFAULT` (route: the runtime
+  learns the memory size); floating-point `printf` and `open()` do not fit an 8 KiB stack.
+- Not modelled: locks, links, directory enumeration, extended attributes, `renameat`, `linkat`, file-backed `mmap`,
+  block transport, permissions and metadata, a per-invocation image loader, reclamation; timers (route: expiry on
+  the run's clock); sleeps on the process CPU clock, of 2^64 ns or more, or on an alarm clock.
+- Each argument taken as its declared type costs about 20 steps per system call (an empty `main`: 2,163 → 2,229).
+- `setjmp`: a stale record can match another activation at the same depth (an activation counter); a partial
+  `sigjmp_buf` copy can choose the wrong continuation (ignored witness); equal-priority constructors across
+  separately compiled objects; return addresses at the outermost frame.
+
+**Floating point.** Half and bfloat conversion differences (ignored witnesses); which NaN returns from several is
+unspecified; non-canonical `long double` encodings cost about 10% more steps; `fesetenv` uses the generic
+`unreachable` stop for unsupported modes; glibc's software `fmal` denormal-operand flag is not always reproduced; a
+non-strict 16-bit helper inlined into a strict caller can be refused at `-O2`; `printf("%a")` of subnormal doubles.
+
+**Checks and documents.** Changed-line mutation is Rust-only, and whole-step mutation and cold pre-push builds have
+no seconds-long guarantee; the attribute inventory covers the measured envelope only. [The device](design/device.md) and [model](design/model.md) notes:
+`stackrestore` accepts an in-range pointer never saved, and the `apply` finite-state argument needs the bound on
+zero-slot call depth from `B`. Coherence: the front should warn on a tested-only shape, and proofs are missing for
+gate loops, updates in loops, applied calls and retained overwrites ([question 8](records/2026-12-01-decisions.md#question-8) and [question 12](records/2026-12-01-decisions.md#question-12)). Old names
+(`ApplyJournal::branches`, `BranchJournal`, `Stats::leftover_qubits`, the front's `branches`) and large files: each
+when next changed. The model paper's `pf2.sty` has no redistribution licence. A passing suite is evidence, not proof.
+
+## Design detail
+
+### Front end
+
+The handle interface's front end ([The declaration check](design/front.md#the-declaration-check)):
+
+- **`out_of_handles` is not tested through C.** It needs 2^64 - 1 allocations; the device's own tests cover the
+  check. Route: none needed beyond the device's.
+- **The mark says where a function was compiled, not that nobody forged it.** LLVM text written by hand can attach
+  `!bennett.cc` to a function. The mark guards against a unit that skipped the driver by accident (a link by hand,
+  an archive, a premerged module), not against IR made to pass. Route, if needed: `bennett-front` takes the program's
+  units itself and runs the driver's check on each before it links them.
+- **`-fsanitize=undefined` can refuse a conforming unit.** With `-fsanitize=unreachable`, clang 18 removes
+  `noreturn` from a primitive's declaration where it emits a call of it, so a unit that does not call every
+  noreturn primitive the baseline calls differs from the baseline (rule 3) and is refused by name. The device has no
+  run-time library for the sanitizer. Route, if needed: a baseline per set of primitives the unit calls.
+- **A `const` or `pure` pointer declared `const` is refused** (rule 4): clang folds its calls into direct calls that
+  carry the claim before any pass, and in the unit's IR they cannot be told from calls through a redeclaration.
+  Route: write the pointer without `const` (it is then a call through a pointer, whose claim is removed).
+- **The table of the baseline's options is short.** A unit compiled with a code-generation option the table does not
+  name, and for which clang puts something on a primitive's declaration or call, is refused by name (the refusal
+  lists the withheld options). Measured and added on 2026-11-28: `-O4`, `-pg` and seven x86 target features
+  (`-mavx2`, `-msse4.2`, `-mfma`, `-mbmi2`, `-maes`, `-mpopcnt`, `-mno-avx`); every other `-m` feature option,
+  and the options of other targets, are still refused where they put something on a call. Route: add the option to
+  `front/src/driver/BaselineOptions.cpp` once a measured program needs it, after checking that it reads no file and
+  defines no macro of its own choosing.
+- **A pass plugin runs in the optimisation after the check** (`-fpass-plugin=`, in the user's options or a
+  configuration file): the optimiser is trusted, and a plugin is code the user adds to it, which can remove a call
+  as a compiler of the user's own could. Not measured. Route, if needed: refuse plugin options for the
+  optimisation run by name.
+- **Options that write files beside the output** (`-MD`, `-save-temps`) write them beside the driver's temporary
+  files, where they stay (measured for `-MD`: two `.d` files in the temporary folder). Route: pass the user's
+  output name to clang for those, if a build needs them.
+
+### Gate emitter
+
+- **The call planner knows the image's bytes only in the applied function's entry block**, before its first
+  jump, store or call. A function pointer loaded from the image after an unconditional jump, or after a store to
+  another byte, is unknown to the planner, which then plans every function of its type and refuses the `apply`
+  by name if one of them cannot be copied (witness: `a_pointer_loaded_after_a_jump_is_refused_by_name` in
+  `crates/emit/tests/block_apply.rs`, with a recursive function of the pointer's type beside it, "recursive call
+  frames"; the simulator gives 7). Route: memory facts in the constant analysis along control flow, the image's
+  known bytes carried across edges, met at joins and removed by any store or call that may change them.
+- **The modular value proof enumerates up to eight independent exponent qubits.** Wider inputs, or
+  recurrences that cannot be followed with exact value transfers and fixed-address memory operations,
+  use the existing lowering. Route: reuse common facts along edges without enumerating the entire
+  exponent domain.
+
+| Refused inside emitted `apply` | Construction needed |
+|---|---|
+| A reachable direct or indirect call candidate that recurses or raises the copy total above 16,384 slots and program points | Shared call frames and return positions |
+| An indirect call whose joined address bits admit an impossible recursive target, for example addresses 1 and 2 held in a loop parameter | Track sets of possible addresses at joins if a measured program needs the precision |
+| `retaddr` | Pass the suspended callers' return sites in one field of the apply input and derive the applied function's return sites from its copied calls |
+| Varying-address `load` or `store` without a proved bound within a declared memory region | Prove the range or declare its full span |
+| `setjmp`, `longjmp` | Private memory and non-local control transfer |
+
+### Device and simulator
+
+The simulator's storage is a named stop only where an allocation adds columns or a release records what it keeps
+([Running a program](design/device.md#running-a-program-exec)). Elsewhere
+it is allocated infallibly, and a host that cannot hold it ends the process with Rust's allocation failure
+(exit status 134), no `RunError`: a gate's new configurations (`quantum.rs`, `apply_gate`), the ordered map's
+nodes when an allocation rebuilds the configurations with more columns, the moved configurations of a release
+kept in part, and the columns an undo regrows. Measured under a 192 MiB address-space limit: 16 Hadamard
+gates, then an allocation of 20,000 to 21,880 qubits completes and one of 21,920 qubits or more stops by name
+(`QubitStorage`), in `bennett run` and in the OpenQASM writer with simulated outcomes alike; a Hadamard on one
+qubit of a 10,000-qubit register after the 16 ends both with an allocation failure in `apply_gate`. The
+20,000-qubit allocation, run 400 times at limits within 16 KiB of its edge (about 177.6 MiB), each time either
+completed or stopped by name. Route: build each new state with fallible reservations before it replaces the
+old one, a stop naming the gate where the host cannot hold it, and a test hook for a host allocation refusal.
+
+### Floating point
+
+Floating point: the strict 16-bit refusal is drawn on the function that holds the value after clang's inlining,
+so a non-strict helper on `_Float16` or `__bf16` that clang inlines at `-O2` into a strict caller is refused
+though native code computes it (an over-refusal, no wrong result: `rt/musl/tests/fenv.rs`,
+`a_non_strict_half_helper_inlined_into_a_strict_caller_is_computed`, ignored). Route: check each operation in the
+function it was written in, before the front's own inlining, from the debug location or a mark clang leaves.
+
+### Other work
+
+The optimiser, lowering the full device language to gates, certificates, target descriptions and a binary
+format.
