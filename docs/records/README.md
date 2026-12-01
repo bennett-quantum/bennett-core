@@ -5,6 +5,7 @@ A record says what was run when it was run; read the commit it names before rely
 
 Add new records as new files. In the older records, references to the old HANDOFF and its sections describe those dated snapshots.
 
+- [2026-12-01 · Maintainer decisions and answers](2026-12-01-decisions.md)
 - [2026-11-30 · Branches settled](2026-11-30-settled-branches.md)
 - [2026-11-29 · Stop and branches left](2026-11-29-stop.md)
 - [2026-11-27 to 29 · Advisor decisions and proofs on demand](2026-11-29-advisor-decisions.md)
