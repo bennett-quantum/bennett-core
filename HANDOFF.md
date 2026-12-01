@@ -216,7 +216,14 @@ a block"); the C library steps landed with one tooling defect open, fixed since 
 
 **The maintainer's.**
 
-- **2026-12-01, the restructure.** The old layer is deleted first, landed as one unit and pinned beforehand under
+- **2026-12-01, the workflow: fail fast, fail loud, merge quick.** A change lands on `main` in small commits, each
+  revertable by itself, as soon as the four checks pass on it; whoever wrote it pushes it. No review before
+  landing: the diff is read after it is on `main`, and the long runs (the corpora, Grover over SQLite, the C
+  library suite) check `main` afterwards. A bug may land if it is found quickly: a red `main` or a finding after
+  landing is said at once and fixed forward or reverted with `git revert`, without rounds of patches. A changed
+  result stops the work that caused it. The tree is restructured so that a revert is clean. This replaces the
+  review of record before every landing and the landing by units of the runs of 15 to 30 November.
+- **2026-12-01, the restructure.** The old layer is deleted first, commit by commit, and pinned beforehand under
   `refs/archive/2026-12-01/old-layer`. Then `bennett-core` is restructured in place in a fixed sequence: the layout
   (moves and build plumbing, no change of behaviour), then the documents; internal refactors follow as ordinary
   steps. One page of workflow, a landing script that runs the checks before `main` moves (no hosted service) and a
@@ -321,8 +328,8 @@ the advisor's proposal, for the maintainer to confirm after step 3. Archived wor
 branch and the fixes kept outside the tree. Each branch's findings: `docs/RECORDS.md`, "The stop of 2026-11-29" and
 "The branches settled on 2026-11-30".
 
-1. **The old layer's removal,** landed as one unit with a review, the four checks and the heavy tier on its tip;
-   the layer is pinned under `refs/archive/2026-12-01/old-layer`. In order: `--region-budget` made optional;
+1. **The old layer's removal,** each commit landed when the four checks pass on it, the diff read and the heavy
+   tier run afterwards; the layer is pinned under `refs/archive/2026-12-01/old-layer`. In order: `--region-budget` made optional;
    ordinary C no longer taken through the classification, with every changed step count of the suites and corpora
    reported; the declaration checks of the output, exit and out-of-memory primitives moved out of the layer's files;
    a marker program refused by name and the layer's tests and inputs deleted; the layer's source and its hooks in
