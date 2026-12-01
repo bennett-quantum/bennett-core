@@ -219,7 +219,8 @@ a block"); the C library steps landed with one tooling defect open, fixed since 
 - **2026-12-01, the restructure.** The old layer is deleted first, landed as one unit and pinned beforehand under
   `refs/archive/2026-12-01/old-layer`. Then `bennett-core` is restructured in place in a fixed sequence: the layout
   (moves and build plumbing, no change of behaviour), then the documents; internal refactors follow as ordinary
-  steps. One page of workflow, continuous integration and a pinned toolchain come into the tree. What the removal
+  steps. One page of workflow, a landing script that runs the checks before `main` moves (no hosted service) and a
+  pinned toolchain come into the tree. What the removal
   leaves behind is owed, not lost by silence: the 157 old tests of a property worth keeping, the Collatz count and
   the comparison programs for the two shapes without a handle form ("Next steps").
 - **2026-12-01, the twelve questions:** answered, one left open ("Questions for the maintainer").
@@ -330,7 +331,8 @@ branch and the fixes kept outside the tree. Each branch's findings: `docs/RECORD
    layer.
 2. **The layout:** moves and build plumbing only, no change of behaviour: the front's source by part, tests beside
    what they test, one test-support crate, `experiments/` reduced to what the tests and the heavy tier read, one
-   documented entry point for the checks, continuous integration, a pinned toolchain.
+   documented entry point for the checks, the landing script that runs them before `main` moves (no hosted
+   service), a pinned toolchain.
 3. **The documents:** an overview, the model stated once, one index of decisions, a glossary, one page of workflow,
    a new short vision (question 6), `docs/DESIGN.md` split by part, the records by date, this file reduced to the
    current state.
