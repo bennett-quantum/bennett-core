@@ -1,6 +1,6 @@
 ; A floating-point runtime of the program's own (`--float-runtime`) whose comparison sums two magnitudes with an
 ; ordered reduction over a vector of fixed length, `llvm.vector.reduce.fadd.v2f32`, which clang 18 writes from no C
-; at this length. The front expands it before the runtime's own floating-point lowering (front/src/Reductions.h);
+; at this length. The front expands it before the runtime's own floating-point lowering (front/src/lowering/Reductions.h);
 ; the addition left by the expansion is a floating-point operation, which a runtime cannot compute for itself, and
 ; the front refuses it by name. `__nesf2` returns nonzero exactly when `a != b`, as libgcc's does. 2139095040 is
 ; 0x7f800000, the bits of +infinity: a magnitude above it is a NaN.

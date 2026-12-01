@@ -1325,14 +1325,14 @@ counter, OpenQASM writer and `--apply-circuit` are; a compiler without the form 
 (without vectorisers), and writes the text form; the reader and validator in `ir` check what it wrote. Input
 LLVM's reader cannot parse, stops on or crashes on (damaged metadata), or its verifier rejects, is named "the input
 is not valid LLVM IR" with status 2, and no device program is written; an empty file is LLVM's empty module and
-gives an empty device program (`front/src/main.cpp`, `readInput`).
+gives an empty device program (`front/src/lowering/main.cpp`, `readInput`).
 
 Quantum C uses the handle interface, designed in `docs/HANDLES.md`: its declaration check is "The declaration
 check" below and its translation "Translating the handle interface". Every other program is ordinary C, which the
 front lowers as the rest of this section says. The marker interface of the front's first months (qubit variables
 named by the addresses given to `bennett_h` and the other markers, with code that depends on a qubit outlined and
 applied by the front) was removed on 2026-12-01; a program that uses one of its functions is refused by name
-(`front/src/HandleProgram.cpp`, `refuseMarkers`). `docs/RECORDS.md` and git keep its design and measurements.
+(`front/src/handles/HandleProgram.cpp`, `refuseMarkers`). `docs/RECORDS.md` and git keep its design and measurements.
 
 Ordinary C that the device program has no instruction for is rewritten into what it has, with LLVM's own passes
 and utilities where they exist (`Abi.h`, `Normalise.h`):
@@ -1381,7 +1381,7 @@ and utilities where they exist (`Abi.h`, `Normalise.h`):
   vectoriser writes for a loop that accumulates (a checksum: a `<4 x i32>` accumulator started by `insertelement`,
   ended by `llvm.vector.reduce.add`) and `__builtin_reduce_*` writes at any length (`<3 x i8>`), becomes scalar
   operations on its elements in element order, before floating-point values are lowered (which would take it for
-  an element-wise operation; `front/src/Reductions.h`). Integer add, mul, and, or and xor are the binary
+  an element-wise operation; `front/src/lowering/Reductions.h`). Integer add, mul, and, or and xor are the binary
   operation; smax, smin, umax and umin a comparison and a select. fadd and fmul start from their start operand,
   `((start + e0) + e1) + ...`: the order of an ordered reduction, and one of the orders a reduction with `reassoc`
   allows, which may round otherwise than a native build's tree of shuffles. fmax and fmin become `maxnum` and
@@ -1508,9 +1508,9 @@ own function is the program's statement and is trusted, as native clang trusts i
 applies a gate is a false claim, undefined behaviour in C as natively, and at `-O2` clang deletes its unused call
 and the gate with it (test `a_claim_on_the_programs_own_function_is_trusted`). The check looks at declarations, globals and calls alone, never at what a value depends on, and it is made where clang has
 written everything a unit says and no pass has yet acted on it. The eleven primitives are the seven `bq_*`
-functions and the four effect primitives, known by their linker names (`front/src/Primitives.h`).
+functions and the four effect primitives, known by their linker names (`front/src/handles/Primitives.h`).
 
-The driver `bennett-cc [clang options] -o OUTPUT UNIT` (`front/src/Driver.cpp`) follows these rules for one unit:
+The driver `bennett-cc [clang options] -o OUTPUT UNIT` (`front/src/driver/Driver.cpp`) follows these rules for one unit:
 
 1. **What is compiled.** A C unit is compiled by clang 18 with the user's options at the requested level and
    `-Xclang -disable-llvm-passes`, with the *declarations file* `front/include/bq-prefix.h` included by force,
@@ -1538,7 +1538,7 @@ The driver `bennett-cc [clang options] -o OUTPUT UNIT` (`front/src/Driver.cpp`) 
    time (not cached: it costs one clang run of a small file in parallel) by the driver alone: the declarations
    file by the driver's own path, every pass off, `--no-default-config`, `-nostdinc`, an environment of `PATH`,
    `TMPDIR` and `CLANG_NO_DEFAULT_CONFIG=1` only, and of the user's options only those of one table of
-   code-generation kinds (`front/src/BaselineOptions.cpp`: the optimisation level, the target and its features,
+   code-generation kinds (`front/src/driver/BaselineOptions.cpp`: the optimisation level, the target and its features,
    floating-point, builtin, exception, character-signedness, position-independence, stack, sanitizer, profiling
    and debug options): the options for which clang puts attributes or metadata on the primitives' declarations
    and calls, each reading no file and defining no macro of its own choosing. Nothing the user or the host
@@ -1553,7 +1553,7 @@ The driver `bennett-cc [clang options] -o OUTPUT UNIT` (`front/src/Driver.cpp`) 
    file). The values clang's driver reads after an option are withheld with it and never matched as options, so
    `-Xclang -O2` and `--config -O2` give the baseline nothing (test `a_response_file_never_reaches_the_baseline`,
    which puts `@file` after and into every entry of the table). Which options those are is in
-   `front/src/SeparateOptions.def`, generated by `front/src/separate-options.py` from the records LLVM's
+   `front/src/driver/SeparateOptions.def`, generated by `front/src/driver/separate-options.py` from the records LLVM's
    `llvm-tblgen` reads in clang 18.1.3's option table: those of the driver's default mode, the mode `bennett-cc`
    runs, whose kind takes separate values (test `the_separate_options_are_those_clang_reads`, which gives clang
    each entry's values and an argument after them). A spelling of another mode is not listed, since the default
@@ -1611,7 +1611,7 @@ The driver `bennett-cc [clang options] -o OUTPUT UNIT` (`front/src/Driver.cpp`) 
    since the baseline reads none of the unit's text.
 5. **Calls through a pointer: a removal, not a refusal.** Every call whose callee is not a function (a pointer,
    inline assembly, an alias, an ifunc) loses every attribute that is neither ABI nor a limit on the optimiser nor
-   `noreturn`/`nounwind`, and every metadata attachment other than `!dbg` (`front/src/Claims.h`). ABI: `zeroext`,
+   `noreturn`/`nounwind`, and every metadata attachment other than `!dbg` (`front/src/handles/Claims.h`). ABI: `zeroext`,
    `signext`, `inreg`, `byval`, `byref`, `sret`, `inalloca`, `preallocated`, `elementtype`, `nest`, `swiftself`,
    `swiftasync`, `swifterror`, `alignstack`, and `align` on a parameter with one of those. Limits: `strictfp`,
    `nomerge`, `noinline`, `nobuiltin`, `convergent`, `noduplicate`, `returns_twice`, `cold`, `hot`. The kinds are
@@ -1633,7 +1633,7 @@ The driver `bennett-cc [clang options] -o OUTPUT UNIT` (`front/src/Driver.cpp`) 
    checked again, for redirection by kind and shape only: each call of a primitive's declaration has its type and
    calling convention, and the declaration keeps its type, linkage and convention. Whatever the optimiser added is
    trusted. Every function the output defines carries the driver's mark, the function metadata `!bennett.cc`
-   (`front/src/UnitMark.h`), and the output is bitcode or, for an output named `*.ll`, LLVM text. The mark is per
+   (`front/src/handles/UnitMark.h`), and the output is bitcode or, for an output named `*.ll`, LLVM text. The mark is per
    function because `llvm-link` keeps each function's metadata with the function: in a linked program, a function
    has the mark exactly when it came from a unit the driver checked (or, written by hand in LLVM text, claims it).
    A refused unit writes nothing and stops with status 2 (an earlier output of that name is removed); a unit clang
@@ -1641,7 +1641,7 @@ The driver `bennett-cc [clang options] -o OUTPUT UNIT` (`front/src/Driver.cpp`) 
 7. **LLVM IR and the front.** A `.ll` or `.bc` unit that LLVM's reader cannot parse, stops on or crashes on, or that
    its verifier rejects, is refused by name with status 2, as `bennett-front` refuses it. A valid one gets rules 2
    to 6 without the array (the global named after a
-   primitive, if any, is entry `k`). `bennett-front` (`front/src/HandleProgram.h`) first removes the claims of
+   primitive, if any, is entry `k`). `bennett-front` (`front/src/handles/HandleProgram.h`) first removes the claims of
    every call through a pointer in every module (rule 5, sound for all), checks redirection and shape (rule 6),
    and refuses by name a module that uses one of the seven interface functions and defines a function without the
    mark, naming that function ("lacks bennett-cc's mark ... compile each unit with bennett-cc, then link"). That
@@ -1660,7 +1660,7 @@ The driver `bennett-cc [clang options] -o OUTPUT UNIT` (`front/src/Driver.cpp`) 
    `primitive func @<name>.address`, with the primitive's signature and operation. A call through `void (*)(char)`
    to the output primitive issues `effect` with its byte at the call step. In any other module a call of an effect
    primitive through a pointer is refused by name (`front/tests/tests/device.rs`); the declarations of the effect
-   primitives are checked in every module (`front/src/Primitives.h`, `checkEffectDeclarations`).
+   primitives are checked in every module (`front/src/handles/Primitives.h`, `checkEffectDeclarations`).
 
 What clang 18 does with a rename after the array, pinned by tests: `#pragma redefine_extname`, `#pragma weak` and a
 `weak` redeclaration leave the IR as it was (calls stay on the external `@bq_free`), and an assembler label after
@@ -1691,7 +1691,7 @@ sections 5, 6 and 14) with nothing but rule R: each call of an interface functio
 instruction, whose operands are the call's operands, written as the writer writes any value (a slot, or a constant:
 a handle, a code, an angle's binary64 bits, an address). Nothing asks where an operand came from or what a value
 depends on, and the front end issues no check of its own: every check, and its order, is the device's, made when the
-instruction runs (`front/src/HandleCalls.h`).
+instruction runs (`front/src/handles/HandleCalls.h`).
 
 | Call | Device instruction (`docs/SYNTAX.md`) |
 |---|---|
@@ -2514,7 +2514,7 @@ The handle interface's front end ("The declaration check" above):
   lists the withheld options). Measured and added on 2026-11-28: `-O4`, `-pg` and seven x86 target features
   (`-mavx2`, `-msse4.2`, `-mfma`, `-mbmi2`, `-maes`, `-mpopcnt`, `-mno-avx`); every other `-m` feature option,
   and the options of other targets, are still refused where they put something on a call. Route: add the option to
-  `front/src/BaselineOptions.cpp` once a measured program needs it, after checking that it reads no file and
+  `front/src/driver/BaselineOptions.cpp` once a measured program needs it, after checking that it reads no file and
   defines no macro of its own choosing.
 - **A pass plugin runs in the optimisation after the check** (`-fpass-plugin=`, in the user's options or a
   configuration file): the optimiser is trusted, and a plugin is code the user adds to it, which can remove a call

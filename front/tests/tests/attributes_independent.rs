@@ -172,7 +172,7 @@ fn an_f32_preserve_sign_denormal_mode_is_refused_by_name() {
 }
 
 /// `strictfp` functions (`#pragma STDC FENV_ACCESS ON`), whose operations are constrained intrinsics, give the
-/// native results (`front/src/SoftFloat.cpp`, "constrained intrinsic"). Until the environment was carried they
+/// native results (`front/src/lowering/SoftFloat.cpp`, "constrained intrinsic"). Until the environment was carried they
 /// were refused by name.
 #[test]
 fn strict_fp_preserves_native_results() {

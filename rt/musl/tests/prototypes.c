@@ -1,5 +1,5 @@
 /* C library functions called through prototypes other than musl's, where x86-64 determines what each side
- * reads (front/src/Abi.h, lowerMismatchedCalls): unprototyped K&R declarations, narrower results, a
+ * reads (front/src/lowering/Abi.h, lowerMismatchedCalls): unprototyped K&R declarations, narrower results, a
  * variadic function called without its prototype, and the same through pointers. */
 int strlen(char *);              /* size_t result read as int (c-testsuite 00025) */
 int printf();                    /* variadic, unprototyped: the call sets %al */

@@ -716,7 +716,7 @@ fn llvm_ir_units_get_the_same_check() {
 
 /// Options for which clang 18 puts code-generation attributes, metadata or value facts on the header's
 /// declarations and their calls (`optsize`, `minsize`, `nobuiltin`, `"no-builtins"`, `!kcfi_type`, `!dbg`, the
-/// target strings, ...): the table of `front/src/BaselineOptions.cpp` gives each to the baseline too, so they agree.
+/// target strings, ...): the table of `front/src/driver/BaselineOptions.cpp` gives each to the baseline too, so they agree.
 fn codegen_options() -> Vec<Vec<&'static str>> {
     let mut options = vec![
         vec!["-Os"],
@@ -1268,7 +1268,7 @@ fn no_configuration_file_removes_the_drivers_options() {
     }
 }
 
-/// The baseline gets only the code-generation options of `bennett-cc`'s table (`front/src/BaselineOptions.cpp`). The
+/// The baseline gets only the code-generation options of `bennett-cc`'s table (`front/src/driver/BaselineOptions.cpp`). The
 /// user's other options stay with the unit: options that change no declaration or call of a primitive (a language
 /// standard, warnings, macros, include paths, an included file) are accepted with both calls kept; one that does
 /// change them, here a target feature given to clang's front end through `-Xclang`, is refused by name, and the
@@ -1393,9 +1393,9 @@ fn on_threads<T: Sync>(items: &[T], work: impl Fn(&T) + Sync) {
     });
 }
 
-/// The entries of the table of `front/src/BaselineOptions.cpp`, spelling and form, read from its source.
+/// The entries of the table of `front/src/driver/BaselineOptions.cpp`, spelling and form, read from its source.
 fn table_entries() -> Vec<(String, String)> {
-    let source = read(&root().join("front/src/BaselineOptions.cpp"));
+    let source = read(&root().join("front/src/driver/BaselineOptions.cpp"));
     let entries: Vec<(String, String)> = source
         .lines()
         .filter_map(|line| {
@@ -1408,9 +1408,9 @@ fn table_entries() -> Vec<(String, String)> {
     entries
 }
 
-/// The entries of `front/src/SeparateOptions.def`: spelling, match (`Exact` or `Prefix`) and number of values.
+/// The entries of `front/src/driver/SeparateOptions.def`: spelling, match (`Exact` or `Prefix`) and number of values.
 fn separate_entries() -> Vec<(String, String, usize)> {
-    read(&root().join("front/src/SeparateOptions.def"))
+    read(&root().join("front/src/driver/SeparateOptions.def"))
         .lines()
         .filter_map(|line| {
             let (spelling, rest) = line.strip_prefix("BENNETT_SEPARATE(\"")?.split_once("\", ")?;
@@ -1421,7 +1421,7 @@ fn separate_entries() -> Vec<(String, String, usize)> {
 }
 
 /// Re-check r2 of the prefix step, Q1: the list of options whose next arguments clang's driver reads as their
-/// values (`front/src/SeparateOptions.def`) says how clang 18 reads a command. For each entry, clang's driver given
+/// values (`front/src/driver/SeparateOptions.def`) says how clang 18 reads a command. For each entry, clang's driver given
 /// the spelling (a `Prefix` one with a value joined), one value fewer than the entry says, and an argument that is
 /// no option reads that argument as a value; given all the values, it reads the argument as an option (an unknown
 /// one). The options clang's table defines without a name or through a class, which the list once missed, are

@@ -315,7 +315,7 @@ primitive. Neither acts on the qubits; both are journalled in reversible executi
 library already uses; this interface only moves their declarations into the header. Their declarations are
 checked in every module, ordinary C included: a definition, another signature, or an attribute that lets LLVM
 remove or move a call (reading memory only, `willreturn`, `speculatable`) is refused by name
-(`front/src/Primitives.h`, `checkEffectDeclarations`).
+(`front/src/handles/Primitives.h`, `checkEffectDeclarations`).
 
 ### 5.7 Primitive calls inside an applied function
 

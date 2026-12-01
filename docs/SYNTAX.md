@@ -130,7 +130,7 @@ sum overflows), and no two segments may share a byte (`DataOverlap`; a segment o
 nothing).
 
 `bennett-front` writes every run of 16 or more zero bytes in an initializer as `zero N` and keeps shorter
-runs inside the surrounding string (the reason is at `minZeroRun` in `front/src/Emit.cpp`).
+runs inside the surrounding string (the reason is at `minZeroRun` in `front/src/lowering/Emit.cpp`).
 
 ## Annotated example
 

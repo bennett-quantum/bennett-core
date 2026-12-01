@@ -1,7 +1,7 @@
 #include "HandleCalls.h"
 
 #include "Diagnostic.h"
-#include "Emit.h"
+#include "lowering/Emit.h"
 #include "Primitives.h"
 
 #include <llvm/IR/DerivedTypes.h>

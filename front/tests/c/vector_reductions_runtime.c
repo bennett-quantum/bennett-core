@@ -1,6 +1,6 @@
 // A floating-point runtime of the program's own (`--float-runtime`) whose comparison sums four byte differences
 // with a vector reduction (`llvm.vector.reduce.add.v4i32` at -O2): the front expands the reductions the runtime
-// brings as well (front/src/Reductions.h). `__nesf2` returns nonzero exactly when `a != b`, as libgcc's does.
+// brings as well (front/src/lowering/Reductions.h). `__nesf2` returns nonzero exactly when `a != b`, as libgcc's does.
 typedef unsigned char bytes __attribute__((ext_vector_type(4)));
 typedef unsigned words __attribute__((ext_vector_type(4)));
 

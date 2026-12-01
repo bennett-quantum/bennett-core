@@ -3,7 +3,7 @@
 The device program has no floating-point values. `bennett-front` rewrites every `float`, `double`,
 `long double`, `_Float16` and `__bf16` operation into a call of the compiler runtime-call interface (the libgcc names, `__adddf3`,
 `__ltsf2`, `__fixdfsi`, `__mulxf3`, ..., and for the rest the C library names of LLVM's RuntimeLibcalls.def,
-`sqrt`, `fma`, `floor`, `fmin`, ...), and links the routines from a runtime bitcode (`front/src/SoftFloat.h`).
+`sqrt`, `fma`, `floor`, `fmin`, ...), and links the routines from a runtime bitcode (`front/src/lowering/SoftFloat.h`).
 This directory is the default runtime: Berkeley SoftFloat 3e, vendored unmodified (`VENDOR.md`), with the
 8086-SSE specialisation, under the interface in `libgcc.c`. CMake builds it into `target/front/float-runtime.bc`;
 `bennett-front --float-runtime file.bc` takes any bitcode that defines the same names. Decided by the
@@ -246,7 +246,7 @@ clang emits `llvm.is.fpclass`, which LLVM's x86-64 back end expands mask by mask
 pseudo-denormal is finite), "NaN" outside `strictfp` is an x87 comparison (an unsupported encoding is
 unordered) and inside it a bit test that also takes in pseudo-denormals, and the masks it inverts first
 (LLVM's `invertFPClassTestIfSimpler`) follow suit. The front tested class by class with "no class" for
-every noncanonical encoding. It now follows the expansion (`front/src/FpClass.h`, called with LLVM's own
+every noncanonical encoding. It now follows the expansion (`front/src/lowering/FpClass.h`, called with LLVM's own
 inversion), and `front/tests/tests/fp_class.rs` compares all 1,024 masks on 48 encodings (every class, both
 signs) with and without `strictfp` against clang's native code: 98,304 bits, 13,932 of them different with
 the old front, none now. Its encodings are integers in memory: LLVM's constant folder rewrites a
@@ -483,7 +483,7 @@ now `math.c`'s with glibc's flags (+12 steps of 10,715).
 In a program that reads the flags every routine writes memory: its floating point under a qubit branch or inside
 `apply` is refused by name, as any memory-writing call there (`front/tests/tests/fenv.rs`). A routine that
 returns an aggregate (SoftFloat's `extFloat80_t`, a 128-bit integer as C returns it on x86-64) returns it as one
-integer of at most 128 bits, as the front does for every aggregate result that fits (`front/src/Abi.h`), not
+integer of at most 128 bits, as the front does for every aggregate result that fits (`front/src/lowering/Abi.h`), not
 through memory (`fmal` and the 128-bit conversions were refused under qubit control at `-O2` while such results
 came back through memory).
 
@@ -534,6 +534,6 @@ flags in its half, a saved half edited and restored, the denormal-operand flag t
 calls of a strict function across a change of mode, `feclearexcept` clearing x87's denormal-operand flag (as
 glibc's always does), and `fenv_pows.c` the integer powers of subnormals in all three formats (with the
 memory-effect widening of
-`front/src/SoftFloat.cpp` disabled, `-O2` merges them and fails it). Not carried, and a named fault in
+`front/src/lowering/SoftFloat.cpp` disabled, `-O2` merges them and fails it). Not carried, and a named fault in
 `fesetenv`: an unmasked exception (a trap), x87 precision other than extended, flush-to-zero or
 denormals-are-zero, and a reserved MXCSR bit (which faults natively too).

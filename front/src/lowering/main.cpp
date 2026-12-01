@@ -9,14 +9,14 @@
 #include "Emit.h"
 #include "Jumps.h"
 #include "Normalise.h"
-#include "HandleProgram.h"
+#include "handles/HandleProgram.h"
 #include "Passes.h"
-#include "Primitives.h"
+#include "handles/Primitives.h"
 #include "Reductions.h"
 #include "RelativeLoads.h"
 #include "SoftFloat.h"
 #include "Startup.h"
-#include "UnitMark.h"
+#include "handles/UnitMark.h"
 
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>

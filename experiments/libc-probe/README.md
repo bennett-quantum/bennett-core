@@ -200,7 +200,7 @@ from outside the module).
 ## 3. Floating point inside `printf`
 
 **Granularity of a refusal** (`granularity/run.sh`, and `front/src`). `bennett-front` lowers every function that is
-still defined in the module after its O2 pipeline (`front/src/main.cpp`, `ModuleWriter` in `front/src/Emit.cpp`),
+still defined in the module after its O2 pipeline (`front/src/lowering/main.cpp`, `ModuleWriter` in `front/src/lowering/Emit.cpp`),
 and the first instruction it cannot lower ends the run with exit 3. There is no reachability analysis of its own.
 So the unit is **the lowered instruction, over the whole module after O2**: an unused function with external
 linkage that uses `double` is refused; the same function `static` is deleted by O2 and the program runs; `double` on
@@ -336,7 +336,7 @@ by name ("LLVM's optimiser crashed on this module", exit 2, counted as a crash a
 **The console effect from C.** The device program has `effect` (one `i8` to the console; the executor journals it,
 `bennett run` prints `console: "..."`, and inside a coherent region it is the fault `effect_in_region`). The front at
 `b875989` has no way to emit it: no marker names it (`front/src/Markers.h`), and every call to a function without a
-definition is refused (`front/src/Emit.cpp`, `BodyWriter::call`). What it would take is small:
+definition is refused (`front/src/lowering/Emit.cpp`, `BodyWriter::call`). What it would take is small:
 `front-effect.patch` (8 lines in `BodyWriter::call`) lowers a call of the declaration `void __bennett_effect(char)`
 to `effect`. It must not be a marker, because every caller of a marker becomes a control function
 (`front/src/Outline.cpp`, `controlFunctions`); as an opaque external call it already keeps LLVM from deleting or

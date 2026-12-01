@@ -1,8 +1,8 @@
 #include "UnitCheck.h"
 
-#include "Claims.h"
+#include "handles/Claims.h"
 #include "Diagnostic.h"
-#include "Primitives.h"
+#include "handles/Primitives.h"
 
 #include <llvm/ADT/DenseMap.h>
 #include <llvm/ADT/STLExtras.h>

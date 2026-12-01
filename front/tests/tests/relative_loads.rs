@@ -1,4 +1,4 @@
-//! LLVM's relative loads (`front/src/RelativeLoads.h`): clang's optimiser makes a table of pointers to constants in
+//! LLVM's relative loads (`front/src/lowering/RelativeLoads.h`): clang's optimiser makes a table of pointers to constants in
 //! position-independent code into a table of 32-bit offsets read by `llvm.load.relative`, which `bennett-front` writes
 //! out as an address computation, a 32-bit load, a sign extension and a sum. `bq_fault_name` of `bq.h` is such a
 //! table, so at `-O2` every program that reads a fault name has one; before the lowering `bennett-front` stopped at it

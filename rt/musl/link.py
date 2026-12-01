@@ -28,7 +28,7 @@ ROOT = HERE.parents[1]
 INTERMEDIATES = ["program.bc", "runtime.bc", "start.bc", "vfs.bc", "devices.bc", "models.bc", "inputs.c", "inputs.bc",
                  "linked.bc", "linked.ll"]
 # A function definition in LLVM text, and the metadata bennett-cc attaches to every function it defines in a unit
-# that passed its declaration check (front/src/UnitMark.h).
+# that passed its declaration check (front/src/handles/UnitMark.h).
 DEFINITION = re.compile(r'^define [^\n]*?(@(?:"[^"]*"|[^\s("]+))\(', re.M)
 MARK = " !bennett.cc !"
 

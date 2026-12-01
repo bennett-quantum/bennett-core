@@ -1,5 +1,5 @@
 //! Floating point as library code: `float` and `double` rewritten into integers and calls of the compiler
-//! runtime-call interface over Berkeley SoftFloat 3e (`front/src/SoftFloat.h`). Each `float_*.c` program
+//! runtime-call interface over Berkeley SoftFloat 3e (`front/src/lowering/SoftFloat.h`). Each `float_*.c` program
 //! (`front/tests/c`) has `result(i)`, the bits of its i-th result, and `results()`; the device's results
 //! are compared one by one with the native build's, at -O0 and -O2 natively (which must agree with each
 //! other: `a * b + c` is unfused at both) and from unoptimised and optimised clang output on the device.

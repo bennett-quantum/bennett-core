@@ -926,7 +926,7 @@ different results at native -O0 and -O2 (GCC-specific behaviour such as `__built
 ### GCC torture `execute`, plain `clang -O0` bitcode (`OPTNONE=1`, 1,656 programs)
 
 The same pipeline, without `-Xclang -disable-O0-optnone`. I meant this as a configuration with less folding, but
-`bennett-front` removes `optnone` and `noinline` together (`front/src/Normalise.cpp:29-31`). It therefore inlines and
+`bennett-front` removes `optnone` and `noinline` together (`front/src/lowering/Normalise.cpp:29-31`). It therefore inlines and
 folds *more* than with the README flags, which keep clang's `noinline` on every function. So this is an "inlining
 allowed" configuration: a second, independent lowering of the same programs.
 
@@ -995,7 +995,7 @@ run). Reduced by hand (`reduced/dse-calloc-crash.c`, 7 lines): a module that def
 139, stack in `llvm::DSEPass::run` → `MemorySSAUpdater::createMemoryAccessAfter`, the malloc + memset → calloc fold.
 Stock `opt-18 -passes='default<O2>'` crashes on the same module (and on `llvm-reduce`'s 20-line reduction in
 `.tmp/c-corpus/reduce/calloc/reduced.ll`). Cause: an upstream LLVM 18.1.3 bug, reached through
-`bennett::optimise` (`front/src/Normalise.cpp`), not in Bennett's code (high confidence). Removing the `calloc`
+`bennett::optimise` (`front/src/lowering/Normalise.cpp`), not in Bennett's code (high confidence). Removing the `calloc`
 definition, or only declaring it, makes it disappear. The trigger here is this experiment's runtime, which defines
 `calloc`; a real program with its own allocator would hit it the same way. `bennett-front` has no guard, so it
 crashes rather than refusing.
@@ -1005,7 +1005,7 @@ c-testsuite `00025`, which declares `int strlen(char *)` against the runtime's `
 by hand: `reduced/mismatched-prototype.c` (`((int (*)(int))f)(5)` with `long f(long)`). Expected (by `front`'s own
 code): `not handled yet: a call through a mismatched prototype of @f`. Observed: `bennett-front` writes
 `call_indirect fn(i32) -> i32 1(i32 5)`, and the run ends in fault `bad_indirect`. Native x86-64 returns 0.
-Cause: in `front/src/Emit.cpp` (call emission, around line 686), `CallBase::getCalledFunction()` returns null whenever
+Cause: in `front/src/lowering/Emit.cpp` (call emission, around line 686), `CallBase::getCalledFunction()` returns null whenever
 the call's function type differs from the callee's, so the `callee->getFunctionType() != call.getFunctionType()`
 check under it can never be true. The call falls through to the indirect-call path, with the constant function
 address as target (high confidence). The rule holds (the fault is named), but the intended refusal is dead code, and

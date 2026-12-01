@@ -38,7 +38,7 @@ Policy classify(llvm::Attribute::AttrKind kind) {
   case llvm::Attribute::EndAttrKinds:
     break;
 #define BENNETT_ATTRIBUTE(kind, policy, reason) case llvm::Attribute::kind: return Policy::policy;
-#include "Attributes.def"
+#include "lowering/Attributes.def"
 #undef BENNETT_ATTRIBUTE
   }
   std::abort();

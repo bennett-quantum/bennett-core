@@ -1,7 +1,7 @@
 /* bq-baseline.c: the baseline of bennett-cc's declaration check (docs/DESIGN.md, "The declaration check").
  *
  * bennett-cc compiles this file with bq-prefix.h included by force, as in every unit, every LLVM pass disabled,
- * and of the user's command only the code-generation options its table names (front/src/BaselineOptions.h): no
+ * and of the user's command only the code-generation options its table names (front/src/driver/BaselineOptions.h): no
  * environment of the user's or the host's, no configuration file, no include path, no macro, no other file. It
  * compares each primitive's declaration in the unit, and each direct call of it, with the one here. Each primitive
  * is called once, in a case of its own so that every call is reached. Nothing the user or the host controls

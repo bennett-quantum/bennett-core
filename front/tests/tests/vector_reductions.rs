@@ -1,4 +1,4 @@
-//! Vector reductions (`front/src/Reductions.h`): C whose loops clang `-O2`'s vectorisers turn into a vector
+//! Vector reductions (`front/src/lowering/Reductions.h`): C whose loops clang `-O2`'s vectorisers turn into a vector
 //! accumulator ended by `llvm.vector.reduce.*`, and the `__builtin_reduce_*` builtins at 3, 5 and 7 lanes of 8- to
 //! 64-bit integers and of floating-point values, give the native results, at `-O0` and at `-O2` with the
 //! vectorisers on, as clang's default `-O2` compiles (the SQLite amalgamation's checksum is the first such loop met);

@@ -1,6 +1,6 @@
 // A floating-point runtime of the program's own (`--float-runtime`) whose comparison takes the maximum of two
 // magnitudes with a vector reduction (`llvm.vector.reduce.fmax.v2f32` at -O2) to recognise signed zeros. The front
-// expands the runtime's reductions before the runtime's own floating-point lowering (front/src/Reductions.h); the
+// expands the runtime's reductions before the runtime's own floating-point lowering (front/src/lowering/Reductions.h); the
 // maximum left by the expansion is a floating-point operation, which a runtime cannot compute for itself, and the
 // front refuses it by name. `__nesf2` returns nonzero exactly when `a != b`, as libgcc's does.
 typedef float pair __attribute__((ext_vector_type(2)));

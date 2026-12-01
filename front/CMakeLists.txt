@@ -17,29 +17,30 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 add_executable(bennett-front
-  src/main.cpp
-  src/Abi.cpp
+  src/lowering/main.cpp
+  src/lowering/Abi.cpp
   src/Diagnostic.cpp
-  src/Normalise.cpp
-  src/Emit.cpp
-  src/Startup.cpp
-  src/SoftFloat.cpp
-  src/Denormal.cpp
-  src/FpClass.cpp
-  src/Complex.cpp
-  src/Jumps.cpp
-  src/Passes.cpp
-  src/Claims.cpp
-  src/Primitives.cpp
-  src/HandleProgram.cpp
-  src/HandleCalls.cpp
-  src/RelativeLoads.cpp
-  src/Reductions.cpp
-  src/UnitMark.cpp
+  src/lowering/Normalise.cpp
+  src/lowering/Emit.cpp
+  src/lowering/Startup.cpp
+  src/lowering/SoftFloat.cpp
+  src/lowering/Denormal.cpp
+  src/lowering/FpClass.cpp
+  src/lowering/Complex.cpp
+  src/lowering/Jumps.cpp
+  src/lowering/Passes.cpp
+  src/handles/Claims.cpp
+  src/handles/Primitives.cpp
+  src/handles/HandleProgram.cpp
+  src/handles/HandleCalls.cpp
+  src/lowering/RelativeLoads.cpp
+  src/lowering/Reductions.cpp
+  src/handles/UnitMark.cpp
 )
 # A new LLVM attribute or metadata kind stops the build until Claims.cpp classifies it (docs/DESIGN.md, "The
 # declaration check").
-set_source_files_properties(src/Claims.cpp PROPERTIES COMPILE_OPTIONS "-Werror=switch")
+set_source_files_properties(src/handles/Claims.cpp PROPERTIES COMPILE_OPTIONS "-Werror=switch")
+target_include_directories(bennett-front PRIVATE src)
 target_include_directories(bennett-front SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 target_compile_definitions(bennett-front PRIVATE ${LLVM_DEFINITIONS})
 target_compile_options(bennett-front PRIVATE -Wall -Wextra -fno-rtti -fno-exceptions)
@@ -53,7 +54,7 @@ endif()
 # The default floating-point runtime, `float-runtime.bc` next to bennett-front: Berkeley SoftFloat 3e
 # (rt/softfloat, vendored unmodified) under the compiler runtime-call names of rt/softfloat/libgcc.c,
 # compiled to bitcode by bennett-cc (below), so that every function it defines carries the mark of the
-# declaration check (src/UnitMark.h), and linked into one file. The SoftFloat files are those its own
+# declaration check (src/handles/UnitMark.h), and linked into one file. The SoftFloat files are those its own
 # Linux-x86_64-GCC Makefile lists, with its options, except softfloat_raiseFlags.c: libgcc.c has its own.
 # clang is $CLANG if set, as for the tests, else the one next to LLVM's tools, else on the path.
 if(DEFINED ENV{CLANG})
@@ -70,16 +71,17 @@ foreach(tool BENNETT_CLANG BENNETT_LLVM_LINK)
 endforeach()
 
 # bennett-cc: one unit of a program in the handle interface to bitcode, with bq-prefix.h included by force and the
-# declaration check of docs/HANDLES.md, section 4, made before any optimiser pass (src/Driver.cpp).
+# declaration check of docs/HANDLES.md, section 4, made before any optimiser pass (src/driver/Driver.cpp).
 add_executable(bennett-cc
-  src/Driver.cpp
-  src/UnitCheck.cpp
-  src/BaselineOptions.cpp
-  src/Claims.cpp
-  src/Primitives.cpp
+  src/driver/Driver.cpp
+  src/driver/UnitCheck.cpp
+  src/driver/BaselineOptions.cpp
+  src/handles/Claims.cpp
+  src/handles/Primitives.cpp
   src/Diagnostic.cpp
-  src/UnitMark.cpp
+  src/handles/UnitMark.cpp
 )
+target_include_directories(bennett-cc PRIVATE src)
 target_include_directories(bennett-cc SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 target_compile_definitions(bennett-cc PRIVATE ${LLVM_DEFINITIONS} BENNETT_CLANG="${BENNETT_CLANG}"
   BENNETT_HANDLE_FOLDER="${CMAKE_CURRENT_SOURCE_DIR}/include")

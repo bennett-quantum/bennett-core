@@ -1,5 +1,5 @@
 /* zero_runs.c: initialisers with runs of zero bytes, which the front writes as `zero N` data items from 16
- * bytes on (front/src/Emit.cpp): a whole zero array, runs of 15 and 16 bytes inside a global, runs at its
+ * bytes on (front/src/lowering/Emit.cpp): a whole zero array, runs of 15 and 16 bytes inside a global, runs at its
  * start and end, and runs next to a function address. Returns 0, or the number of the first failed check. */
 static int one(void) { return 1; }
 

@@ -3,8 +3,8 @@
 
 #include "Diagnostic.h"
 #include "Jumps.h"
-#include "HandleCalls.h"
-#include "HandleProgram.h"
+#include "handles/HandleCalls.h"
+#include "handles/HandleProgram.h"
 
 #include <llvm/ADT/MapVector.h>
 #include <llvm/ADT/PostOrderIterator.h>

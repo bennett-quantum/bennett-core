@@ -20,11 +20,11 @@
 // on every exit.
 
 #include "BaselineOptions.h"
-#include "Claims.h"
+#include "handles/Claims.h"
 #include "Diagnostic.h"
-#include "Primitives.h"
+#include "handles/Primitives.h"
 #include "UnitCheck.h"
-#include "UnitMark.h"
+#include "handles/UnitMark.h"
 
 #include <llvm/ADT/SmallString.h>
 #include <llvm/ADT/StringRef.h>

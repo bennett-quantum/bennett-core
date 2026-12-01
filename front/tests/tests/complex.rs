@@ -1,6 +1,6 @@
 //! The complex multiply and divide helpers (`__mulsc3`, `__divsc3`, `__muldc3`, `__divdc3`, `__mulxc3`,
 //! `__divxc3`): libgcc's sources (`rt/libgcc`, vendored unmodified), linked into the program by
-//! `bennett-front` when it calls them (`front/src/Complex.h`) and lowered with its floating point.
+//! `bennett-front` when it calls them (`front/src/lowering/Complex.h`) and lowered with its floating point.
 //!
 //! The reference is the host's default libgcc, exactly as in the C corpus. Raw NaN bits are measured
 //! separately by `rt/libgcc/exact`; these fast grouped checks normalize NaNs as the float contract permits.

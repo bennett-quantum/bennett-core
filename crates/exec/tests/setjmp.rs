@@ -312,7 +312,7 @@ fn branch_only_longjmp_control_stays_opaque_even_when_live_slots_hold_its_number
     }
 }
 
-/// The front's `sigsetjmp` and `siglongjmp` as they are lowered (`front/src/Jumps.cpp`), with a memory word for
+/// The front's `sigsetjmp` and `siglongjmp` as they are lowered (`front/src/lowering/Jumps.cpp`), with a memory word for
 /// the signal mask and `@tail` for musl's `__sigsetjmp_tail`: before its `setjmp` each visit writes the buffer's
 /// flag (here the run-time savemask, `i == 0`) and saves the mask at `buf + 72`; a jump restores the mask from
 /// its target when the target's flag says so. One call site is visited twice, for buffer 0 (mask 1, saved) then
