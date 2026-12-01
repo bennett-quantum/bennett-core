@@ -1,6 +1,6 @@
 // bennett-front: reads LLVM bitcode (or text IR) and writes a Bennett device program.
 //
-//   bennett-front input.bc -o output.bn --region-budget N --stack-bytes N [--taint-all] [--emit-llvm file.ll]
+//   bennett-front input.bc -o output.bn --stack-bytes N [--region-budget N] [--taint-all] [--emit-llvm file.ll]
 //                 [--float-runtime file.bc] [--complex-runtime file.bc]
 
 #include "Abi.h"
@@ -43,8 +43,10 @@ cl::OptionCategory category("bennett-front options");
 cl::opt<std::string> input(cl::Positional, cl::desc("<input bitcode or IR>"), cl::Required, cl::cat(category));
 cl::opt<std::string> output("o", cl::desc("Output device program (default: standard output)"), cl::init("-"),
                             cl::cat(category));
-cl::opt<uint64_t> regionBudget("region-budget", cl::desc("Step budget of each run of an applied function"),
-                               cl::Required, cl::cat(category));
+cl::opt<uint64_t> regionBudget("region-budget",
+                               cl::desc("Step budget of each run of a function the marker interface applies (needed "
+                                        "only by a program that calls a marker function)"),
+                               cl::cat(category));
 cl::opt<uint64_t> stackBytes("stack-bytes", cl::desc("Bytes of memory above the static data, for the stack"),
                              cl::Required, cl::cat(category));
 cl::opt<std::string> entryName("entry", cl::desc("Entry wrapped by automatic constructors/destructors"),
@@ -217,6 +219,9 @@ int main(int argc, char **argv) {
     if (control.count(&function)) {
       controlled.push_back(&function);
     }
+  }
+  if (!control.empty() && regionBudget.getNumOccurrences() == 0) {
+    bennett::fail("a program that calls a marker function (docs/MARKERS.md) needs --region-budget");
   }
   bennett::markEvaluations(*module, control);
   for (Function *function : controlled) {
