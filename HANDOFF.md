@@ -1,6 +1,10 @@
 # HANDOFF
 
-Updated on 2026-11-30 through `7c98c3b4`, after the run that settled the branches left when the maintainer stopped
+Updated on 2026-12-01 with the maintainer's decisions of that day and nothing else: the old layer is deleted
+first, then the repository is restructured in place ("Decisions in force", "Questions for the maintainer", "Next
+steps"). No code has changed since `7c98c3b4` and nothing is running.
+
+The state below is that of 2026-11-30 through `7c98c3b4`, after the run that settled the branches left when the maintainer stopped
 the run of 27 to 29 November at 13:41 UTC ("stop new work; land what is left"): two steps landed, the rest is
 archived. Nothing is running. The file of 2026-11-28 (through `6e608d2`) is kept whole in `docs/RECORDS.md`, part
 two, "The HANDOFF of 2026-11-28": its older decisions, the refusals and debts of the frozen layer and the landing and
@@ -103,8 +107,8 @@ through `bennett-cc`.
 everything the front decides by asking whether a value, store or statement depends on a qubit stay untouched beside
 the new path: no rule, refusal or fix there, and the known wrong results below keep their ignored witnesses. Why:
 that property is undecidable by value and not preserved by a C compiler by text, so each review found new cases
-(`docs/HANDLES.md`, section 1). The milestone's condition for deleting it is met; it goes in one commit after the
-replacements in "Next steps", on the advisor's order.
+(`docs/HANDLES.md`, section 1). The milestone's condition for deleting it is met, and the maintainer
+decided on 2026-12-01 that it is deleted first, before the restructure ("Next steps").
 
 Pipeline: C through `bennett-cc` (clang 18), then `bennett-front` (C++ over LLVM 18), which writes a device program
 (`crates/ir`), which the executor (`crates/exec`) runs: a simulator of the model below, with forward and reverse
@@ -174,15 +178,15 @@ The newest first. Decisions before 2026-11-25 stand as the 2026-11-28 file lists
 about code under a qubit (D1–D4 of 2026-11-19, several of 2026-11-17 and 2026-11-18) become history with the old
 layer's removal.
 
-**Taken by the advisor from 27 to 30 November: advisor's decisions, cheap to reverse, listed for the
-maintainer to confirm or reverse.**
+**Taken by the advisor from 27 to 30 November and confirmed by the maintainer on 2026-12-01,** except the order
+of the old layer's removal, which the maintainer overturned.
 
 - **2026-11-30, settling the stop's branches:** a branch with a finding open after its last fix round is archived,
   not patched further (`o19-port4` by the advisor's ruling); the test harnesses' limits landed without the
   tolerances, which they do not depend on. Reason: the stop allowed landing with review and checks, not new rounds.
 - **2026-11-29, coverage counts are not limits:** seeds, samples and repetitions in tests stay named parameters,
   exhaustive where the domain is small; a statistical test states its false-failure probability and derives its
-  counts from it. Awaiting the maintainer (question 10).
+  counts from it. Confirmed (question 10).
 - **2026-11-29, how bare limits are replaced:** refusals first, then fallbacks that change a count, then tests; one
   unit of emitter work is one cell visited or one gate emitted; copy planning compares a flat size summed over the
   call graph with at most `B` frames per input; the device's memory size is the maintainer's (question 9). Reason:
@@ -190,6 +194,8 @@ maintainer to confirm or reverse.**
 - **2026-11-29, the old layer's removal:** replacements first, then one commit on the advisor's order; every device
   form stays; the coherent class is restated in handle form, not shrunk; the removal also waits on the Collatz count
   and on every unported old test being ported or matched. Reason: nothing measured or tested may be lost by silence.
+  **Its order is overturned (2026-12-01):** the removal waits on nothing, and what it leaves behind is owed
+  ("Next steps", 4 and 5).
 - **2026-11-27 and 2026-11-28:** the cost rule (no row worse in Toffolis, scratch or peak qubits; more CNOTs or depth
   on a row that improves those is reported, not refused); the simulator's dropped amplitudes stated and counted in
   the step report; held bytes a proof premise of the block's placement, no new rule; the milestone's wording not
@@ -210,6 +216,13 @@ a block"); the C library steps landed with one tooling defect open, fixed since 
 
 **The maintainer's.**
 
+- **2026-12-01, the restructure.** The old layer is deleted first, landed as one unit and pinned beforehand under
+  `refs/archive/2026-12-01/old-layer`. Then `bennett-core` is restructured in place in a fixed sequence: the layout
+  (moves and build plumbing, no change of behaviour), then the documents; internal refactors follow as ordinary
+  steps. One page of workflow, continuous integration and a pinned toolchain come into the tree. What the removal
+  leaves behind is owed, not lost by silence: the 157 old tests of a property worth keeping, the Collatz count and
+  the comparison programs for the two shapes without a handle form ("Next steps").
+- **2026-12-01, the twelve questions:** answered, one left open ("Questions for the maintainer").
 - **2026-11-29, the stop:** no new work; land what is left with its review and the four checks; the old layer stays.
 - **2026-11-29, no bare numeric limits** (binding). Every fixed limit, threshold or cap in the tools is a definition
   with its reference or is derived in writing; a new bare limit is a review finding that stops a landing. The table
@@ -242,30 +255,33 @@ a block"); the C library steps landed with one tooling defect open, fixed since 
 
 ## Questions for the maintainer
 
-1. **The advisor's decisions above:** confirm or reverse each.
-2. **Rebuild the emitter's proofs to start on demand?** Proofs would start from a consumer that is reached, with one
-   scheduler, one copy ledger and an allowance per consumer. It would close the quadratic literal-indirect
-   summaries, calls behind false conditions, the discarded call's allowance refusal and guarded-write folding across
-   disjoint bytes. About 1,500 to 2,500 changed lines in 18 files. A prototype of the call-planning part: 1,132 of
-   1,133 proof-work counter rows improve, none worse; literal-indirect lookups at 1,024 sites fall from 525,824 to
-   1,024. It matters for SQLite in gates from that design's fifth step. The full text, with the bearing of SQLite's
-   route on the design: `docs/RECORDS.md`, part two, "Question 2 in full".
-3. **The second paper.** The proofs of the handle additions were rewritten and verified (width query, phase
-   rotation, named stops, bounds, a per-unit linker-name lemma for the declaration claim); publishing is yours.
-   Still open in it: whole-front admission (question 4).
+The twelve questions of 2026-11-30 with the maintainer's answers of 2026-12-01. The numbers stay because other
+sections cite them. Open: the second half of question 11.
+
+1. **The advisor's decisions above:** confirmed, apart from the order of the old layer's removal, which is
+   overturned ("Decisions in force").
+2. **Rebuild the emitter's proofs to start on demand?** Yes, as the emitter's first large step after the
+   restructure, planned together with untangling `crates/emit/src/apply`. Proofs would start from a consumer that
+   is reached, with one scheduler, one copy ledger and an allowance per consumer; about 1,500 to 2,500 changed lines
+   in 18 files. The full text, the prototype's measurements and the bearing of SQLite's route on the design:
+   `docs/RECORDS.md`, part two, "Question 2 in full".
+3. **The second paper** waits (question 4). The proofs of the handle additions were rewritten and verified (width
+   query, phase rotation, named stops, bounds, a per-unit linker-name lemma for the declaration claim).
 4. **Whole-front admission.** Claim 10 (no conforming unit is refused) is open: with `-fsanitize=unreachable` clang
    18 makes a conforming unit differ from the baseline. Claim 12 needs every addition to keep claims 1 to 11,
-   admission through linking and lowering included; a five-part proof plan exists. Should the paper wait for it?
-5. **Two device additions, not scheduled:** an instruction that drops bytes holding qubits by partial trace, and an
-   argument form of `apply` for bits at an address (both 2026-11-18). The layer that motivated them is to go: build
-   later, or withdraw?
-6. **`docs/NorthStar.md`** still states the inferred design in three places. Rewrite it for handles?
-7. **Strict mode at a faulting handle `apply`.** The register form stops the run in strict mode when it faults for
-   some input; the block form never stops, it records the fault count and weight (`docs/DESIGN.md`, "`apply` to a
-   block"). Should strict mode stop there too?
-8. **The coherent class during the removal.** The archived `o19-port4` restated the nine shapes in handle form, each
-   with its handle test, proved under the claims' premises with claim 12 open (question 12). Two forms have no handle
-   equal: a held byte (qubits in C memory after a store, row 5's form) and an inferred control. The archived
+   admission through linking and lowering included. The five-part proof plan is carried out after the restructure;
+   the paper is published after it.
+5. **Two device additions of 2026-11-18,** never built (an instruction that drops bytes holding qubits by partial
+   trace; an argument form of `apply` for bits at an address): withdrawn, to be reopened if another front end needs
+   them.
+6. **`docs/NorthStar.md`** stays as a dated historical document with a note at its top. A new short vision for the
+   handle design is drafted by the advisor and approved by the maintainer, in the documents stage.
+7. **Strict mode at a faulting handle `apply`:** strict mode stops there too, by default, as at the register form;
+   the options that turn it off stay. To build; `docs/HANDLES.md`, D10, allows a diagnostic stop that says it is
+   outside the meaning.
+8. **The coherent class during the removal:** the class is restated in handle form; the two forms without a handle
+   equal count as kept through explicit-apply programs; the 76 tests of the inference go with the layer. The two
+   forms are a held byte (qubits in C memory after a store, row 5's form) and an inferred control. The archived
    `o19-shapes` set each beside an explicit-apply program; both forms agree before the first measurement at `-O0`
    and `-O2`, by direct evaluation and with emitted gates. Its numbers, old form / handle form, steps = controller +
    applied, summed over the inputs (from an archived branch, not in the tree):
@@ -279,46 +295,59 @@ a block"); the C library steps landed with one tooling defect open, fixed since 
 
    The archived match of the old tests counted 322: 70 with a handle equal (57 full, 13 partial) and 252 without,
    of which 157 test a property worth keeping (class P), 76 test the inference itself (class I) and 19 were
-   downgraded from claimed equals. May the class lose the two shapes, and the 76 go with the layer?
-9. **The device's memory size** (B14, B15). The runtime's arena and the link's stack default to 1 MiB each, bare
-   numbers. The advisor recommends one required input, the device's memory size, with the arena being what is left
-   after static data and stack. Alternatives: two required inputs, or a cited default (Linux's 8 MiB stack).
-10. **Coverage counts outside the rule** (the advisor's decision above): confirm or reverse.
+   downgraded from claimed equals. The comparison programs and the 157 are owed ("Next steps").
+9. **The device's memory size** (B14, B15): one required input, the device's memory size, with the arena being what
+   is left after static data and stack, in place of the two bare 1 MiB defaults. To build.
+10. **Coverage counts outside the rule:** confirmed.
 11. **The Collatz cost and the width analysis.** In handle form Collatz counts 150,974 Toffolis and a peak of 62,193
     qubits at `-O0` (145,304 and 60,879 at `-O2`), against the old form's 20,252 and 15,327; correct at every
-    budget. The removal waits on it; the prototypes above close it. Separately, the saved-decision width analysis
-    costs more than the emission it would replace in most measured cases (5.7 to 6.4 times on an OR countdown, 23.5
-    at nine input qubits, up to 128 on Collatz at small remaining budgets; less only at long budgets), so its cap
-    (B6) and the work allowance (B8) cannot be replaced by "a proof spends at most the replaced emission" without
-    making rows worse. Keep a stated allowance for that one analysis (a definition you accept), emit both and keep
-    the cheaper (about twice the time), or charge per input against a bound on the saving (none written yet)?
-12. **A warning on a tested-only shape while claim 12 is open?** `docs/DESIGN.md` asks the front to warn on a shape of
-    the coherent class that is tested only, not proved. As the archived restatement was built, every row except
-    gates without a control list and the phase rotation rests on claim 12, which is open (question 4). Warn on those
-    rows while claim 12 is open, or check claim 12 first? The advisor recommends checking claim 12 first, with no
-    warning meanwhile.
+    budget. The removal no longer waits on it; the prototypes above close it, as the first step after the
+    restructure. **Open, left by the maintainer until that step is built and measured:** the saved-decision width
+    analysis costs more than the emission it would replace in most measured cases (5.7 to 6.4 times on an OR
+    countdown, 23.5 at nine input qubits, up to 128 on Collatz at small remaining budgets; less only at long
+    budgets), so its cap (B6) and the work allowance (B8) cannot be replaced by "a proof spends at most the replaced
+    emission" without making rows worse. Keep a stated allowance for that one analysis (a definition the maintainer
+    accepts), emit both and keep the cheaper (about twice the time), or charge per input against a bound on the
+    saving (none written yet)?
+12. **A warning on a tested-only shape while claim 12 is open:** one notice per compilation, saying that the
+    coherence guarantees rest on claim 12, which is not yet checked. It goes when claim 12 is checked (question 4),
+    which is the next proof work. To build.
 
 ## Next steps
 
-In order, when the maintainer resumes; the archived work is redone after the restructure of the work that the
-maintainer is deciding, from its archived branch and the fixes kept outside the tree; nothing here changes the old
-layer before its removal. Each branch's findings: `docs/RECORDS.md`, "The stop of 2026-11-29" and "The branches
-settled on 2026-11-30".
+In order, by the maintainer's decisions of 2026-12-01. Steps 1 to 3 are the restructure; from step 4 the order is
+the advisor's proposal, for the maintainer to confirm after step 3. Archived work is redone from its archived
+branch and the fixes kept outside the tree. Each branch's findings: `docs/RECORDS.md`, "The stop of 2026-11-29" and
+"The branches settled on 2026-11-30".
 
-1. **The limits:** the constants table with its scanner gaps closed (S1–S7); outside the emitter, M1, B13, B16, the
+1. **The old layer's removal,** landed as one unit with a review, the four checks and the heavy tier on its tip;
+   the layer is pinned under `refs/archive/2026-12-01/old-layer`. In order: `--region-budget` made optional;
+   ordinary C no longer taken through the classification, with every changed step count of the suites and corpora
+   reported; the declaration checks of the output, exit and out-of-memory primitives moved out of the layer's files;
+   a marker program refused by name and the layer's tests and inputs deleted; the layer's source and its hooks in
+   the shared code deleted (about 8,500 lines of `front/src`); `bennett.h` and `docs/MARKERS.md`, after the
+   sections the handle design also relies on have moved. This file then names the last commit that contains the
+   layer.
+2. **The layout:** moves and build plumbing only, no change of behaviour: the front's source by part, tests beside
+   what they test, one test-support crate, `experiments/` reduced to what the tests and the heavy tier read, one
+   documented entry point for the checks, continuous integration, a pinned toolchain.
+3. **The documents:** an overview, the model stated once, one index of decisions, a glossary, one page of workflow,
+   a new short vision (question 6), `docs/DESIGN.md` split by part, the records by date, this file reduced to the
+   current state.
+4. **Collatz:** saved decisions over the private block as a reviewed emitter step from the prototypes (question 11).
+5. **What the removal owes:** the two shapes' comparison programs; the restatement and ports of `o19-port4` with
+   tests that check what they claim; the 157 class-P ports (question 8).
+6. **Three decided changes:** strict mode at the handle `apply` (question 7), the device's memory size (question 9,
+   with the runtime's arena and stack), the notice (question 12).
+7. **The proof plan for claim 12,** then the second paper (questions 3, 4 and 12).
+8. **Proofs on demand** in the emitter (question 2).
+9. **The limits:** the constants table with its scanner gaps closed (S1–S7); outside the emitter, M1, B13, B16, the
    stand-in's `strtok_r` and the column bound (they passed review), then the memory allowance (B12) checked inside a
-   gate too, without refusing a program `main` runs; the test tolerances, none wider than its derivation.
-2. **SQLite in gates, step 1:** the audit's fixes with a proof-credit rule that keeps every call `main` compiles;
-   then the scaling rows (16, 64, 512) on the reviewed step, and the design note's later steps.
-3. **Collatz:** saved decisions over the private block as a reviewed emitter step from the prototypes (question 11).
-4. **Replacements, then the removal:** the restatement and ports of `o19-port4` with tests that check what they
-   claim, the 157 class-P ports, the two shapes and questions 8 and 12; then the removal commit on a branch of
-   its own (the old layer pinned first under `refs/archive/<date>/old-layer`; about 8,500 lines of `front/src`,
-   `bennett.h`, `docs/MARKERS.md` and 25 test files), reviewed, the four checks and the heavy tier on its tip; it
-   lands on the advisor's order only.
-5. **The emitter's caps** (B3 to B11) after question 11, no row worse than `main`; the runtime's arena and stack
-   after question 9.
-6. **Front and runtime debts** below, in their order.
+   gate too, without refusing a program `main` runs; the test tolerances, none wider than its derivation; the
+   emitter's caps (B3 to B11) after question 11, no row worse than `main`.
+10. **SQLite in gates, step 1:** the audit's fixes with a proof-credit rule that keeps every call `main` compiles;
+    then the scaling rows (16, 64, 512) on the reviewed step, and the design note's later steps.
+11. **Front and runtime debts** below, in their order.
 
 ## Debts
 
@@ -332,7 +361,7 @@ kept as calls, code under a qubit) are in the 2026-11-28 file in `docs/RECORDS.m
   bits. Saved decisions trace at most eight argument qubits and 2^20 attempts; the modular value proof enumerates at
   most eight exponent qubits; the call planner knows the block's bytes only in the entry block. These limits are
   bare and the rule forbids them (the maintainer's decision above); the replacements written for them were archived
-  (Next steps 2 and 5).
+  (Next steps 9 and 10).
 - Collatz in handle form takes the step machine, not saved decisions, since the emitter tries saved decisions only
   for an applied function without memory: 150,974 Toffolis against 20,252. Route: saved decisions over the
   private block, as the prototypes do (question 11).
@@ -360,7 +389,7 @@ kept as calls, code under a qubit) are in the 2026-11-28 file in `docs/RECORDS.m
 - A whole-register measurement or a register-form `apply` operand over 128 qubits is refused (route: slice
   measurement, or a copy into a narrower register). † `out_of_handles` is tested by the device only.
 - The simulator's live-qubit total is capped at 2^32 − 1 by its 32-bit counters, below what the device admits
-  (route: 64-bit counts, written on the archived `o19-limtools` and passed review there; Next steps 1).
+  (route: 64-bit counts, written on the archived `o19-limtools` and passed review there; Next steps 9).
 
 **Front (handle path) and driver.**
 - † The mark says where a function was compiled, not that nobody forged it in hand-written IR. † Refused by name: a
