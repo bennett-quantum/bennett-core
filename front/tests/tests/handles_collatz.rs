@@ -30,8 +30,8 @@ use bennett_emit::{
 use bennett_exec::{
     ApplyCompiler, ApplyInput, BlockOp, Device, Executor, GateBlock, GateOp, Options, Outcome, RunError, Snapshot, Wire,
 };
-use bennett_front_tests::{CLANG_FLAGS, CLANG_O2_FLAGS, STACK_BYTES, front, out_dir, root};
 use bennett_ir::{Fault, ValidModule};
+use bennett_testkit::{CLANG_FLAGS, CLANG_O2_FLAGS, STACK_BYTES, bennett_cc, front, out_dir, root};
 
 const LEVELS: [(&str, &[&str]); 2] = [("O0", CLANG_FLAGS), ("O2", CLANG_O2_FLAGS)];
 const INPUT_BITS: u64 = 8;
@@ -60,7 +60,7 @@ fn compile(level: &str, flags: &[&str]) -> ValidModule {
         let output = command.output().unwrap_or_else(|e| panic!("cannot run {command:?}: {e}"));
         assert!(output.status.success(), "{command:?}:\n{}", String::from_utf8_lossy(&output.stderr));
     };
-    run(Command::new(front().with_file_name("bennett-cc")).args(flags).arg("-o").arg(&bitcode).arg(source));
+    run(Command::new(bennett_cc()).args(flags).arg("-o").arg(&bitcode).arg(source));
     run(Command::new(front()).arg(&bitcode).arg("-o").arg(&device).arg(format!("--stack-bytes={STACK_BYTES}")));
     load(&device, &tag)
 }

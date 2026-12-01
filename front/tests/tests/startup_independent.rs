@@ -1,6 +1,6 @@
 //! Independent probes of constructor ordering and the post-optimiser startup decision.
 use bennett_exec::{Executor, Outcome};
-use bennett_front_tests::{
+use bennett_testkit::{
     CLANG_FLAGS, CLANG_O2_FLAGS, entry, lower, lower_text, native_build_with, options, out_dir, write_c,
 };
 use std::process::Command;
@@ -486,7 +486,7 @@ __attribute__((used, {retained} section(".fini_array.{section}"))) static fn pf 
                 .iter()
                 .enumerate()
                 .map(|(i, source)| {
-                    bennett_front_tests::bitcode(source, &format!("independent_tu_{ties}_{i}_{suffix}"), flags)
+                    bennett_testkit::bitcode(source, &format!("independent_tu_{ties}_{i}_{suffix}"), flags)
                 })
                 .collect();
             for reverse in [false, true] {

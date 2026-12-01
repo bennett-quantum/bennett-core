@@ -6,8 +6,8 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use bennett_exec::Outcome;
-use bennett_front_tests::{CLANG_FLAGS, CLANG_O2_FLAGS, c_dir, lower, native_build_with, run};
 use bennett_ir::ValidModule;
+use bennett_testkit::{CLANG_FLAGS, CLANG_O2_FLAGS, c_dir, lower, native_build_with, run};
 
 struct Probe {
     opt: &'static str,

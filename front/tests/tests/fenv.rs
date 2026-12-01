@@ -6,10 +6,8 @@
 //! ISO C's five exceptions are the guarantee; x86's denormal-operand flag, compared beside them, is outside it:
 //! best effort, its known gap (glibc's `fmal`) not compared.
 use bennett_exec::{Executor, Options, Outcome};
-use bennett_front_tests::{
-    CLANG_FLAGS, CLANG_O2_FLAGS, lower, lower_text, native_build_with, out_dir, root, run, write_c,
-};
 use bennett_ir::Fault;
+use bennett_testkit::{CLANG_FLAGS, CLANG_O2_FLAGS, lower, lower_text, native_build_with, out_dir, root, run, write_c};
 use std::path::Path;
 use std::process::Command;
 use std::sync::Once;

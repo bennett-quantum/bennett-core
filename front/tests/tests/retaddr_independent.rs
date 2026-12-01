@@ -1,6 +1,6 @@
 //! Independent native witnesses of DESIGN.md "Return addresses" across frames, jumps and inlining.
 use bennett_exec::{Executor, Options, Outcome};
-use bennett_front_tests::{CLANG_FLAGS, CLANG_O2_FLAGS, c_dir, entry, lower, native_build, options};
+use bennett_testkit::{CLANG_FLAGS, CLANG_O2_FLAGS, c_dir, entry, lower, native_build, options};
 use std::collections::BTreeMap;
 use std::process::Command;
 
@@ -57,7 +57,7 @@ fn recursion_indirection_jumps_inlining_and_stack_agree_with_native_and_reverse(
 #[test]
 #[ignore = "builds musl with three jobs and runs the same native witnesses through its startup and stdio"]
 fn musl_linked_return_addresses_match_the_same_native_program() {
-    use bennett_front_tests::{out_dir, root, write_c};
+    use bennett_testkit::{out_dir, root, write_c};
     let workspace = root().canonicalize().expect("workspace");
     let text = std::fs::read_to_string(c_dir().join("retaddr_independent.c")).expect("source");
     let source = write_c("retaddr_independent_musl", &format!("#define NATIVE\n{text}"));

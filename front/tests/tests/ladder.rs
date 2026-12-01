@@ -1,8 +1,8 @@
 //! NorthStar §8, C rungs 1–3. These exercise the available executor, in both
 //! modes; they do not turn two modes into two independent implementations.
 use bennett_exec::{Executor, Options, Outcome, Snapshot};
-use bennett_front_tests::{CLANG_FLAGS, CLANG_O2_FLAGS, entry, lower, root};
 use bennett_ir::ValidModule;
+use bennett_testkit::{CLANG_FLAGS, CLANG_O2_FLAGS, entry, lower, root};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Instant;

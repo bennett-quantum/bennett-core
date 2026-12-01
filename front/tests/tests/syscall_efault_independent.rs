@@ -26,8 +26,8 @@ use std::process::Command;
 use std::sync::{Mutex, Once, OnceLock};
 
 use bennett_exec::{Executor, Options, Outcome};
-use bennett_front_tests::{clang, out_dir, root};
 use bennett_ir::Fault;
+use bennett_testkit::{clang, out_dir, root};
 
 /// Step budget per run; each small syscall probe finishes in under 50,000 steps.
 const STEP_BUDGET: u64 = 10_000_000;

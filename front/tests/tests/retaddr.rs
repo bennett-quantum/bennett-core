@@ -6,10 +6,10 @@ use std::collections::BTreeMap;
 use std::process::Command;
 
 use bennett_exec::{Executor, Options, Outcome};
-use bennett_front_tests::{
+use bennett_ir::ValidModule;
+use bennett_testkit::{
     CLANG_FLAGS, CLANG_O2_FLAGS, RUN_BUDGET, c_dir, entry, lower, lower_text, native_build, options, run,
 };
-use bennett_ir::ValidModule;
 
 /// Level 1 natively reads the frame-pointer chain: without frame pointers the native program crashes or
 /// reads another word (measured on x86-64 with clang 18 at -O2), and a sibling call skips a frame. So the

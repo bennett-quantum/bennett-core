@@ -7,7 +7,7 @@
 //! budgets change no result), the same output at both levels, and the right output, with every seed.
 //! The stand-in claims agreement with the device only for the class of applied functions its header
 //! comment states; every applied function of these programs is in it. Its step counts are its own.
-use bennett_front_tests::{clang, out_dir, root};
+use bennett_testkit::{clang, handle_examples_dir as examples_dir, handles_dir, out_dir, root};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -22,14 +22,6 @@ const SEEDS: [u64; 3] = [1, 2, 3];
 /// How the stand-in ends a run at a failed check, a stop or a limit, and how `bq_faults_check` ends one.
 const STANDIN_FAULT_STATUS: i32 = 3;
 const BQ_FAULT_EXIT_STATUS: i32 = 4;
-
-fn handles_dir() -> PathBuf {
-    root().join("front/tests/handles")
-}
-
-fn examples_dir() -> PathBuf {
-    root().join("examples/handles")
-}
 
 fn checked(command: &mut Command) -> std::process::Output {
     let output = command.output().unwrap_or_else(|e| panic!("{command:?}: {e}"));

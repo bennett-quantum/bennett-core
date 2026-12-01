@@ -3,7 +3,7 @@ use std::path::Path;
 use std::process::Command;
 
 use bennett_exec::Outcome;
-use bennett_front_tests::{CLANG_FLAGS, CLANG_O2_FLAGS, c_dir, lower, native_build_with, out_dir, root, run};
+use bennett_testkit::{CLANG_FLAGS, CLANG_O2_FLAGS, c_dir, lower, native_build_with, out_dir, root, run};
 
 const INPUTS: &[u64] =
     &[0, 1, 7, 0x7fff_ffff_ffff_ffff, 0x8000_0000_0000_0000, u64::MAX, 0x0123_4567_89ab_cdef, 0xfedc_ba98_7654_3210];
@@ -77,7 +77,7 @@ fn over_aligned_varargs_copied_and_forwarded_match_native() {
 #[ignore = "needs the separately built musl bitcode library; run after rt/musl/build.py --jobs 3"]
 fn musl_linked_vararg_matrix_matches_native_stdout() {
     use bennett_exec::Executor;
-    use bennett_front_tests::{entry, options};
+    use bennett_testkit::{entry, options};
     let source = c_dir().join("front_vararg_independent.c");
     let expected = oracle(&source, "front.vararg.musl.native", CLANG_O2_FLAGS);
     for (isa, tag) in [("", "base"), ("-mavx2", "avx2"), ("-mavx512f", "avx512")] {
@@ -112,7 +112,7 @@ fn musl_linked_vararg_matrix_matches_native_stdout() {
 
 #[test]
 fn musttail_by_value_is_refused_by_name() {
-    use bennett_front_tests::{lower_text, write_c};
+    use bennett_testkit::{lower_text, write_c};
     let source = write_c(
         "front.musttail",
         "struct S { long x[8]; };\nextern long sink(struct S);\nlong f(struct S s) { __attribute__((musttail)) return sink(s); }\n",
@@ -125,7 +125,7 @@ fn musttail_by_value_is_refused_by_name() {
 #[ignore = "needs the separately built musl bitcode library; run after rt/musl/build.py --jobs 3"]
 fn musl_vprintf_after_aligned_arguments_matches_native_stdout() {
     use bennett_exec::Executor;
-    use bennett_front_tests::{entry, options};
+    use bennett_testkit::{entry, options};
     let source = c_dir().join("front_vararg_printf.c");
     let expected = oracle(&source, "front.printf.native", CLANG_O2_FLAGS);
     for (isa, tag) in [("", "base"), ("-mavx2", "avx2"), ("-mavx512f", "avx512")] {

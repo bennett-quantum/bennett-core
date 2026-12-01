@@ -6,7 +6,7 @@
 //! `format_corners` script (`experiments/lua-probe/README.md`). Whether the device should follow glibc
 //! here, as it does for a copied `sigjmp_buf`, is a question for the maintainer.
 use bennett_exec::{Executor, Options, Outcome};
-use bennett_front_tests::{native_build, out_dir, root, write_c};
+use bennett_testkit::{native_build, out_dir, root, write_c};
 use std::process::Command;
 
 /// A bound on the steps of one run, far above the program's.

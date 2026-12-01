@@ -11,8 +11,8 @@ use std::ops::Range;
 use std::process::Command;
 
 use bennett_exec::{Device as WireDevice, Executor, GateOp, Options, Outcome, RunError, Snapshot, Wire};
-use bennett_front_tests::{CLANG_FLAGS, CLANG_O2_FLAGS, entry, front, out_dir, write_c};
 use bennett_ir::{Fault, FixedGate, Gate, ValidModule};
+use bennett_testkit::{CLANG_FLAGS, CLANG_O2_FLAGS, bennett_cc, entry, front, out_dir, write_c};
 use device_reference::{Basis, Density, Device, Finish, RegisterValue};
 use num_complex::Complex64;
 
@@ -32,7 +32,7 @@ fn compile(name: &str, c: &str) -> Vec<(String, ValidModule)> {
             let bitcode = out_dir().join(format!("{label}.bc"));
             let device = out_dir().join(format!("{label}.bn"));
             for command in [
-                Command::new(front().with_file_name("bennett-cc")).args(flags).arg("-o").arg(&bitcode).arg(&source),
+                Command::new(bennett_cc()).args(flags).arg("-o").arg(&bitcode).arg(&source),
                 Command::new(front()).arg(&bitcode).arg("-o").arg(&device).args(["--stack-bytes=8192"]),
             ] {
                 let output = command.output().unwrap_or_else(|error| panic!("{command:?}: {error}"));

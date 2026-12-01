@@ -2,7 +2,7 @@
 
 use std::process::Command;
 
-use bennett_front_tests::{CLANG_FLAGS, CLANG_O2_FLAGS, STACK_BYTES, bitcode, c_dir, front, out_dir};
+use bennett_testkit::{CLANG_FLAGS, CLANG_O2_FLAGS, STACK_BYTES, bitcode, c_dir, front, out_dir};
 
 /// clang 18 writes a `byval` aligned past LLVM's limit (`invalid_byval_align.c`). With debug info, LLVM's
 /// bitcode reader verifies the module while upgrading it and stops with a fatal error, which aborted the front

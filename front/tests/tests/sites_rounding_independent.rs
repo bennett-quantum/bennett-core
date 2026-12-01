@@ -3,7 +3,7 @@
 #![cfg(all(target_arch = "x86_64", target_env = "gnu"))]
 
 use bennett_exec::Outcome;
-use bennett_front_tests::{CLANG_FLAGS, CLANG_O2_FLAGS, lower, native_build_with, out_dir, run, write_c};
+use bennett_testkit::{CLANG_FLAGS, CLANG_O2_FLAGS, lower, native_build_with, out_dir, run, write_c};
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::process::{Command, Stdio};

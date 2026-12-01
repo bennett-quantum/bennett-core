@@ -3,7 +3,7 @@
 //! cargo test -p bennett-front-tests --test sigjmp_copy copied_sigjmp_buffers -- --ignored --nocapture
 use std::process::Command;
 
-use bennett_front_tests::{front, root};
+use bennett_testkit::{front, root};
 
 #[test]
 #[ignore = "heavy: needs separately built bitcode and native musl; see rt/musl/README.md, copied jump buffers"]

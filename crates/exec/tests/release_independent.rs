@@ -4,6 +4,7 @@ mod common;
 
 use bennett_exec::{Options, Outcome, QuantumSnapshot};
 use bennett_ir::Fault;
+use bennett_testkit::reversible;
 use common::{assert_same_state, bounded, executor, load};
 use num_complex::Complex64 as C;
 
@@ -32,10 +33,6 @@ fn assert_density(actual: &[Vec<C>], expected: &[Vec<C>]) {
     }
 }
 
-fn reversible() -> Options {
-    Options { reversible: true, ..bounded() }
-}
-
 #[test]
 fn bell_and_ghz_releases_trace_distinct_registers_in_every_order() {
     // Releasing any nonempty proper subset of (|000> + i|111>)/sqrt(2) leaves a diagonal mixture.
@@ -54,7 +51,7 @@ fn bell_and_ghz_releases_trace_distinct_registers_in_every_order() {
                 let module = load(&format!(
                     "memory 512\nfunc @main() {{\nentry:\n{allocations}h %q0\ns %q0\n{entangle}{release}ret\n}}"
                 ));
-                let mut e = executor(&module, "main", &[], reversible());
+                let mut e = executor(&module, "main", &[], reversible(bounded()));
                 let entry = e.snapshot();
                 assert_eq!(e.run(), Outcome::Returned(None));
                 let mut expected = vec![vec![C::default(); 1 << keep.len()]; 1 << keep.len()];
@@ -78,7 +75,7 @@ fn partial_entanglement_preserves_complex_coherence_and_tiny_release_weights() {
         let module = load(&format!(
             "memory 256\nfunc @main() {{\nentry:\n%a = qalloc 1\n%e = qalloc 1\nh %a\ns %a\nry({theta}) %e ctrl %a\nqfree %e\nret\n}}"
         ));
-        let mut e = executor(&module, "main", &[], reversible());
+        let mut e = executor(&module, "main", &[], reversible(bounded()));
         assert_eq!(e.run(), Outcome::Returned(None));
         let coherence = (theta / 2.0).cos() / 2.0;
         let expected =
@@ -117,7 +114,7 @@ done:
  ret
 }}"
         ));
-        let mut e = executor(&module, "main", &[], reversible());
+        let mut e = executor(&module, "main", &[], reversible(bounded()));
         let mut predecessors = Vec::new();
         loop {
             predecessors.push(e.snapshot());
@@ -181,7 +178,7 @@ entry:
                 }
             }
         }
-        let mut e = executor(&module, "main", &[], reversible());
+        let mut e = executor(&module, "main", &[], reversible(bounded()));
         let entry = e.snapshot();
         assert_eq!(e.run(), Outcome::Returned(None));
         assert_density(&reduced(&e.snapshot().quantum, &[0, 1]), &expected);
@@ -212,7 +209,7 @@ entry:
  ret
 }}"
             ));
-            let mut e = executor(&module, "main", &[], reversible());
+            let mut e = executor(&module, "main", &[], reversible(bounded()));
             assert_eq!(e.run(), Outcome::Faulted(Fault::DanglingRegister), "{preparation}, {use_stale}");
         }
     }
@@ -254,7 +251,7 @@ entry:
  ret
 }",
     );
-    let mut e = executor(&module, "main", &[], reversible());
+    let mut e = executor(&module, "main", &[], reversible(bounded()));
     let entry = e.snapshot();
     assert_eq!(e.run(), Outcome::Returned(None));
     let snapshot = e.snapshot();

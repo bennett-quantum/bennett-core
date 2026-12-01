@@ -4,8 +4,8 @@
 //! `stack_overflow` later, its output a prefix of the native output; from the second on it is the native
 //! output and status.
 use bennett_exec::{Executor, Options, Outcome};
-use bennett_front_tests::{native_build, out_dir, root, write_c};
 use bennett_ir::{Fault, Module, ValidModule};
+use bennett_testkit::{native_build, out_dir, root, write_c};
 use std::process::Command;
 
 const SOURCE: &str = r#"#include <stdio.h>

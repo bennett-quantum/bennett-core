@@ -1,8 +1,8 @@
 //! Independent native and explicit-byte comparisons for zero-run emission.
 
 use bennett_exec::{Executor, Outcome};
-use bennett_front_tests::{CLANG_FLAGS, CLANG_O2_FLAGS, entry, lower_text, native_exit_status, options, write_c};
 use bennett_ir::{DataItem, ValidModule};
+use bennett_testkit::{CLANG_FLAGS, CLANG_O2_FLAGS, entry, lower_text, native_exit_status, options, write_c};
 
 fn compare_with_explicit_bytes(module: &ValidModule) {
     let mut reference = (**module).clone();

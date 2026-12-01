@@ -11,5 +11,8 @@ logos.workspace = true
 petgraph.workspace = true
 thiserror.workspace = true
 
+[dev-dependencies]
+bennett-testkit = { workspace = true, features = ["ir"] }
+
 [lints]
 workspace = true

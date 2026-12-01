@@ -1,6 +1,7 @@
 //! The reader, writer and validator on the examples and on deliberately broken programs.
 
-use bennett_ir::{DataItem, LoadError, NameKind, Problem, ReadErrorKind, load, read, validate, write};
+use bennett_ir::{DataItem, NameKind, Problem, ReadErrorKind, load, read, validate, write};
+use bennett_testkit::problems;
 
 #[test]
 fn examples_are_valid_and_survive_a_round_trip_through_the_writer() {
@@ -30,13 +31,6 @@ fn read_error(text: &str) -> (usize, usize, ReadErrorKind) {
     match read(text) {
         Ok(_) => panic!("expected a read error:\n{text}"),
         Err(error) => (error.line, error.column, error.kind),
-    }
-}
-
-fn problems(text: &str) -> Vec<Problem> {
-    match load(text) {
-        Err(LoadError::Invalid(errors)) => errors.0.into_iter().map(|e| e.problem).collect(),
-        other => panic!("expected validation errors, got {other:?}"),
     }
 }
 

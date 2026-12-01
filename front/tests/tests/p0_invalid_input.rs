@@ -2,7 +2,7 @@
 use std::process::{Command, Output};
 
 use bennett_exec::Outcome;
-use bennett_front_tests::{CLANG_FLAGS, bitcode, c_dir, front, out_dir, run};
+use bennett_testkit::{CLANG_FLAGS, bitcode, c_dir, front, out_dir, run};
 
 fn translate(name: &str, bytes: &[u8]) -> (Output, std::path::PathBuf) {
     let input = out_dir().join(format!("p0-admission-{name}.bc"));

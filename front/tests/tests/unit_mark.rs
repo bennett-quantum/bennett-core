@@ -7,8 +7,9 @@
 //! refused for a program that uses the interface. A program whose units all came from `bennett-cc` and were linked
 //! by hand still runs.
 use bennett_exec::{Executor, Outcome};
-use bennett_front_tests::{
-    CLANG_FLAGS, CLANG_O2_FLAGS, clang, entry, float_runtime, front, options, out_dir, root, write_c,
+use bennett_testkit::{
+    CLANG_FLAGS, CLANG_O2_FLAGS, bennett_cc as driver, clang, command_output as output, entry, float_runtime, front,
+    options, out_dir, root, stderr, write_c,
 };
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -19,18 +20,6 @@ const REFUSED: i32 = 2;
 const LEVELS: [(&str, &[&str]); 2] = [("O0", CLANG_FLAGS), ("O2", CLANG_O2_FLAGS)];
 /// What every refusal of an unmarked function says.
 const UNMARKED: &str = "lacks bennett-cc's mark";
-
-fn driver() -> PathBuf {
-    front().with_file_name("bennett-cc")
-}
-
-fn output(command: &mut Command) -> Output {
-    command.output().unwrap_or_else(|e| panic!("cannot run {command:?}: {e}"))
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
 
 fn succeeded(command: &mut Command) -> Output {
     let result = output(command);

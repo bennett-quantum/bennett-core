@@ -1,6 +1,6 @@
 //! Constructors run, or remain in linker arrays owned by C startup; none become inert data.
 use bennett_exec::{Executor, Outcome};
-use bennett_front_tests::{
+use bennett_testkit::{
     CLANG_FLAGS, CLANG_O2_FLAGS, assert_agrees_with_native, c_dir, entry, lower, lower_text, native_build,
     native_build_with, options, out_dir, write_c,
 };
@@ -75,7 +75,7 @@ int main(void) {
 "#,
     );
     let module = lower(&source, "startup_empty", CLANG_FLAGS, &[]);
-    assert_eq!(bennett_front_tests::run(&module, "main", &[], 0), Outcome::Returned(Some(0)));
+    assert_eq!(bennett_testkit::run(&module, "main", &[], 0), Outcome::Returned(Some(0)));
 }
 
 #[test]

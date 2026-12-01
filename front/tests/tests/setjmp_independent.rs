@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::process::Command;
 
 use bennett_exec::{Executor, Options, Outcome};
-use bennett_front_tests::{CLANG_FLAGS, CLANG_O2_FLAGS, c_dir, entry, lower, native_build, options};
+use bennett_testkit::{CLANG_FLAGS, CLANG_O2_FLAGS, c_dir, entry, lower, native_build, options};
 
 #[test]
 fn directed_jumps_agree_at_both_native_optimization_levels_and_un_run() {

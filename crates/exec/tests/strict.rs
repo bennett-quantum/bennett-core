@@ -8,14 +8,11 @@ mod common;
 
 use bennett_exec::{Options, Outcome, RunError};
 use bennett_ir::Fault;
+use bennett_testkit::reversible;
 use common::{assert_same_state, bounded, load};
 
 fn machine() -> Options {
     Options { machine_meaning: true, reversible: true, ..bounded() }
-}
-
-fn strict() -> Options {
-    Options { reversible: true, ..bounded() }
 }
 
 /// An `apply` whose callee faults (`examples/fault.bn`: `@triangle(n)` runs out of its budget for n > 3):
@@ -31,8 +28,10 @@ fn a_region_fault_is_a_fault_code_on_the_machine() {
         assert_eq!(outcome, expected, "n = {n}");
         assert_same_state(&e.snapshot(), &a.snapshot(), &format!("n = {n}"));
         assert_eq!(e.stats().region_faults, u64::from(n > 3));
-        let stopped =
-            matches!(common::run(&module, "main", &[n], strict()).0, Outcome::Stopped(RunError::RegionFault { .. }));
+        let stopped = matches!(
+            common::run(&module, "main", &[n], reversible(bounded())).0,
+            Outcome::Stopped(RunError::RegionFault { .. })
+        );
         assert_eq!(stopped, n > 3, "n = {n}");
         // `out | fault << 8`: the budget's code where it faulted.
         let Outcome::Returned(Some(packed)) = outcome else { panic!("n = {n}: {outcome:?}") };

@@ -2,7 +2,7 @@
 use std::process::Command;
 
 use bennett_exec::Outcome;
-use bennett_front_tests::{CLANG_FLAGS, CLANG_O2_FLAGS, bitcode, c_dir, lower, lower_text, native_build_with, run};
+use bennett_testkit::{CLANG_FLAGS, CLANG_O2_FLAGS, bitcode, c_dir, lower, lower_text, native_build_with, run};
 
 const ABI_INPUTS: &[u64] = &[0, 1, 127, 128, 255, 256, 0x0123_4567_89ab_cdef, u64::MAX];
 const FP_INPUTS: &[u64] = &[
@@ -80,7 +80,7 @@ fn no_builtin_strings_preserve_a_programs_own_definition() {
 #[ignore = "needs the separately built musl library; run after rt/musl/build.py --jobs 3"]
 fn allocation_attributes_preserve_distinct_live_objects_with_musl() {
     use bennett_exec::Executor;
-    use bennett_front_tests::{entry, front, options, out_dir, root};
+    use bennett_testkit::{entry, front, options, out_dir, root};
     let source = c_dir().join("attribute_allocator.c");
     for level in ["-O0", "-O2"] {
         let tag = format!("attrs.allocator.{level}");

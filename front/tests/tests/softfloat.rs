@@ -26,7 +26,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use bennett_front_tests::{c_dir, clang, float_runtime, out_dir, root};
+use bennett_testkit::{c_dir, clang, float_runtime, out_dir, root};
 
 /// The vendored release.
 fn softfloat() -> PathBuf {

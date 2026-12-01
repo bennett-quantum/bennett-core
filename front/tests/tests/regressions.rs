@@ -4,10 +4,10 @@
 use std::process::Command;
 
 use bennett_exec::Outcome;
-use bennett_front_tests::{
+use bennett_ir::ValidModule;
+use bennett_testkit::{
     CLANG_FLAGS, CLANG_O2_FLAGS, assert_agrees_with_native, c_dir, lower, lower_text, native_build, run, write_c,
 };
-use bennett_ir::ValidModule;
 
 fn program(name: &str, clang_flags: &[&str]) -> ValidModule {
     let tag = format!("{name}{}", if clang_flags == CLANG_FLAGS { "" } else { ".o2" });

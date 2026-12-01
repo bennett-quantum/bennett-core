@@ -14,8 +14,8 @@ use std::process::Command;
 use std::sync::Once;
 
 use bennett_exec::{Executor, Options, Outcome};
-use bennett_front_tests::{CLANG_FLAGS, CLANG_O2_FLAGS, lower_text, native_build_with, out_dir, root, write_c};
 use bennett_ir::Fault;
+use bennett_testkit::{CLANG_FLAGS, CLANG_O2_FLAGS, lower_text, native_build_with, out_dir, root, write_c};
 
 /// Step budget per run; each independent test program takes well under 10^7 steps.
 const STEP_BUDGET: u64 = 500_000_000;

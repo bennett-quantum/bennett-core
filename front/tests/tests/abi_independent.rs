@@ -4,10 +4,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use bennett_exec::Outcome;
-use bennett_front_tests::{
+use bennett_ir::ValidModule;
+use bennett_testkit::{
     CLANG_FLAGS, CLANG_O2_FLAGS, STACK_BYTES, bitcode, c_dir, native_build_with, out_dir, root, run,
 };
-use bennett_ir::ValidModule;
 
 const INPUTS: &[u64] =
     &[0, 1, 7, 0x7fff_ffff_ffff_ffff, 0x8000_0000_0000_0000, u64::MAX, 0x0123_4567_89ab_cdef, 0xfedc_ba98_7654_3210];
@@ -123,7 +123,7 @@ fn exact_llvm_field_widths_padding_arrays_and_poison_match_native() {
 #[ignore = "needs the separately built musl bitcode library; run after rt/musl/build.py"]
 fn musl_linked_aggregate_matrix_preserves_all_printed_words() {
     use bennett_exec::Executor;
-    use bennett_front_tests::{entry, options};
+    use bennett_testkit::{entry, options};
     let source = c_dir().join("abi_independent.c");
     let levels = [(CLANG_FLAGS, "o0"), (CLANG_O2_FLAGS, "o2")];
     for (callee_flags, callee_tag) in levels {
@@ -169,7 +169,7 @@ fn musl_linked_aggregate_matrix_preserves_all_printed_words() {
 #[test]
 #[ignore = "ABI-D1: packed 129-bit C bitfields are refused after LLVM merges their copy into i136"]
 fn packed_129_bit_c_return_agrees_with_native() {
-    use bennett_front_tests::lower;
+    use bennett_testkit::lower;
     let source = c_dir().join("abi_packed129.c");
     for (flags, level) in [(CLANG_FLAGS, "-O0"), (CLANG_O2_FLAGS, "-O2")] {
         let tag = format!("abi.packed129.{level}");

@@ -2,11 +2,11 @@
 //! Compare actual primitive calls from pass-free and driver-produced bitcode. Counting only direct
 //! calls would miss pointer calls, and inlining or unrolling can change the number of sites in the IR.
 
-use bennett_front_tests::{c_dir, clang, front, out_dir, root};
+use bennett_testkit::{bennett_cc, c_dir, clang, command_output as output, out_dir, root};
 use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 const LEVELS: [&str; 6] = ["-O0", "-O1", "-O2", "-O3", "-Os", "-Oz"];
 const PRIMITIVES: [&str; 11] = [
@@ -25,18 +25,10 @@ const PRIMITIVES: [&str; 11] = [
 
 const STOPS: [&str; 3] = ["__bennett_exit", "__bennett_out_of_memory", "__bennett_bad_argument"];
 
-fn output(command: &mut Command) -> Output {
-    command.output().unwrap_or_else(|error| panic!("{command:?}: {error}"))
-}
-
 fn checked(command: &mut Command) -> String {
     let result = output(command);
     assert!(result.status.success(), "{command:?}: {}\n{}", result.status, String::from_utf8_lossy(&result.stderr));
     String::from_utf8(result.stdout).expect("tool output is UTF-8")
-}
-
-fn driver() -> Command {
-    Command::new(front().with_file_name("bennett-cc"))
 }
 
 fn write(path: &Path, text: &str) {
@@ -287,7 +279,7 @@ fn check_conforming(dir: &Path, level: &str, seeds: usize) {
             ];
             let flags: Vec<_> = std::iter::once(level).chain(options[seed % options.len()].iter().copied()).collect();
             pass_free(&source, &flags, &baseline);
-            checked(driver().args(&flags).arg("-o").arg(&result).arg(&source));
+            checked(Command::new(bennett_cc()).args(&flags).arg("-o").arg(&result).arg(&source));
             if matches!(shape, Shape::Direct | Shape::StaticHelper | Shape::InlineHelper | Shape::Restrict) {
                 let counts = direct_calls(&baseline);
                 assert_eq!(counts, [2, 2, 1, 2, 1, 1, 1, 1, 1, 1, 1], "{level} {entry}: pass-free direct calls");
@@ -372,7 +364,7 @@ fn check_refused(dir: &Path, level: &str, seeds: usize) {
             let text = format!("#include \"bq.h\"\n{text}");
             write(&source, &text);
             write(&bitcode, "earlier output");
-            let result = output(driver().arg(level).args(flag).arg("-o").arg(&bitcode).arg(&source));
+            let result = output(Command::new(bennett_cc()).arg(level).args(flag).arg("-o").arg(&bitcode).arg(&source));
             let diagnostic = String::from_utf8_lossy(&result.stderr);
             assert_eq!(result.status.code(), Some(status), "{level}: expected {expected}\n{text}\n{diagnostic}");
             assert!(diagnostic.contains(&expected), "{level}: expected {expected}\n{text}\n{diagnostic}");
@@ -437,7 +429,7 @@ fn const_pointers_to_the_stops_are_accepted() {
             let mut expected = [0; PRIMITIVES.len()];
             expected[PRIMITIVES.len() - STOPS.len() + index] = 1;
             assert_eq!(direct_calls(&baseline), expected, "{level} {name}: Clang folded the pointer");
-            let result = output(driver().arg(level).arg("-o").arg(&bitcode).arg(&source));
+            let result = output(Command::new(bennett_cc()).arg(level).arg("-o").arg(&bitcode).arg(&source));
             if result.status.success() {
                 assert_eq!(direct_calls(&bitcode), expected, "{level} {name}: kept the call");
             } else {

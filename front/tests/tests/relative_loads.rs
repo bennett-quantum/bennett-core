@@ -4,7 +4,7 @@
 //! table, so at `-O2` every program that reads a fault name has one; before the lowering `bennett-front` stopped at it
 //! ("not handled yet: the intrinsic @llvm.load.relative.i64").
 use bennett_exec::{Executor, Outcome};
-use bennett_front_tests::{CLANG_FLAGS, CLANG_O2_FLAGS, entry, front, lower, options, out_dir, run, write_c};
+use bennett_testkit::{CLANG_FLAGS, CLANG_O2_FLAGS, bennett_cc, entry, front, lower, options, out_dir, run, write_c};
 use std::process::Command;
 
 /// The names `bq_fault_name` gives the codes 0 to 25 (`front/include/bq.h`).
@@ -54,13 +54,8 @@ fn a_table_of_string_pointers_is_read_at_every_level() {
     for (level, flags) in [("O0", CLANG_FLAGS), ("O2", CLANG_O2_FLAGS)] {
         let name = format!("relative_loads.{level}");
         let unit = out_dir().join(format!("{name}.ll"));
-        let compiled = Command::new(front().with_file_name("bennett-cc"))
-            .args(flags)
-            .arg("-o")
-            .arg(&unit)
-            .arg(&source)
-            .output()
-            .expect("bennett-cc");
+        let compiled =
+            Command::new(bennett_cc()).args(flags).arg("-o").arg(&unit).arg(&source).output().expect("bennett-cc");
         assert!(compiled.status.success(), "{name}: {}", String::from_utf8_lossy(&compiled.stderr));
         let text = std::fs::read_to_string(&unit).expect("unit");
         if level == "O2" {

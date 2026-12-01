@@ -3,7 +3,7 @@
 use std::process::Command;
 
 use bennett_exec::Outcome;
-use bennett_front_tests::{CLANG_FLAGS, CLANG_O2_FLAGS, c_dir, lower, native_build_with, run};
+use bennett_testkit::{CLANG_FLAGS, CLANG_O2_FLAGS, c_dir, lower, native_build_with, run};
 
 fn compare(name: &str, extra: &[&str]) {
     let source = c_dir().join(format!("{name}.c"));
@@ -76,7 +76,7 @@ fn extended_integer_width_sweep() {
 
 #[test]
 fn correlated_fmal_and_integer_conversion_corners_match_native_runtime() {
-    use bennett_front_tests::{float_runtime, out_dir};
+    use bennett_testkit::{float_runtime, out_dir};
     let dir = out_dir().join("float-independent-runtime");
     std::fs::create_dir_all(&dir).expect("create native runtime directory");
     let clang = std::env::var_os("CLANG").unwrap_or_else(|| "clang".into());

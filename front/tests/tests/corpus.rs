@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use bennett_exec::Outcome;
-use bennett_front_tests::{CLANG_FLAGS, c_dir, corpus_names, lower, native_results, run};
 use bennett_ir::{Fault, ValidModule};
+use bennett_testkit::{CLANG_FLAGS, c_dir, corpus_names, lower, native_results, run};
 
 /// Every 8-bit input.
 const INPUTS: u64 = 256;

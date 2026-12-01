@@ -3,10 +3,10 @@
 //! natively and on the device, from unoptimised and from optimised clang output.
 
 use bennett_exec::Outcome;
-use bennett_front_tests::{
+use bennett_ir::Fault;
+use bennett_testkit::{
     CLANG_FLAGS, CLANG_O2_FLAGS, assert_agrees_with_native, c_dir, exit_status, lower, run, write_c,
 };
-use bennett_ir::Fault;
 
 #[test]
 fn variadic_functions_read_their_arguments_where_a_native_call_puts_them() {

@@ -1,0 +1,19 @@
+[package]
+name = "bennett-testkit"
+version = "0.1.0"
+description = "Shared test support for the Bennett toolchain"
+edition.workspace = true
+publish.workspace = true
+
+[features]
+ir = ["dep:bennett-ir"]
+exec = ["dep:bennett-exec"]
+front = ["ir", "exec", "dep:num-complex"]
+
+[dependencies]
+bennett-ir = { workspace = true, optional = true }
+bennett-exec = { workspace = true, optional = true }
+num-complex = { workspace = true, optional = true }
+
+[lints]
+workspace = true

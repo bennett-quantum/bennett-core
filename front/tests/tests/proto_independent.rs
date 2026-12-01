@@ -2,7 +2,7 @@
 use std::process::Command;
 
 use bennett_exec::Outcome;
-use bennett_front_tests::{CLANG_FLAGS, CLANG_O2_FLAGS, c_dir, lower, native_build_with, run};
+use bennett_testkit::{CLANG_FLAGS, CLANG_O2_FLAGS, c_dir, lower, native_build_with, run};
 
 const INPUTS: &[u64] =
     &[0, 1, 7, 0x7fff_ffff_ffff_ffff, 0x8000_0000_0000_0000, u64::MAX, 0x0123_4567_89ab_cdef, 0xfedc_ba98_7654_3210];

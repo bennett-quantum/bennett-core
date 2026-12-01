@@ -1,6 +1,6 @@
 //! Observe the bitcode that bennett-cc actually uses for the declaration check.
 //! See the baseline rules in docs/DESIGN.md, "The declaration check".
-use bennett_front_tests::{clang, front, out_dir};
+use bennett_testkit::{bennett_cc, clang, out_dir};
 use std::collections::BTreeMap;
 use std::env;
 use std::ffi::OsString;
@@ -89,7 +89,7 @@ impl Fixture {
             }
         }
         let compiled = self.dir.join("unit.ll");
-        let command = std::path::absolute(front().with_file_name("bennett-cc")).expect("find bennett-cc");
+        let command = std::path::absolute(bennett_cc()).expect("find bennett-cc");
         let result = Command::new(command)
             .env_clear()
             .env("PATH", &self.path)

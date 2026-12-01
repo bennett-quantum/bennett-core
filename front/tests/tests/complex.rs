@@ -10,7 +10,7 @@
 use std::process::Command;
 
 use bennett_exec::Outcome;
-use bennett_front_tests::{
+use bennett_testkit::{
     CLANG_FLAGS, CLANG_O2_FLAGS, bitcode, c_dir, lower, lower_text, native_build_with, run, write_c,
 };
 
@@ -129,7 +129,7 @@ fn the_complex_runtime_is_replaceable_at_link_time() {
 
 /// Runs a script of `rt/libgcc/exact` and returns its standard output, failing with all of its output.
 fn libgcc_script(script: &str, args: &[&str]) -> String {
-    let path = bennett_front_tests::root().join("rt/libgcc/exact").join(script);
+    let path = bennett_testkit::root().join("rt/libgcc/exact").join(script);
     let output = Command::new("python3")
         .arg("-I")
         .arg(&path)
@@ -157,7 +157,7 @@ fn the_nan_payload_rule_allows_exactly_another_nans_payload() {
 /// (instructions, relocations and constants identical; `rt/libgcc/VENDOR.md`).
 #[test]
 fn the_native_reference_archive_is_the_vendored_libgcc_source() {
-    let out = bennett_front_tests::out_dir().join("libgcc-archive");
+    let out = bennett_testkit::out_dir().join("libgcc-archive");
     let report = libgcc_script("archive.py", &["--out", out.to_str().expect("the output path is UTF-8")]);
     assert_eq!(report.matches("identical to the vendored source").count(), 6, "{report}");
 }
@@ -168,7 +168,7 @@ fn the_native_reference_archive_is_the_vendored_libgcc_source() {
 /// in IR operand order it is the device bit for bit (`rt/libgcc/exact/diagnose.py`). Native only.
 #[test]
 fn the_archive_nan_choices_are_operand_orders_of_the_production_ir() {
-    let out = bennett_front_tests::out_dir().join("libgcc-commute");
+    let out = bennett_testkit::out_dir().join("libgcc-commute");
     let report =
         libgcc_script("commute.py", &["--random", "262144", "--out", out.to_str().expect("the output path is UTF-8")]);
     let differing: Vec<u64> = report
@@ -236,7 +236,7 @@ fn is_nan_bits(hex: &str) -> bool {
 #[test]
 fn raw_bits_agree_with_libgcc_at_the_scaling_boundaries() {
     use bennett_exec::Executor;
-    use bennett_front_tests::{entry, options};
+    use bennett_testkit::{entry, options};
     let source = c_dir().join("complex_boundaries.c");
     let executable = native_build_with(&source, "complex_boundaries", &["-DNATIVE", "-ffp-contract=off"], &[]);
     let output = Command::new(&executable).output().unwrap_or_else(|e| panic!("cannot run {executable:?}: {e}"));

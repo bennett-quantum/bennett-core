@@ -5,7 +5,7 @@
 //! `$BENNETT_FRONT`; `clang` on the path or at `$CLANG`.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 use std::sync::Once;
 
 use bennett_exec::{Executor, Options, Outcome, Snapshot, Stats};
@@ -25,7 +25,7 @@ pub const MAX_CONFIGURATIONS: usize = 1 << 12;
 
 /// The workspace root.
 pub fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("workspace root").to_path_buf()
 }
 
 /// Where test programs are written.
@@ -46,6 +46,40 @@ pub fn front() -> PathBuf {
     std::env::var_os("BENNETT_FRONT").map_or_else(|| root().join("target/front/bennett-front"), PathBuf::from)
 }
 
+/// The `bennett-cc` next to the front binary under test.
+pub fn bennett_cc() -> PathBuf {
+    front().with_file_name("bennett-cc")
+}
+
+/// The C fixtures for the handle interface tests.
+pub fn handles_dir() -> PathBuf {
+    root().join("front/tests/handles")
+}
+
+/// The C examples for the handle interface.
+pub fn handle_examples_dir() -> PathBuf {
+    root().join("examples/handles")
+}
+
+/// Builds the musl bitcode archive once per integration test executable.
+pub fn musl_built() {
+    static BUILD: Once = Once::new();
+    BUILD.call_once(|| {
+        let build = Command::new("python3").arg(root().join("rt/musl/build.py")).output().expect("musl build");
+        assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    });
+}
+
+/// Runs a tool, retaining the status and both output streams for the caller to check.
+pub fn command_output(command: &mut Command) -> Output {
+    command.output().unwrap_or_else(|e| panic!("cannot run {command:?}: {e}"))
+}
+
+/// Decodes a tool's stderr for assertions on its diagnostics.
+pub fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
 /// The default floating-point runtime, `float-runtime.bc` next to `bennett-front`.
 pub fn float_runtime() -> PathBuf {
     front().with_file_name("float-runtime.bc")
@@ -56,7 +90,7 @@ pub fn clang() -> PathBuf {
     static CHECK: Once = Once::new();
     let clang = std::env::var_os("CLANG").map_or_else(|| PathBuf::from("clang"), PathBuf::from);
     CHECK.call_once(|| {
-        let major = include_str!("../../llvm-major.txt").trim();
+        let major = include_str!("../../../front/llvm-major.txt").trim();
         for tool in [&clang, &front()] {
             let version = run_tool(Command::new(tool).arg("--version")).unwrap_or_else(|e| panic!("{e}"));
             assert!(
@@ -73,8 +107,8 @@ fn run_tool(command: &mut Command) -> Result<String, String> {
 }
 
 fn tool_output(command: &mut Command) -> Result<(String, String), String> {
-    let output = command.output().unwrap_or_else(|e| panic!("cannot run {command:?}: {e}"));
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let output = command_output(command);
+    let stderr = stderr(&output);
     if output.status.success() {
         Ok((String::from_utf8_lossy(&output.stdout).into_owned(), stderr))
     } else {

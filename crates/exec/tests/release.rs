@@ -9,15 +9,12 @@ mod common;
 
 use bennett_exec::{Options, Outcome, RegisterState};
 use bennett_ir::{Fault, Width};
+use bennett_testkit::reversible;
 use common::{assert_same_state, bounded, executor, load};
 use num_complex::Complex64 as C;
 
 fn machine() -> Options {
     Options { machine_meaning: true, reversible: true, ..bounded() }
-}
-
-fn strict() -> Options {
-    Options { reversible: true, ..bounded() }
 }
 
 /// `%q` = (|00> + |11>)/sqrt 2 released: the run goes on with a new register in a new column, the pair kept
@@ -38,7 +35,7 @@ entry:
     ret 7
 }",
     );
-    for options in [strict(), machine()] {
+    for options in [reversible(bounded()), machine()] {
         let mut e = executor(&module, "main", &[], options);
         let entry = e.snapshot();
         assert_eq!(e.run(), Outcome::Returned(Some(7)));
@@ -83,7 +80,7 @@ entry:
     ret 1
 }",
     );
-    let (outcome, e) = common::run(&module, "main", &[], strict());
+    let (outcome, e) = common::run(&module, "main", &[], reversible(bounded()));
     assert_eq!(outcome, Outcome::Returned(Some(1)));
     let stats = e.stats();
     assert_eq!((stats.nonzero_releases, stats.leftover_qubits), (1, 1));
@@ -117,7 +114,7 @@ entry:
     ret
 }",
     );
-    for options in [machine(), strict()] {
+    for options in [machine(), reversible(bounded())] {
         assert_eq!(common::run(&module, "stale", &[], options).0, Outcome::Faulted(Fault::DanglingRegister));
         let (outcome, e) = common::run(&module, "clean", &[], options);
         assert_eq!(outcome, Outcome::Returned(None));

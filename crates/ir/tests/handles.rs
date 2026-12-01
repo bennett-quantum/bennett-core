@@ -2,9 +2,8 @@
 //! `i64` handle wherever a gate, a control or `qfree` names a register, and run-time positions `%r[%i]`,
 //! beside the literal forms, which read as before.
 
-use bennett_ir::{
-    Expected, Inst, LoadError, Operand, Place, Problem, Qubit, Qubits, Slot, Type, Width, load, read, write,
-};
+use bennett_ir::{Expected, Inst, Operand, Place, Problem, Qubit, Qubits, Slot, Type, Width, load, read, write};
+use bennett_testkit::problems;
 
 const TEXT: &str = "memory 64
 func @main(i64 %w, i64 %i, i32 %narrow) {
@@ -52,13 +51,6 @@ fn the_handle_forms_read_write_and_keep_the_literal_forms() {
     assert_eq!(read(&written), Ok(module));
     let loaded = load(TEXT).expect("valid");
     assert_eq!(loaded.slot_type(loaded.function_named("main").expect("main"), h), Type::Int(Width::WORD));
-}
-
-fn problems(text: &str) -> Vec<Problem> {
-    match load(text) {
-        Err(LoadError::Invalid(errors)) => errors.0.into_iter().map(|error| error.problem).collect(),
-        other => panic!("expected validation errors, got {other:?}"),
-    }
 }
 
 #[test]

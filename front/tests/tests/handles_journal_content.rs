@@ -17,8 +17,8 @@ use bennett_exec::{
     ApplyClassification, ClassifiedPosition, Executor, JournalMeasurement, Options, Outcome, Snapshot, Undo, WordClass,
     WordRole, classify, classify_with_chains, classify_with_recompute,
 };
-use bennett_front_tests::{CLANG_FLAGS, STACK_BYTES, front, native_build, options, out_dir, root};
 use bennett_ir::ValidModule;
+use bennett_testkit::{CLANG_FLAGS, STACK_BYTES, bennett_cc, front, native_build, options, out_dir, root};
 
 /// The lookups of `lookups.c`, each applied to all 256 values of x.
 const LOOKUPS: [&str; 4] = ["jc_binary_search", "jc_hash_lookup", "jc_btree_lookup", "jc_write_lookup"];
@@ -50,11 +50,7 @@ fn lookups_module() -> &'static ValidModule {
             let output = command.output().unwrap_or_else(|e| panic!("cannot run {command:?}: {e}"));
             assert!(output.status.success(), "{command:?}:\n{}", String::from_utf8_lossy(&output.stderr));
         };
-        run(Command::new(front().with_file_name("bennett-cc"))
-            .args(CLANG_FLAGS)
-            .arg("-o")
-            .arg(&bitcode)
-            .arg(lookups_source()));
+        run(Command::new(bennett_cc()).args(CLANG_FLAGS).arg("-o").arg(&bitcode).arg(lookups_source()));
         run(Command::new(front()).arg(&bitcode).arg("-o").arg(&device).arg(format!("--stack-bytes={STACK_BYTES}")));
         let text = std::fs::read_to_string(&device).unwrap_or_else(|e| panic!("cannot read {device:?}: {e}"));
         bennett_ir::load(&text).unwrap_or_else(|e| panic!("invalid device program: {e}"))

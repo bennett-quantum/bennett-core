@@ -5,10 +5,12 @@
 //! the calls under test passed through a `volatile` object, so that it is a run-time value at both levels. All four
 //! give the case's one expected outcome: a result, or the first failing check's fault, in the order of section 5.
 use bennett_exec::{Executor, Outcome};
-use bennett_front_tests::{CLANG_FLAGS, CLANG_O2_FLAGS, entry, front, options, out_dir, write_c};
 use bennett_ir::Fault;
+use bennett_testkit::{
+    CLANG_FLAGS, CLANG_O2_FLAGS, bennett_cc, command_output as output, entry, front, options, out_dir, stderr, write_c,
+};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 const LEVELS: [(&str, &[&str]); 2] = [("O0", CLANG_FLAGS), ("O2", CLANG_O2_FLAGS)];
 
@@ -358,19 +360,10 @@ fn program(form: &str, cases: &[(&'static str, String, Expect)]) -> String {
     text + "  }\n  return -1;\n}\n"
 }
 
-fn output(command: &mut Command) -> Output {
-    command.output().unwrap_or_else(|e| panic!("cannot run {command:?}: {e}"))
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
 /// `bennett-cc` then `bennett-front`: the device program's text.
 fn lower(source: &Path, name: &str, flags: &[&str]) -> String {
     let bitcode = out_dir().join(format!("{name}.cc.bc"));
-    let compiled =
-        output(Command::new(front().with_file_name("bennett-cc")).args(flags).arg("-o").arg(&bitcode).arg(source));
+    let compiled = output(Command::new(bennett_cc()).args(flags).arg("-o").arg(&bitcode).arg(source));
     assert!(compiled.status.success(), "{name}: {}", stderr(&compiled));
     let device: PathBuf = out_dir().join(format!("{name}.bn"));
     let lowered = output(Command::new(front()).arg(&bitcode).arg("-o").arg(&device).args(["--stack-bytes=65536"]));

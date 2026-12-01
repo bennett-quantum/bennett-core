@@ -10,14 +10,13 @@
 //! measured as in `handles_device.rs`: a measuring build gives each budget name its own unbounded value, the step
 //! report gives the most steps each `apply` used, and the result build gives each name that count.
 use bennett_exec::{Executor, Options, Outcome, Snapshot, Stats};
-use bennett_front_tests::{CLANG_FLAGS, CLANG_O2_FLAGS, native_build, out_dir, root};
 use bennett_ir::ValidModule;
+use bennett_testkit::{CLANG_FLAGS, CLANG_O2_FLAGS, musl_built, native_build, out_dir, root};
 use num_complex::Complex64;
 use std::collections::BTreeMap;
 use std::f64::consts::FRAC_1_SQRT_2;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Once;
 
 const LEVELS: [(&str, &[&str]); 2] = [("O0", CLANG_FLAGS), ("O2", CLANG_O2_FLAGS)];
 const SEEDS: [u64; 3] = [1, 2, 3];
@@ -35,14 +34,6 @@ const EXIT_FAULT: u64 = 13;
 
 fn programs() -> PathBuf {
     root().join("front/tests/handles/applied")
-}
-
-fn musl_built() {
-    static BUILD: Once = Once::new();
-    BUILD.call_once(|| {
-        let build = Command::new("python3").arg(root().join("rt/musl/build.py")).output().expect("musl build");
-        assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
-    });
 }
 
 /// The program `file` linked with musl at `flags`, with the extra clang options `defines` and the run arguments

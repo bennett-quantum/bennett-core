@@ -1,7 +1,7 @@
 //! The device calls of ordinary C: console output and the end of the run.
 use bennett_exec::{Executor, Outcome};
-use bennett_front_tests::{CLANG_FLAGS, c_dir, entry, lower, lower_text, options, write_c};
 use bennett_ir::Fault;
+use bennett_testkit::{CLANG_FLAGS, c_dir, entry, lower, lower_text, options, write_c};
 
 #[test]
 fn c_console_bytes_are_preserved() {
@@ -33,7 +33,7 @@ fn console_declarations_are_checked_before_optimisation() {
 
 #[test]
 fn console_attributes_cannot_hide_effects() {
-    let path = bennett_front_tests::out_dir().join("console_pure.ll");
+    let path = bennett_testkit::out_dir().join("console_pure.ll");
     std::fs::write(&path, "declare void @__bennett_effect(i8) memory(none)\ndefine i32 @main() {\n call void @__bennett_effect(i8 1)\n ret i32 0\n}\n").expect("write IR");
     let error = lower_text(&path, "console_pure", CLANG_FLAGS, &[]).expect_err("must refuse");
     assert!(error.contains("attributes that let LLVM remove or move its calls"), "{error}");

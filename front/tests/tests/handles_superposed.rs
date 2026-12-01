@@ -8,11 +8,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use bennett_exec::{Executor, Outcome, Snapshot};
-use bennett_front_tests::{
-    CLANG_FLAGS, CLANG_O2_FLAGS, STACK_BYTES, c_dir, corpus_names, entry, front, native_build_with, native_results,
-    options, out_dir, root, run_with_stats,
-};
 use bennett_ir::{Fault, Inst, ValidModule};
+use bennett_testkit::{
+    CLANG_FLAGS, CLANG_O2_FLAGS, STACK_BYTES, bennett_cc, c_dir, corpus_names, entry, front, handles_dir,
+    native_build_with, native_results, options, out_dir, run_with_stats,
+};
 use num_complex::Complex64;
 
 const LEVELS: [(&str, &[&str]); 2] = [("O0", CLANG_FLAGS), ("O2", CLANG_O2_FLAGS)];
@@ -20,10 +20,6 @@ const TOLERANCE: f64 = 1e-12;
 const CORPUS_INPUTS: u64 = 256;
 const CORPUS_KEYS: [u64; 2] = [0, 5];
 const CORPUS_SEEDS: u64 = 4;
-
-fn handles_dir() -> PathBuf {
-    root().join("front/tests/handles")
-}
 
 fn checked_output(command: &mut Command) -> String {
     let output = command.output().unwrap_or_else(|e| panic!("cannot run {command:?}: {e}"));
@@ -40,12 +36,7 @@ fn compile_handle(source: &Path, name: &str, extra_flags: &[&str]) -> Vec<(&'sta
             let bitcode = out_dir().join(format!("{tag}.bc"));
             let device = out_dir().join(format!("{tag}.bn"));
             checked_output(
-                Command::new(front().with_file_name("bennett-cc"))
-                    .args(flags)
-                    .args(extra_flags)
-                    .arg("-o")
-                    .arg(&bitcode)
-                    .arg(source),
+                Command::new(bennett_cc()).args(flags).args(extra_flags).arg("-o").arg(&bitcode).arg(source),
             );
             checked_output(
                 Command::new(front()).arg(&bitcode).arg("-o").arg(&device).arg(format!("--stack-bytes={STACK_BYTES}")),

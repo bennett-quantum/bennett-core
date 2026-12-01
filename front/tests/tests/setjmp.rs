@@ -6,10 +6,10 @@ use std::collections::BTreeMap;
 use std::process::Command;
 
 use bennett_exec::{Executor, Options, Outcome};
-use bennett_front_tests::{
+use bennett_ir::ValidModule;
+use bennett_testkit::{
     CLANG_FLAGS, CLANG_O2_FLAGS, RUN_BUDGET, c_dir, entry, lower, lower_text, native_build, options, run, write_c,
 };
-use bennett_ir::ValidModule;
 
 /// `(function, input) -> result` from the native build.
 fn native() -> BTreeMap<(String, u64), i32> {

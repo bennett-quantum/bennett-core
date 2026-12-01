@@ -2,14 +2,8 @@
 //! integers"): `qN` and `qalloc N` from 1 to 2^32 - 1, qubit indices below N; a whole-register `measure` and
 //! the operands of `apply` are integers, so a register wider than 128 qubits is refused there by name.
 
-use bennett_ir::{LoadError, Problem, ReadErrorKind, load, read, write};
-
-fn problems(text: &str) -> Vec<Problem> {
-    match load(text) {
-        Err(LoadError::Invalid(errors)) => errors.0.into_iter().map(|error| error.problem).collect(),
-        other => panic!("expected validation errors, got {other:?}"),
-    }
-}
+use bennett_ir::{Problem, ReadErrorKind, load, read, write};
+use bennett_testkit::problems;
 
 #[test]
 fn wide_registers_read_write_and_validate_at_each_width() {

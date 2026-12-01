@@ -19,12 +19,15 @@ use bennett_emit::{
     seeded_bits,
 };
 use bennett_exec::{BlockOp, Executor, Options, Outcome, SimulatedDevice, Snapshot};
-use bennett_front_tests::{CLANG_FLAGS, CLANG_O2_FLAGS, clang, front, out_dir, root, write_c};
 use bennett_ir::{Inst, Operand};
+use bennett_testkit::{
+    CLANG_FLAGS, CLANG_O2_FLAGS, bennett_cc, clang, front, handle_examples_dir as examples, musl_built, out_dir, root,
+    write_c,
+};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
-use std::sync::{Once, OnceLock};
+use std::sync::OnceLock;
 
 const LEVELS: [(&str, &[&str]); 2] = [("O0", CLANG_FLAGS), ("O2", CLANG_O2_FLAGS)];
 const SEEDS: [u64; 3] = [1, 2, 3];
@@ -39,18 +42,6 @@ const TOLERANCE: f64 = 1e-6;
 /// configurations by its 4 values per attempt: at most 256 in the first attempt, 4^(k-1) 256 in attempt k
 /// (measured: 4,096 in the third). This allows five attempts; the seeds below need at most three.
 const MAX_CONFIGURATIONS: usize = 1 << 16;
-
-fn examples() -> PathBuf {
-    root().join("examples/handles")
-}
-
-fn musl_built() {
-    static BUILD: Once = Once::new();
-    BUILD.call_once(|| {
-        let build = Command::new("python3").arg(root().join("rt/musl/build.py")).output().expect("musl build");
-        assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
-    });
-}
 
 /// `source` linked with musl at `flags` with the budget definitions `budgets`: the device program.
 fn link(source: &Path, name: &str, flags: &[&str], budgets: &[(&str, String)]) -> bennett_ir::ValidModule {
@@ -592,7 +583,7 @@ int main(void) {
                 let residue = format!("-DINITIAL={initial}");
                 let bitcode = out_dir().join(format!("{label}.bc"));
                 let program = out_dir().join(format!("{label}.bn"));
-                let compiled = Command::new(front.with_file_name("bennett-cc"))
+                let compiled = Command::new(bennett_cc())
                     .args(base_flags)
                     .args([inlining, residue])
                     .arg("-I")

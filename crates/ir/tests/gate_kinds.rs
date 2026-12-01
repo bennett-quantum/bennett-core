@@ -2,7 +2,8 @@
 //! `rotate(CODE, ANGLE)` read, write and validate; the code is an `i64` value or constant, the angle an `i64`
 //! value or an integer constant holding its binary64 bits, the qubits as any gate's.
 
-use bennett_ir::{Controls, GateKind, Inst, LoadError, Operand, Place, Problem, Qubit, Slot, load, read, write};
+use bennett_ir::{Controls, GateKind, Inst, Operand, Place, Problem, Qubit, Slot, load, read, write};
+use bennett_testkit::problems;
 
 const TEXT: &str = "memory 64
 func @main(i64 %k, i64 %a, i64 %h, i64 %i) {
@@ -15,13 +16,6 @@ entry:
     ret
 }
 ";
-
-fn problems(text: &str) -> Vec<Problem> {
-    match load(text) {
-        Err(LoadError::Invalid(errors)) => errors.0.into_iter().map(|error| error.problem).collect(),
-        other => panic!("expected validation errors, got {other:?}"),
-    }
-}
 
 #[test]
 fn the_run_time_kinds_read_write_and_validate() {

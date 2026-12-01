@@ -5,8 +5,11 @@
 //! in bitcode that did not come from `bennett-cc`. Every refusal of a C program is checked at `-O0` and at `-O2`,
 //! and the facts about clang 18 the check rests on are pinned here, so that a clang that behaves otherwise fails.
 use bennett_exec::{Executor, Outcome};
-use bennett_front_tests::{CLANG_FLAGS, CLANG_O2_FLAGS, clang, entry, front, options, out_dir, root, write_c};
 use bennett_ir::Fault;
+use bennett_testkit::{
+    CLANG_FLAGS, CLANG_O2_FLAGS, bennett_cc as driver, clang, command_output as output, entry, front, options, out_dir,
+    root, stderr, write_c,
+};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -28,18 +31,6 @@ fn include() -> PathBuf {
 /// A C unit that includes `bq.h`, as a program in the handle interface does.
 fn write_unit(name: &str, text: &str) -> PathBuf {
     write_c(name, &format!("#include \"bq.h\"\n{text}"))
-}
-
-fn driver() -> PathBuf {
-    front().with_file_name("bennett-cc")
-}
-
-fn output(command: &mut Command) -> Output {
-    command.output().unwrap_or_else(|e| panic!("cannot run {command:?}: {e}"))
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
 fn read(path: &Path) -> String {

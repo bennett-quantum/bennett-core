@@ -31,9 +31,8 @@ mod bits;
 mod count;
 
 use std::f64::consts::TAU;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
-use std::sync::Once;
 
 use bennett_emit::{
     ApplyMode, BlockApplyInput, CompiledApply, Construction, CountingAlongside, Counts, LowerControls,
@@ -43,8 +42,8 @@ use bennett_exec::{
     ApplyCompiler, ApplyInput, BlockOp, Executor, GateBlock, GateOp, Options, Outcome, RunError, SimulatedDevice,
     Snapshot, Wire,
 };
-use bennett_front_tests::{CLANG_FLAGS, CLANG_O2_FLAGS, out_dir, root};
 use bennett_ir::{Inst, Operand, ValidModule};
+use bennett_testkit::{CLANG_FLAGS, CLANG_O2_FLAGS, handle_examples_dir as examples, musl_built, out_dir, root};
 use num_complex::Complex64;
 
 /// The exponent register's width in `shor.c`.
@@ -124,18 +123,6 @@ const TABLE: [Case; 2] = [
         hand_runs: &[(5_138, 20_685, 9_240, 37), (10_276, 41_370, 18_480, 37)],
     },
 ];
-
-fn examples() -> PathBuf {
-    root().join("examples/handles")
-}
-
-fn musl_built() {
-    static BUILD: Once = Once::new();
-    BUILD.call_once(|| {
-        let build = Command::new("python3").arg(root().join("rt/musl/build.py")).output().expect("musl build");
-        assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
-    });
-}
 
 /// `source` linked with musl at `flags`, `modexp`'s budget `budget`: the device program.
 fn link(source: &Path, name: &str, flags: &[&str], budget: &str) -> ValidModule {

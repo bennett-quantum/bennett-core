@@ -2,7 +2,8 @@
 //! apply target, and `apply F budget B, fault R, image(P, S), fields(Q, M), ctrl list(C, N)` takes every
 //! operand as an `i64` value or constant.
 
-use bennett_ir::{BlockApply, Inst, LoadError, Operand, Problem, load, read, write};
+use bennett_ir::{BlockApply, Inst, Operand, Problem, load, read, write};
+use bennett_testkit::problems;
 
 const TEXT: &str = "memory 256
 applied func @f(i64 %b) {
@@ -18,13 +19,6 @@ entry:
     ret
 }
 ";
-
-fn problems(text: &str) -> Vec<Problem> {
-    match load(text) {
-        Err(LoadError::Invalid(errors)) => errors.0.into_iter().map(|error| error.problem).collect(),
-        other => panic!("expected validation errors, got {other:?}"),
-    }
-}
 
 #[test]
 fn an_apply_to_a_block_reads_writes_and_validates() {

@@ -1,8 +1,8 @@
 //! The device function the C runtime's allocator calls when its arena cannot hold a request: it ends the run
 //! with the named fault `out_of_memory`, keeping the console output written before it.
 use bennett_exec::{Executor, Outcome};
-use bennett_front_tests::{CLANG_FLAGS, CLANG_O2_FLAGS, entry, lower, lower_text, options, out_dir, write_c};
 use bennett_ir::Fault;
+use bennett_testkit::{CLANG_FLAGS, CLANG_O2_FLAGS, entry, lower, lower_text, options, out_dir, write_c};
 
 const DECLARATIONS: &str = "_Noreturn void __bennett_out_of_memory(void);\nvoid __bennett_effect(char);\n";
 

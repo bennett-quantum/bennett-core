@@ -9,7 +9,7 @@ use std::fmt::Write;
 use std::process::Command;
 
 use bennett_exec::Outcome;
-use bennett_front_tests::{lower, native_build_with, out_dir, run, write_c};
+use bennett_testkit::{lower, native_build_with, out_dir, run, write_c};
 
 /// Exponent words (sign clear) and significands: zero, subnormals, normals, infinity, NaNs, then the
 /// pseudo-denormals, unnormals, unnormal zeros, pseudo-infinity and pseudo-NaNs.

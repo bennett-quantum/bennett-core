@@ -16,12 +16,11 @@
 //! query gives that ID (truth for all 16). Just before the final measurement of the ID register its distribution is
 //! the native stand-in's within 10^-6, and the line printed is the stand-in's. Both levels print the same.
 use bennett_exec::{Executor, Options, Outcome, Snapshot};
-use bennett_front_tests::{CLANG_FLAGS, clang, out_dir, root};
 use bennett_ir::{Inst, Operand};
+use bennett_testkit::{CLANG_FLAGS, clang, handles_dir, musl_built, out_dir, root};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Once;
 
 /// clang's default `-O2`, vectorisers on, with the tests' debug and name options.
 const VECTORISED_O2: &[&str] = &["-O2", "-gline-tables-only", "-fno-discard-value-names"];
@@ -55,14 +54,6 @@ struct Query {
     includes: Vec<PathBuf>,
     options: Vec<String>,
     matching: Vec<u64>,
-}
-
-fn musl_built() {
-    static BUILD: Once = Once::new();
-    BUILD.call_once(|| {
-        let build = Command::new("python3").arg(root().join("rt/musl/build.py")).output().expect("musl build");
-        assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
-    });
 }
 
 /// The query's units linked with musl at `flags`, the budget `query` set to `budget`: the device program.
@@ -340,10 +331,6 @@ fn grover_over(query: &Query) -> Vec<(&'static str, u64)> {
         assert_eq!((&a.outcome, &a.console), (&b.outcome, &b.console), "{} seed {seed}: -O0 and -O2", query.label);
     }
     LEVELS.iter().zip(&levels).map(|((level, _), (_, most))| (*level, *most)).collect()
-}
-
-fn handles_dir() -> PathBuf {
-    root().join("front/tests/handles")
 }
 
 /// The default witness: the checks on a query of SQLite's shape without SQLite (ID 11 matches).

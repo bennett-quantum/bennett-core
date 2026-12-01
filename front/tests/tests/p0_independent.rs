@@ -6,7 +6,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use bennett_exec::Outcome;
-use bennett_front_tests::{
+use bennett_testkit::{
     CLANG_FLAGS, CLANG_O2_FLAGS, c_dir, clang, float_runtime, lower, native_build_with, out_dir, run, write_c,
 };
 

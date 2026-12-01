@@ -3,10 +3,10 @@
 //! actual path through blocks and callees. All measurements have definite outcomes, so the native
 //! stand-in and the device can be compared directly.
 use bennett_exec::{Executor, Outcome};
-use bennett_front_tests::{clang, entry, front, options, out_dir, root, write_c};
 use bennett_ir::{BoundPrimitive, Controls, Fault, GateKind, Inst, Operand, Place, Terminator, ValidModule};
+use bennett_testkit::{bennett_cc, clang, command_output as output, entry, front, options, out_dir, root, write_c};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 use std::sync::OnceLock;
 
 const LEVELS: [&str; 5] = ["-O0", "-O1", "-O2", "-O3", "-Os"];
@@ -115,10 +115,6 @@ fn trace(module: &ValidModule, input: u64, seed: u64) -> (Vec<Call<'_>>, Outcome
     }
 }
 
-fn output(command: &mut Command) -> Output {
-    command.output().unwrap_or_else(|error| panic!("{command:?}: {error}"))
-}
-
 fn checked(command: &mut Command) {
     let result = output(command);
     assert!(result.status.success(), "{command:?}: {}", String::from_utf8_lossy(&result.stderr));
@@ -161,7 +157,7 @@ fn check(name: &str, body: &str, cases: &[Case<'_>], seeds: std::ops::Range<u64>
         let llvm = dir.join(format!("{stem}.ll"));
         let device = dir.join(format!("{stem}.bn"));
         let native = dir.join(format!("{stem}.native"));
-        let mut cc = Command::new(front().with_file_name("bennett-cc"));
+        let mut cc = Command::new(bennett_cc());
         cc.args([level, "-gline-tables-only"]);
         if level == "-O0" {
             cc.args(["-Xclang", "-disable-O0-optnone"]);

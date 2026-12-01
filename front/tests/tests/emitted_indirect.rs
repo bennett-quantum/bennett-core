@@ -2,8 +2,8 @@
 
 use bennett_emit::{ApplyInput, ApplyMode, Argument, Construction, CountingDevice, compile_apply_with};
 use bennett_exec::{Device, Executor, Outcome};
-use bennett_front_tests::{CLANG_FLAGS, entry, lower_text, options, write_c};
 use bennett_ir::Inst;
+use bennett_testkit::{CLANG_FLAGS, entry, lower_text, options, write_c};
 
 const PREDICATE: &str = r#"
 __attribute__((noinline)) static int high_bits(unsigned char x) {

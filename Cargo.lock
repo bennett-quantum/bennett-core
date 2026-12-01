@@ -105,6 +105,7 @@ version = "0.1.0"
 dependencies = [
  "bennett-emit",
  "bennett-ir",
+ "bennett-testkit",
  "nalgebra",
  "num-complex",
  "rand",
@@ -119,6 +120,7 @@ dependencies = [
  "bennett-emit",
  "bennett-exec",
  "bennett-ir",
+ "bennett-testkit",
  "num-complex",
  "rand",
  "rand_chacha",
@@ -128,10 +130,20 @@ dependencies = [
 name = "bennett-ir"
 version = "0.1.0"
 dependencies = [
+ "bennett-testkit",
  "fixedbitset",
  "logos",
  "petgraph",
  "thiserror",
+]
+
+[[package]]
+name = "bennett-testkit"
+version = "0.1.0"
+dependencies = [
+ "bennett-exec",
+ "bennett-ir",
+ "num-complex",
 ]
 
 [[package]]

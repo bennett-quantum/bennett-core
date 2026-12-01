@@ -8,10 +8,10 @@ use std::path::Path;
 use std::process::Command;
 
 use bennett_exec::Outcome;
-use bennett_front_tests::{
+use bennett_ir::ValidModule;
+use bennett_testkit::{
     CLANG_FLAGS, CLANG_O2_FLAGS, bitcode, c_dir, lower, lower_text, native_build_with, native_exit_status, run, write_c,
 };
-use bennett_ir::ValidModule;
 
 /// clang without `-fmath-errno`: `__builtin_sqrt` and the like are then LLVM intrinsics, not calls of the
 /// C library.
@@ -291,5 +291,5 @@ fn a_constant_address_into_a_global_of_floats_is_rewritten() {
 
 #[test]
 fn fmin_and_fmax_give_the_zero_native_code_gives() {
-    bennett_front_tests::assert_agrees_with_native("float_minmax_zeros", 0);
+    bennett_testkit::assert_agrees_with_native("float_minmax_zeros", 0);
 }

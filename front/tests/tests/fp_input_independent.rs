@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
 use bennett_exec::Outcome;
-use bennett_front_tests::{CLANG_FLAGS, bitcode, front, out_dir, run, write_c};
+use bennett_testkit::{CLANG_FLAGS, bitcode, front, out_dir, run, write_c};
 
 const SENTINEL: &[u8] = b"an earlier output must survive an invalid input\n";
 

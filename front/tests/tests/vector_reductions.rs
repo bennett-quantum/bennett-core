@@ -5,7 +5,7 @@
 //! so do `fmaximum` and `fminimum` from LLVM IR, with NaNs and signed zeros. A floating-point runtime's reductions
 //! are expanded too: an integer one gives the native result, a floating-point one is refused by name.
 use bennett_exec::Outcome;
-use bennett_front_tests::{CLANG_FLAGS, c_dir, clang, lower, lower_text, native_build, out_dir, run};
+use bennett_testkit::{CLANG_FLAGS, c_dir, clang, lower, lower_text, native_build, out_dir, run};
 use std::process::Command;
 
 /// clang's default `-O2`, with its vectorisers, and the tests' debug and name options.
