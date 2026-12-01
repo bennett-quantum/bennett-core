@@ -1,13 +1,13 @@
 //! `__builtin_return_address` (`front/tests/c/retaddr.c`): each `ra_*` function on 32 inputs against the same
-//! file compiled natively, from unoptimised and optimised clang output and with `--taint-all`; whole runs
-//! un-run back to their start; a return address under qubit control (`docs/DESIGN.md`, "Return addresses").
+//! file compiled natively, from unoptimised and optimised clang output; whole runs un-run back to their start
+//! (`docs/DESIGN.md`, "Return addresses").
 
 use std::collections::BTreeMap;
 use std::process::Command;
 
 use bennett_exec::{Executor, Options, Outcome};
 use bennett_front_tests::{
-    CLANG_FLAGS, CLANG_O2_FLAGS, RUN_BUDGET, c_dir, entry, lower, lower_text, native_build, options, run, write_c,
+    CLANG_FLAGS, CLANG_O2_FLAGS, RUN_BUDGET, c_dir, entry, lower, lower_text, native_build, options, run,
 };
 use bennett_ir::ValidModule;
 
@@ -45,8 +45,7 @@ fn every_return_address_agrees_with_the_native_build() {
     let names: std::collections::BTreeSet<&String> = expected.keys().map(|(name, _)| name).collect();
     assert_eq!(names.len(), 8, "every function is printed natively: {names:?}");
     let source = c_dir().join("retaddr.c");
-    let builds: [(&[&str], &[&str], &str); 3] =
-        [(CLANG_FLAGS, &[], ""), (CLANG_O2_FLAGS, &[], ".o2"), (CLANG_FLAGS, &["--taint-all"], ".taint-all")];
+    let builds: [(&[&str], &[&str], &str); 2] = [(CLANG_FLAGS, &[], ""), (CLANG_O2_FLAGS, &[], ".o2")];
     for (clang_flags, front_flags, suffix) in builds {
         let module = lower(&source, &format!("retaddr{suffix}"), clang_flags, front_flags);
         for ((name, x), value) in &expected {
@@ -82,31 +81,5 @@ fn every_function_un_runs_to_the_start() {
             assert_eq!(executor.reverse().expect("reverses"), steps, "@{name}({x})");
             assert_eq!(executor.snapshot().classical, start.classical, "@{name}({x})");
         }
-    }
-}
-
-/// A function that reads its return address is called under qubit control: it runs coherently, and every
-/// branch sees the same non-null address.
-#[test]
-fn a_return_address_under_qubit_control() {
-    let source = write_c(
-        "retaddr_controlled",
-        "#include \"bennett.h\"\n__attribute__((noinline)) unsigned char f(unsigned char x) {\n  \
-         void *r = __builtin_return_address(0);\n  return (unsigned char)(x + (r != 0));\n}\n\
-         int main(void) {\n  unsigned char x = 0, y = 0;\n  bennett_h(bennett_bit(&x, 0));\n  y ^= f(x);\n  \
-         return (int)(bennett_measure(&x) * 16 + bennett_measure(&y));\n}\n",
-    );
-    for flags in [CLANG_FLAGS, CLANG_O2_FLAGS] {
-        let text = lower_text(&source, "retaddr_controlled", flags, &[]).expect("lowers");
-        assert!(text.contains(" = retaddr 0") && text.contains("apply @"), "{flags:?}: runs coherently\n{text}");
-        let module = lower(&source, "retaddr_controlled", flags, &[]);
-        let mut seen = std::collections::BTreeSet::new();
-        for seed in 0..16 {
-            match run(&module, "main", &[], seed) {
-                Outcome::Returned(Some(value)) => seen.insert(value),
-                other => panic!("{flags:?} seed {seed}: {other:?}"),
-            };
-        }
-        assert_eq!(seen, [1, 18].into(), "{flags:?}: y = x + 1 on both branches");
     }
 }

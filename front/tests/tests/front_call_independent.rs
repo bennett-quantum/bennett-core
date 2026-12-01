@@ -1,5 +1,5 @@
 //! Independent executed native oracles for by-value calls and over-aligned variadics.
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use bennett_exec::Outcome;
@@ -40,9 +40,7 @@ fn compare(source: &str, shapes: usize, modes: usize, isa: &[&str], tag: &str) {
         flags.extend_from_slice(isa);
         assert_eq!(expected, oracle(&source, &format!("{tag}.native_avx2"), &flags));
     }
-    for (flags, extra, suffix) in
-        [(CLANG_FLAGS, &[][..], "o0"), (CLANG_O2_FLAGS, &[][..], "o2"), (CLANG_FLAGS, &["--taint-all"][..], "taint")]
-    {
+    for (flags, extra, suffix) in [(CLANG_FLAGS, &[][..], "o0"), (CLANG_O2_FLAGS, &[][..], "o2")] {
         let mut flags = flags.to_vec();
         flags.extend_from_slice(isa);
         let mut extra = extra.to_vec();
@@ -113,38 +111,6 @@ fn musl_linked_vararg_matrix_matches_native_stdout() {
 }
 
 #[test]
-fn by_value_calls_under_qubit_control_match_native_where_accepted() {
-    use bennett_front_tests::{MAX_CONFIGURATIONS, branches};
-    let source = c_dir().join("front_call_controlled.c");
-    for shape in 0..4 {
-        let define = format!("-DSHAPE={shape}");
-        let expected: Vec<u64> = oracle(&source, &format!("front.control.{shape}.native"), &[&define])
-            .lines()
-            .map(|v| v.parse().expect("native word"))
-            .collect();
-        for (flags, extra, level) in [
-            (CLANG_FLAGS, &[][..], "o0"),
-            (CLANG_O2_FLAGS, &[][..], "o2"),
-            (CLANG_FLAGS, &["--taint-all"][..], "taint"),
-        ] {
-            let mut flags = flags.to_vec();
-            flags.push(&define);
-            let tag = format!("front.control.{shape}.{level}");
-            let module = lower(&source, &tag, &flags, extra);
-            let (columns, state) = branches(&module, "ratio", &[], MAX_CONFIGURATIONS);
-            assert_eq!(state.len(), 8, "{tag}");
-            for (values, amp) in state {
-                let q = values[columns.iter().position(|s| s == "q").expect("q")];
-                let y = values[columns.iter().position(|s| s == "y").expect("y")];
-                assert_eq!(y, expected[q as usize], "{tag}: q={q}");
-                assert!((amp.re - 1.0 / 8.0_f64.sqrt()).abs() < 1e-12 && amp.im.abs() < 1e-12, "{tag}: {amp}");
-            }
-            eprintln!("{tag}: 8 exact branches and amplitudes");
-        }
-    }
-}
-
-#[test]
 fn musttail_by_value_is_refused_by_name() {
     use bennett_front_tests::{lower_text, write_c};
     let source = write_c(
@@ -180,34 +146,12 @@ fn musl_vprintf_after_aligned_arguments_matches_native_stdout() {
                 command.arg(format!("--clang-flag={isa}"));
             }
             checked(&mut command);
-            for taint in [false, true] {
-                if taint {
-                    checked(
-                        Command::new(
-                            std::env::var_os("BENNETT_FRONT")
-                                .map_or_else(|| root().join("target/front/bennett-front"), PathBuf::from),
-                        )
-                        .arg(keep.join("linked.bc"))
-                        .arg("-o")
-                        .arg(&program)
-                        .args([
-                            "--taint-all",
-                            "--stack-bytes=1048576",
-                            "--region-budget=100000",
-                        ]),
-                    );
-                }
-                let module =
-                    bennett_ir::load(&std::fs::read_to_string(&program).expect("program")).expect("valid module");
-                let mut executor =
-                    Executor::new(&module, entry(&module, "__bennett_entry"), &[], options(0)).expect("executor");
-                assert_eq!(executor.run(), Outcome::Returned(Some(0)), "{tag} {level} taint={taint}");
-                assert_eq!(executor.tape(), expected.as_bytes(), "{tag} {level} taint={taint}");
-                eprintln!(
-                    "musl vprintf {tag} {level} taint={taint}: identical stdout, {} steps",
-                    executor.stats().steps
-                );
-            }
+            let module = bennett_ir::load(&std::fs::read_to_string(&program).expect("program")).expect("valid module");
+            let mut executor =
+                Executor::new(&module, entry(&module, "__bennett_entry"), &[], options(0)).expect("executor");
+            assert_eq!(executor.run(), Outcome::Returned(Some(0)), "{tag} {level}");
+            assert_eq!(executor.tape(), expected.as_bytes(), "{tag} {level}");
+            eprintln!("musl vprintf {tag} {level}: identical stdout, {} steps", executor.stats().steps);
         }
     }
 }

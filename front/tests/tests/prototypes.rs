@@ -28,9 +28,7 @@ fn calls_through_another_prototype_match_native() {
     assert_eq!(expected, native(&source, "prototypes.native2", &["-O2"]), "native -O0 and -O2 must agree");
     let words: Vec<u64> = expected.lines().map(|s| u64::from_str_radix(s, 16).expect("hex word")).collect();
     assert_eq!(words.len(), SHAPES * MODES * INPUTS.len());
-    for (flags, extra, suffix) in
-        [(CLANG_FLAGS, &[][..], "o0"), (CLANG_O2_FLAGS, &[][..], "o2"), (CLANG_FLAGS, &["--taint-all"][..], "taint")]
-    {
+    for (flags, extra, suffix) in [(CLANG_FLAGS, &[][..], "o0"), (CLANG_O2_FLAGS, &[][..], "o2")] {
         let mut flags = flags.to_vec();
         flags.push("-w");
         let tag = format!("prototypes.{suffix}");

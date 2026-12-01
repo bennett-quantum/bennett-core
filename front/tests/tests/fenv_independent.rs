@@ -353,37 +353,6 @@ fn non_ieee_denormal_modes_under_fenv_access_are_refused_at_o0_and_o2() {
     }
 }
 
-/// Reading the floating-point flags through `__bennett_fegetunit` (as `fegetenv` does) makes
-/// floating-point operations under a qubit branch a named refusal at both `-O0` and `-O2`, while a
-/// program that never reads the flags keeps them accepted.
-#[test]
-fn reading_unit_flags_refuses_floating_point_under_qubit_control_at_o0_and_o2() {
-    let source = write_c(
-        "fenv_indep_qubit_flags",
-        "#include \"bennett.h\"\nint __bennett_fegetunit(int);\n\
-         unsigned long long f(double x) {\n  _Bool q = 0;\n  unsigned long long y = 0;\n  bennett_h(&q);\n  \
-         if (q) {\n    double r = x + 1.0;\n    __builtin_memcpy(&y, &r, 8);\n  }\n  \
-         return bennett_measure(&y) ^ bennett_measure(&q) ^ (unsigned)READ;\n}\n",
-    );
-    for (base, level) in [(CLANG_FLAGS, "o0"), (CLANG_O2_FLAGS, "o2")] {
-        let mut ok_flags = base.to_vec();
-        ok_flags.push("-DREAD=0");
-        lower_text(&source, &format!("fenv_indep_qubit_ok_{level}"), &ok_flags, &[])
-            .unwrap_or_else(|e| panic!("accepted without flag read at {level}: {e}"));
-
-        let mut bad_flags = base.to_vec();
-        bad_flags.push("-DREAD=__bennett_fegetunit(0)");
-        let error = match lower_text(&source, &format!("fenv_indep_qubit_bad_{level}"), &bad_flags, &[]) {
-            Ok(text) => panic!("refused with unit flag read at {level}:\n{text}"),
-            Err(error) => error,
-        };
-        assert!(
-            error.contains("which may write memory, controlled by a value that depends on a qubit"),
-            "{level}: {error}"
-        );
-    }
-}
-
 /// `__builtin_set_flt_rounds` (`llvm.set.rounding`) and `__builtin_flt_rounds` (`llvm.get.rounding`)
 /// set and read all four rounding modes for `float`, `double`, and `long double` without `<fenv.h>`,
 /// agreeing with native clang 18 at `-O0` and `-O2`.

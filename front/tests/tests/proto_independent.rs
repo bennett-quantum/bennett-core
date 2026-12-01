@@ -40,9 +40,7 @@ fn independent_register_memory_result_and_call_paths_match_executed_native() {
             assert_eq!(mode, &shape[(MODES - 1) * INPUTS.len()..]);
         }
     }
-    for (flags, extra, suffix) in
-        [(CLANG_FLAGS, &[][..], "o0"), (CLANG_O2_FLAGS, &[][..], "o2"), (CLANG_FLAGS, &["--taint-all"][..], "taint")]
-    {
+    for (flags, extra, suffix) in [(CLANG_FLAGS, &[][..], "o0"), (CLANG_O2_FLAGS, &[][..], "o2")] {
         let mut flags = flags.to_vec();
         flags.push("-w");
         let tag = format!("proto.independent.{suffix}");
@@ -62,63 +60,5 @@ fn independent_register_memory_result_and_call_paths_match_executed_native() {
             words.len(),
             SHAPES * INPUTS.len()
         );
-    }
-}
-
-#[test]
-fn mismatched_calls_preserve_native_values_and_amplitudes_under_qubit_control() {
-    use bennett_front_tests::{MAX_CONFIGURATIONS, branches};
-    let source = c_dir().join("proto_controlled_independent.c");
-    for shape in 0..4 {
-        let define = format!("-DSHAPE={shape}");
-        let native = |level: &str| {
-            let exe = native_build_with(
-                &source,
-                &format!("proto.control.{shape}.native.{level}"),
-                &[level, "-DNATIVE", "-w", &define],
-                &[],
-            );
-            let output = Command::new(exe).output().expect("execute native basis oracle");
-            assert!(output.status.success());
-            String::from_utf8(output.stdout).expect("decimal words")
-        };
-        let expected = native("-O0");
-        assert_eq!(expected, native("-O2"));
-        let expected: Vec<u64> = expected.lines().map(|s| s.parse().expect("native word")).collect();
-        assert_eq!(expected.len(), 8);
-        for (flags, extra, suffix) in [
-            (CLANG_FLAGS, &[][..], "o0"),
-            (CLANG_O2_FLAGS, &[][..], "o2"),
-            (CLANG_FLAGS, &["--taint-all"][..], "taint"),
-        ] {
-            let mut flags = flags.to_vec();
-            flags.extend_from_slice(&["-w", &define]);
-            let tag = format!("proto.control.{shape}.{suffix}");
-            let text = match bennett_front_tests::lower_text(&source, &tag, &flags, extra) {
-                Ok(text) => text,
-                Err(error) if shape == 3 => {
-                    assert!(
-                        error.contains("a call that depends on a qubit") && error.contains("writes memory"),
-                        "{tag}: {error}"
-                    );
-                    continue;
-                }
-                Err(error) => panic!("{tag}: {error}"),
-            };
-            let module = bennett_ir::load(&text).expect("valid program");
-            let (columns, state) = branches(&module, "ratio", &[], MAX_CONFIGURATIONS);
-            assert_eq!(state.len(), 8, "{tag}");
-            for (values, amplitude) in state {
-                let q = values[columns.iter().position(|s| s == "q").expect("q")];
-                let y = values[columns.iter().position(|s| s == "y").expect("y")];
-                assert_eq!(y, expected[q as usize], "{tag}: q={q}");
-                let wanted = if q & 1 == 0 { 0.3_f64.cos() } else { 0.3_f64.sin() } / 2.0;
-                assert!(
-                    (amplitude.re - wanted).abs() < 1e-12 && amplitude.im.abs() < 1e-12,
-                    "{tag}: q={q}: {amplitude}"
-                );
-            }
-            eprintln!("{tag}: 8 matching native branches and biased amplitudes");
-        }
     }
 }

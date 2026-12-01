@@ -12,25 +12,6 @@ fn c_console_bytes_are_preserved() {
 }
 
 #[test]
-fn console_callers_are_ordinary_effectful_functions() {
-    let source = write_c(
-        "console_controlled",
-        r#"
-#include "bennett.h"
-__attribute__((noinline)) void emit(char c) { __bennett_effect(c); }
-int main(void) {
-    _Bool q = 0;
-    bennett_h(&q);
-    if (q) emit('x');
-    return (int)bennett_measure(&q);
-}
-"#,
-    );
-    let error = lower_text(&source, "console_controlled", CLANG_FLAGS, &[]).expect_err("must refuse");
-    assert!(error.contains("a call to @emit, which may write memory, controlled"), "{error}");
-}
-
-#[test]
 fn console_declarations_are_checked_before_optimisation() {
     for (name, declaration) in [
         ("width", "void __bennett_effect(int);"),

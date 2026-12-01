@@ -1,6 +1,6 @@
 //! `setjmp` and `longjmp` (`front/tests/c/setjmp.c`): each `jump_*` function on 32 inputs against the same
-//! file compiled natively, from unoptimised and optimised clang output and with `--taint-all`; whole runs
-//! un-run back to their start; and what is refused, by name.
+//! file compiled natively, from unoptimised and optimised clang output; whole runs un-run back to their start;
+//! and what is refused, by name.
 
 use std::collections::BTreeMap;
 use std::process::Command;
@@ -39,8 +39,7 @@ fn every_jump_agrees_with_the_native_build() {
     let names: std::collections::BTreeSet<&String> = expected.keys().map(|(name, _)| name).collect();
     assert_eq!(names.len(), 10, "every function is printed natively: {names:?}");
     let source = c_dir().join("setjmp.c");
-    let builds: [(&[&str], &[&str], &str); 3] =
-        [(CLANG_FLAGS, &[], ""), (CLANG_O2_FLAGS, &[], ".o2"), (CLANG_FLAGS, &["--taint-all"], ".taint-all")];
+    let builds: [(&[&str], &[&str], &str); 2] = [(CLANG_FLAGS, &[], ""), (CLANG_O2_FLAGS, &[], ".o2")];
     for (clang_flags, front_flags, suffix) in builds {
         let module = lower(&source, &format!("setjmp{suffix}"), clang_flags, front_flags);
         for ((name, x), value) in &expected {
@@ -125,28 +124,6 @@ fn what_is_not_handled_is_refused_by_name() {
             let error = lower_text(&source, name, flags, &[]).expect_err(name);
             assert!(error.contains(message), "{name} {flags:?}: {error}");
             assert!(error.contains(&format!("{name}.c:{line}")) || !error.contains(".c:"), "{name}: {error}");
-        }
-    }
-}
-
-/// A qubit-dependent call of a function that uses `setjmp` and `longjmp` within itself is applied whole
-/// (docs/DESIGN.md, "Applied calls"): the jump record lives in the applied run's private memory. For
-/// `x` in {0, 1}, `longjmp(b, x + 1)` makes `setjmp` return `x + 1`, which `f` returns (C 7.13.2.1).
-#[test]
-fn a_qubit_dependent_call_of_a_function_that_jumps_within_itself_is_applied() {
-    let text = "#include \"bennett.h\"\n#include <setjmp.h>\n__attribute__((noinline)) unsigned char f(unsigned char x) \
-                {\n  jmp_buf b;\n  int r = setjmp(b);\n  if (r == 0) longjmp(b, x + 1);\n  return (unsigned char)r;\n}\n\
-                int test(void) {\n  unsigned char x = 0, y = 0;\n  bennett_h(bennett_bit(&x, 0));\n  y ^= f(x);\n  \
-                return (int)(bennett_measure(&x) + bennett_measure(&y));\n}\n";
-    let source = write_c("setjmp_applied", text);
-    for flags in [CLANG_FLAGS, CLANG_O2_FLAGS] {
-        let module = lower(&source, "setjmp_applied", flags, &[]);
-        let (columns, state) = bennett_front_tests::branches(&module, "test", &[], 4);
-        assert_eq!(columns, ["x", "y"], "{flags:?}");
-        let configurations: Vec<Vec<u64>> = state.iter().map(|(config, _)| config.clone()).collect();
-        assert_eq!(configurations, [vec![0, 1], vec![1, 2]], "{flags:?}");
-        for (_, amplitude) in state {
-            assert!((amplitude.re - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-12 && amplitude.im.abs() < 1e-12);
         }
     }
 }

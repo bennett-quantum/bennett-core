@@ -9,11 +9,9 @@ use std::process::Command;
 
 use bennett_exec::Outcome;
 use bennett_front_tests::{
-    CLANG_FLAGS, CLANG_O2_FLAGS, MAX_CONFIGURATIONS, bitcode, branches, c_dir, lower, lower_text, native_build_with,
-    native_exit_status, root, run, write_c,
+    CLANG_FLAGS, CLANG_O2_FLAGS, bitcode, c_dir, lower, lower_text, native_build_with, native_exit_status, run, write_c,
 };
 use bennett_ir::ValidModule;
-use num_complex::Complex64;
 
 /// clang without `-fmath-errno`: `__builtin_sqrt` and the like are then LLVM intrinsics, not calls of the
 /// C library.
@@ -98,7 +96,6 @@ fn long_double_arithmetic_comparisons_and_conversions_agree_with_native_on_direc
 #[test]
 fn structs_variadics_function_pointers_and_arrays_of_long_doubles_agree_with_native() {
     assert_results_agree("float_long_double_programs", &[]);
-    assert_results_agree("float_long_double_programs", &["--taint-all"]);
 }
 
 /// Conversions between float, double, long double and 128-bit integers (and a `_BitInt(100)`): ties and
@@ -138,147 +135,6 @@ fn every_fcmp_predicate_and_minimum_and_maximum_agree_with_native() {
 #[test]
 fn structs_variadics_function_pointers_intrinsics_and_vectors_of_doubles_agree_with_native() {
     assert_results_agree("float_programs", &[]);
-    assert_results_agree("float_programs", &["--taint-all"]);
-}
-
-/// The state of `name(args)` just before its first measurement, as (values of the C variables, in
-/// allocation order), with amplitudes, against `expected`, in order.
-fn assert_branches(module: &ValidModule, context: &str, name: &str, args: &[u64], expected: &[(Vec<u64>, f64)]) {
-    let (_, actual) = branches(module, name, args, MAX_CONFIGURATIONS);
-    let mut expected = expected.to_vec();
-    expected.sort_by(|a, b| a.0.cmp(&b.0));
-    assert_eq!(actual.len(), expected.len(), "{context} @{name}: {actual:?}");
-    for ((values, amplitude), (want, weight)) in actual.iter().zip(&expected) {
-        assert_eq!(values, want, "{context} @{name}");
-        assert!((amplitude - Complex64::new(*weight, 0.0)).norm() < 1e-12, "{context} @{name}: {amplitude}");
-    }
-}
-
-/// Doubles under quantum control (`float_controlled.c`), each result computed here in Rust: an
-/// assignment under a qubit branch, a computation applied coherently to a superposition, a gate
-/// controlled by a comparison of doubles, and a rotation whose angle the runtime computes on constants.
-#[test]
-fn doubles_compute_under_quantum_control() {
-    let source = c_dir().join("float_controlled.c");
-    let half = std::f64::consts::FRAC_1_SQRT_2;
-    for (flags, front, suffix) in [
-        (CLANG_FLAGS, &[][..], ""),
-        (CLANG_O2_FLAGS, &[][..], ".o2"),
-        (CLANG_FLAGS, &["--taint-all"][..], ".taint-all"),
-    ] {
-        let context = format!("{flags:?} {front:?}");
-        let module = lower(&source, &format!("float_controlled{suffix}"), flags, front);
-        for x in [3.7f64, -0.0, 1e308, f64::INFINITY] {
-            let y = (x * 0.5 + 1.0).to_bits();
-            assert_branches(&module, &context, "scaled", &[x.to_bits()], &[(vec![0, 0], half), (vec![1, y], half)]);
-        }
-        let expected: Vec<(Vec<u64>, f64)> = (0..16u64)
-            .map(|k| {
-                let q = (0..4).map(|i| (k >> i & 1) << (8 * i)).sum();
-                let y = (k as f64 / 3.0 + 0.1).to_bits();
-                (vec![q, y, u64::from(k as f64 * 0.3 > 2.0)], 0.25)
-            })
-            .collect();
-        assert_branches(&module, &context, "ratio", &[], &expected);
-        let (cos, sin) = (0.25f64.cos(), 0.25f64.sin());
-        assert_branches(&module, &context, "folded", &[], &[(vec![0], cos), (vec![1], sin)]);
-    }
-}
-
-/// long double under quantum control (`float_long_double_controlled.c`): a computation on long doubles
-/// applied coherently to a superposition and a gate controlled by a comparison of long doubles, against
-/// the values the native build computes.
-#[test]
-fn long_doubles_compute_under_quantum_control() {
-    let source = c_dir().join("float_long_double_controlled.c");
-    let include = format!("-I{}", root().join("front/include").display());
-    let executable = native_build_with(&source, "float_long_double_controlled", &["-DNATIVE", &include], &[]);
-    let output = Command::new(&executable).output().unwrap_or_else(|e| panic!("cannot run {executable:?}: {e}"));
-    assert!(output.status.success());
-    let expected: Vec<(Vec<u64>, f64)> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .enumerate()
-        .map(|(k, line)| {
-            let values: Vec<u64> =
-                line.split(' ').map(|v| v.parse().unwrap_or_else(|e| panic!("{line:?}: {e}"))).collect();
-            let q = (0..4).map(|i| (k as u64 >> i & 1) << (8 * i)).sum();
-            (vec![q, values[0], values[1], values[2]], 0.25)
-        })
-        .collect();
-    assert_eq!(expected.len(), 16);
-    for (flags, front, suffix) in [
-        (CLANG_FLAGS, &[][..], ""),
-        (CLANG_O2_FLAGS, &[][..], ".o2"),
-        (CLANG_FLAGS, &["--taint-all"][..], ".taint-all"),
-    ] {
-        let context = format!("{flags:?} {front:?}");
-        let module = lower(&source, &format!("float_long_double_controlled{suffix}"), flags, front);
-        assert_branches(&module, &context, "ratio", &[], &expected);
-    }
-}
-
-/// The routines beyond SoftFloat under quantum control (`float_leftovers_controlled.c`): `fmal`, a
-/// conversion to and from a 128-bit integer, `_Float16` and `__bf16` arithmetic, applied coherently to a
-/// superposition, against the values the native build computes.
-#[test]
-fn fmal_wide_conversions_and_half_precision_compute_under_quantum_control() {
-    let source = c_dir().join("float_leftovers_controlled.c");
-    let include = format!("-I{}", root().join("front/include").display());
-    let executable = native_build_with(&source, "float_leftovers_controlled", &["-DNATIVE", &include], &["-lm"]);
-    let output = Command::new(&executable).output().unwrap_or_else(|e| panic!("cannot run {executable:?}: {e}"));
-    assert!(output.status.success());
-    let expected: Vec<(Vec<u64>, f64)> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .enumerate()
-        .map(|(k, line)| {
-            let values: Vec<u64> =
-                line.split(' ').map(|v| v.parse().unwrap_or_else(|e| panic!("{line:?}: {e}"))).collect();
-            let q = (0..4).map(|i| (k as u64 >> i & 1) << (8 * i)).sum();
-            (vec![q, values[0], values[1], values[2]], 0.25)
-        })
-        .collect();
-    assert_eq!(expected.len(), 16);
-    for (flags, front, suffix) in [
-        (CLANG_FLAGS, &[][..], ""),
-        (CLANG_O2_FLAGS, &[][..], ".o2"),
-        (CLANG_FLAGS, &["--taint-all"][..], ".taint-all"),
-    ] {
-        let context = format!("{flags:?} {front:?}");
-        let module = lower(&source, &format!("float_leftovers_controlled{suffix}"), flags, front);
-        assert_branches(&module, &context, "ratio", &[], &expected);
-    }
-}
-
-/// Functions returning a small struct (`small_results_controlled.c`: `{ i64, i64 }` and `{ double, i32 }`
-/// as clang returns them) called under quantum control, against the values the native build computes. The
-/// result comes back as one integer, not through memory, which code under a qubit branch cannot write.
-#[test]
-fn small_struct_results_compute_under_quantum_control() {
-    let source = c_dir().join("small_results_controlled.c");
-    let include = format!("-I{}", root().join("front/include").display());
-    let executable = native_build_with(&source, "small_results_controlled", &["-DNATIVE", &include], &[]);
-    let output = Command::new(&executable).output().unwrap_or_else(|e| panic!("cannot run {executable:?}: {e}"));
-    assert!(output.status.success());
-    let expected: Vec<(Vec<u64>, f64)> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .enumerate()
-        .map(|(k, line)| {
-            let values: Vec<u64> =
-                line.split(' ').map(|v| v.parse().unwrap_or_else(|e| panic!("{line:?}: {e}"))).collect();
-            let q = (0..4).map(|i| (k as u64 >> i & 1) << (8 * i)).sum();
-            (vec![q, values[0], values[1]], 0.25)
-        })
-        .collect();
-    assert_eq!(expected.len(), 16);
-    for (flags, front, suffix) in [
-        (CLANG_FLAGS, &[][..], ""),
-        (CLANG_O2_FLAGS, &[][..], ".o2"),
-        (CLANG_FLAGS, &["--taint-all"][..], ".taint-all"),
-    ] {
-        let context = format!("{flags:?} {front:?}");
-        let module = lower(&source, &format!("small_results_controlled{suffix}"), flags, front);
-        assert_branches(&module, &context, "ratio", &[], &expected);
-    }
 }
 
 /// Lowering the C program `text` with `clang_flags` is refused by name, at its line, with `expected`.
@@ -400,22 +256,19 @@ fn the_runtime_is_replaceable_at_link_time() {
     assert!(message.contains("cannot read the floating-point runtime"), "{message}");
 }
 
-/// Without floating-point operations no runtime is linked, and values that are only moved (a long
-/// double, the angle of a rotation) are their bits.
+/// Without floating-point operations no runtime is linked, and values that are only moved (a long double) are
+/// their bits.
 #[test]
 fn a_program_without_floating_point_operations_links_no_runtime() {
     let source = write_c(
         "float_only_moved",
-        "#include \"bennett.h\"\nstruct s { long double x; int t; };\nvolatile struct s g = {2.5L, 3};\n\
-         int main(void) { struct s c = g; return c.t + ((unsigned char *)&c.x)[9]; }\n\
-         unsigned long long rotated(void) { _Bool a = 0; bennett_ry(&a, 0.5); return bennett_measure(&a); }\n",
+        "struct s { long double x; int t; };\nvolatile struct s g = {2.5L, 3};\n\
+         int main(void) { struct s c = g; return c.t + ((unsigned char *)&c.x)[9]; }\n",
     );
     let text = lower_text(&source, "float_only_moved", CLANG_FLAGS, &[]).unwrap_or_else(|e| panic!("{e}"));
     assert!(!text.contains("bennett.float"), "{text}");
     let module = lower(&source, "float_only_moved", CLANG_FLAGS, &[]);
     assert_eq!(run(&module, "main", &[], 0), Outcome::Returned(Some(3 + 0x40)));
-    let thesis = lower_text(&c_dir().join("thesis.c"), "float_thesis", CLANG_FLAGS, &[]).expect("thesis.c");
-    assert!(!thesis.contains("bennett.float"));
 }
 
 /// An address into a global of floating-point type, as a constant (`v.f[1]` of a union of a vector and an

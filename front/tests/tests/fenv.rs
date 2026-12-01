@@ -144,30 +144,6 @@ fn an_environment_that_is_not_carried_is_a_named_fault() {
     }
 }
 
-/// Floating point under a qubit branch stays accepted in a program that cannot read the flags, whose writes the
-/// front deletes, and is refused by name in one that can, where every routine writes them.
-#[test]
-fn reading_the_flags_makes_floating_point_under_a_qubit_branch_a_refusal() {
-    let source = write_c(
-        "fenv_controlled",
-        "#include \"bennett.h\"\nint __bennett_fegetexcept(void);\n\
-         unsigned long long f(double x) {\n  _Bool q = 0;\n  unsigned long long y = 0;\n  bennett_h(&q);\n  \
-         if (q) {\n    double r = x * 0.5 + 1.0;\n    __builtin_memcpy(&y, &r, 8);\n  }\n  \
-         unsigned long long r = bennett_measure(&y);\n  return r ^ bennett_measure(&q) ^ (unsigned)READ;\n}\n",
-    );
-    let mut flags = CLANG_FLAGS.to_vec();
-    flags.push("-DREAD=0");
-    lower_text(&source, "fenv_controlled_unread", &flags, &[]).expect("accepted without the flags read");
-    flags.pop();
-    flags.push("-DREAD=__bennett_fegetexcept()");
-    let error = lower_text(&source, "fenv_controlled_read", &flags, &[]).expect_err("refused with the flags read");
-    assert!(
-        error
-            .contains("@bennett.float.__muldf3, which may write memory, controlled by a value that depends on a qubit"),
-        "{error}"
-    );
-}
-
 /// LLVM's minimum and maximum of two largest finite doubles raise nothing: the sum that makes the NaN result is
 /// computed only when it is the result (glibc's fminimum raises nothing there either). The flags are read through
 /// a pointer, as a program may read them.

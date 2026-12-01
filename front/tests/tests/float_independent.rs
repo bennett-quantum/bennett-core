@@ -109,41 +109,6 @@ fn correlated_fmal_and_integer_conversion_corners_match_native_runtime() {
     assert!(report.contains("17676 checked"), "{report}");
 }
 
-#[test]
-fn cancellation_and_rounding_boundaries_compute_under_qubit_control() {
-    use bennett_front_tests::{MAX_CONFIGURATIONS, branches, root};
-    let source = c_dir().join("float_independent_controlled.c");
-    let include = format!("-I{}", root().join("front/include").display());
-    let native = native_build_with(&source, "float_independent_controlled", &["-DNATIVE", &include], &["-lm"]);
-    let output = Command::new(native).output().expect("run controlled native oracle");
-    assert!(output.status.success());
-    let expected: Vec<Vec<u64>> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(|line| line.split_whitespace().map(|v| v.parse().expect("native bits")).collect())
-        .collect();
-    assert_eq!(expected.len(), 16);
-    for (flags, extra, suffix) in
-        [(CLANG_FLAGS, &[][..], "o0"), (CLANG_O2_FLAGS, &[][..], "o2"), (CLANG_FLAGS, &["--taint-all"][..], "taint")]
-    {
-        let module = lower(&source, &format!("float_independent_controlled.{suffix}"), flags, extra);
-        let (columns, state) = branches(&module, "ratio", &[], MAX_CONFIGURATIONS);
-        assert_eq!(state.len(), 16);
-        for (k, values) in expected.iter().enumerate() {
-            let q = (0..4).map(|i| (k as u64 >> i & 1) << (8 * i)).sum();
-            let wanted = [("q", q), ("f", values[0]), ("w", values[1]), ("s", values[2])];
-            let (_, amplitude) = state
-                .iter()
-                .find(|(actual, _)| {
-                    columns.iter().zip(actual).all(|(column, value)| {
-                        *value == wanted.iter().find(|(name, _)| column == name).map_or(0, |(_, value)| *value)
-                    })
-                })
-                .unwrap_or_else(|| panic!("{suffix}: missing branch {k}: {state:?}"));
-            assert!((amplitude.re - 0.25).abs() < 1e-12 && amplitude.im.abs() < 1e-12);
-        }
-    }
-}
-
 /// Three long double to __int128 conversions run with a 64 KiB device stack: the runtime routine is called,
 /// its 128-bit result returned as one integer, not inlined at every site (that overflowed the stack).
 #[test]

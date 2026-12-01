@@ -25,12 +25,8 @@ fn directed_jumps_agree_at_both_native_optimization_levels_and_un_run() {
         references.push(rows);
     }
     assert_eq!(references[0], references[1], "only defined C values are observed");
-    let builds: [(&[&str], &[&str], &str); 4] = [
-        (CLANG_FLAGS, &[], "o0"),
-        (CLANG_O2_FLAGS, &[], "o2"),
-        (&["-O0"], &[], "optnone"),
-        (CLANG_FLAGS, &["--taint-all"], "taint"),
-    ];
+    let builds: [(&[&str], &[&str], &str); 3] =
+        [(CLANG_FLAGS, &[], "o0"), (CLANG_O2_FLAGS, &[], "o2"), (&["-O0"], &[], "optnone")];
     for (clang, front, suffix) in builds {
         let module = lower(&source, &format!("setjmp_independent.{suffix}"), clang, front);
         for ((name, x), expected) in &references[0] {

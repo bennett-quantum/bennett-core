@@ -24,7 +24,7 @@ fn recursion_indirection_jumps_inlining_and_stack_agree_with_native_and_reverse(
         .collect();
     assert_eq!(expected.len(), 160);
     for (number, (clang_flags, front_flags)) in
-        [(CLANG_FLAGS, &[][..]), (CLANG_O2_FLAGS, &[][..]), (CLANG_FLAGS, &["--taint-all"][..])].into_iter().enumerate()
+        [(CLANG_FLAGS, &[][..]), (CLANG_O2_FLAGS, &[][..])].into_iter().enumerate()
     {
         let mut flags = clang_flags.to_vec();
         flags.extend_from_slice(FRAMES);

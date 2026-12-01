@@ -13,9 +13,9 @@ namespace bennett {
 // - removes the claims from every call through a pointer (Claims.h), which is sound for every module;
 // - refuses by name a global that redirects a primitive and a call of a primitive's declaration of another type or
 //   calling convention (Primitives.h, checkRedirection and checkCallShape);
-// - refuses by name a module that uses one of the seven interface functions and defines a function without the
-//   mark of bennett-cc (UnitMark.h: "compile each unit with bennett-cc, then link"), and a program that uses both
-//   the marker interface (docs/MARKERS.md) and the handle interface;
+// - refuses by name a program that uses a function of the removed marker interface (bennett_x and the others), and
+//   a module that uses one of the seven interface functions and defines a function without the mark of bennett-cc
+//   (UnitMark.h: "compile each unit with bennett-cc, then link");
 // - marks the program's apply targets (HandleCalls.h, markApplyTargets), whose calls the writer later translates
 //   one device instruction each (translateInterfaceCall);
 // - in a module whose every defined function has the mark, gives each primitive whose address the program takes a

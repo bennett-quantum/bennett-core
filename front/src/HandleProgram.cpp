@@ -58,6 +58,29 @@ const Value *firstUse(const Function &function) {
   return &function;
 }
 
+// The functions of the marker interface, which was removed: bennett_ and one of these.
+constexpr const char *removedMarkers[] = {"x",  "h",  "z",  "s",       "sdg",           "t",  "tdg",
+                                          "rx", "ry", "rz", "measure", "measure_bytes", "bit"};
+
+// Refuses by name a program that uses a function of the removed marker interface. A declaration nothing uses is
+// no use.
+void refuseMarkers(const Module &module) {
+  for (const Function &function : module) {
+    if (function.use_empty() || !function.getName().starts_with("bennett_")) {
+      continue;
+    }
+    StringRef rest = function.getName().drop_front(StringRef("bennett_").size());
+    for (const char *marker : removedMarkers) {
+      if (rest == marker) {
+        misuse("the program uses @" + function.getName().str() +
+                   " of the marker interface, which was removed; write quantum C with the handle interface of "
+                   "bq.h (docs/HANDLES.md)",
+               firstUse(function));
+      }
+    }
+  }
+}
+
 // Gives each primitive whose address the program takes a callable device function (HandleProgram.h). Only in a
 // module from bennett-cc: on the marker path a call of a device function through a pointer stays refused by name
 // (front/tests/tests/device.rs), as the old layer has it.
@@ -101,19 +124,10 @@ void checkHandleProgram(Module &module) {
   removePointerCallClaims(module);
   checkRedirection(module);
   checkCallShape(module);
+  refuseMarkers(module);
   const Function *handle = firstInterfaceFunction(module);
   if (handle) {
     requireMarks(module, *handle);
-  }
-  if (handle) {
-    for (const Function &function : module) {
-      if (!function.use_empty() && markerOf(&function)) {
-        misuse("the program uses both the marker interface (@" + function.getName().str() +
-                   ", docs/MARKERS.md) and the handle interface (@" + handle->getName().str() +
-                   ", docs/HANDLES.md); write it in one of them",
-               firstUse(*handle));
-      }
-    }
   }
   // The apply targets, from the module as compiled, before any lowering (HandleCalls.h); then the primitives'
   // device functions, which are never targets (none has the type of one).

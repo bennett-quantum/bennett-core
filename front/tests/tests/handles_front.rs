@@ -633,25 +633,33 @@ fn an_unused_declaration_is_no_use_of_an_interface() {
     assert_eq!(outcome, Outcome::Returned(Some(7)));
 }
 
-/// A program that uses a marker and an interface function is refused by name: the two interfaces are not mixed
-/// (a choice that is cheap to reverse; `docs/DESIGN.md`, "Not yet").
+/// The marker interface was removed: a program that uses one of its functions is refused by name, pointing to
+/// `bq.h`, whether it also uses the handle interface and comes from `bennett-cc` or is ordinary C compiled by clang
+/// alone.
 #[test]
-fn a_program_with_markers_and_handles_is_refused() {
-    let source = write_unit(
+fn a_program_that_uses_a_marker_is_refused_by_name() {
+    const REMOVED: &str = "the program uses @bennett_h of the marker interface, which was removed; write quantum C \
+                           with the handle interface of bq.h";
+    let mixed = write_unit(
         "handles_mixed",
         "void bennett_h(_Bool *qubit);\nint main(void) { _Bool q = 0; bennett_h(&q); bq_free(bq_alloc(1)); \
          return q; }",
     );
+    let alone = write_c(
+        "handles_marker_alone",
+        "void bennett_h(_Bool *qubit);\nint main(void) { _Bool q = 0; bennett_h(&q); return q; }\n",
+    );
     for (level, flags) in LEVELS {
         let name = format!("handles_mixed.{level}");
-        let (unit, bitcode) = driver_on(&source, &name, flags);
+        let (unit, bitcode) = driver_on(&mixed, &name, flags);
         assert!(unit.status.success(), "{name}: {}", stderr(&unit));
-        assert_refused(
-            &front_of(&bitcode, &name),
-            REFUSED,
-            "the program uses both the marker interface (@bennett_h",
-            &name,
-        );
+        assert_refused(&front_of(&bitcode, &name), REFUSED, REMOVED, &name);
+        let name = format!("handles_marker_alone.{level}");
+        let bitcode = out_dir().join(format!("{name}.bc"));
+        let compiled =
+            output(Command::new(clang()).args(flags).args(["-emit-llvm", "-c"]).arg(&alone).arg("-o").arg(&bitcode));
+        assert!(compiled.status.success(), "{name}: {}", stderr(&compiled));
+        assert_refused(&front_of(&bitcode, &name), REFUSED, REMOVED, &name);
     }
 }
 

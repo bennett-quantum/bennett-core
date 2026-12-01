@@ -461,13 +461,12 @@ pub fn exit_status(outcome: Outcome, context: &str) -> i32 {
 }
 
 /// The C program `front/tests/c/<name>.c`, whose native build exits with `expected`, and whose device
-/// program, from unoptimised and from optimised input, and with `--taint-all`, returns the same from `main`.
+/// program, from unoptimised and from optimised input, returns the same from `main`.
 pub fn assert_agrees_with_native(name: &str, expected: i32) {
     let source = c_dir().join(format!("{name}.c"));
     let native = native_exit_status(&source, name);
     assert_eq!(native, expected, "{name}.c: the native build");
-    let runs: [(&[&str], &[&str], &str); 3] =
-        [(CLANG_FLAGS, &[], ""), (CLANG_O2_FLAGS, &[], ".o2"), (CLANG_FLAGS, &["--taint-all"], ".taint-all")];
+    let runs: [(&[&str], &[&str], &str); 2] = [(CLANG_FLAGS, &[], ""), (CLANG_O2_FLAGS, &[], ".o2")];
     for (clang_flags, front_flags, suffix) in runs {
         let module = lower(&source, &format!("{name}{suffix}"), clang_flags, front_flags);
         let context = format!("{name}.c {clang_flags:?} {front_flags:?}");
