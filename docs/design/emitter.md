@@ -1,0 +1,962 @@
+# Gate emitter and counts
+
+- [What a device carries out](#what-a-device-carries-out)
+- [OpenQASM output](#openqasm-output)
+- [Gate emitter](#gate-emitter)
+- [Not yet](#not-yet)
+
+## What a device carries out
+
+The target is an ideal logical quantum computer with one- and two-qubit gates, Toffoli gates and on-demand
+allocation and measurement. The wrapper forwards gates with zero or one control and X with two controls.
+For any other gate with `k` controls, it uses `k - 1` scratch wires. A ladder of Toffolis computes the AND
+of the controls into the last scratch wire. The wrapper applies the gate with that one control, reverses the
+ladder and releases the scratch in zero. The named gate and its rotation angle pass through unchanged.
+
+The benchmark is Shor's algorithm in plain C. Compare with a textbook-class hand-built circuit
+using the same registers. Both Toffoli count and peak qubits must be within a factor of two.
+Windowed circuits are a stretch target. Report the remaining factor against them. The long-term
+optimiser goal is to discover opportunities such as reusing a qubit after measuring it and
+match the textbook circuits.
+
+A caller can define a named gate block once and call or repeat it through the device interface.
+The default expands its operations. The counting device caches one summary per immutable block
+definition, multiplies its gate totals by the repetition count and composes its gate layers using the
+dependencies on the incoming wire layers. The lowering wrapper forwards native blocks unchanged
+and reuses an expanded definition while its scratch wires remain available. Caches drop obsolete
+definitions when preparing another block. Block scratch is allocated and
+released inside one call, so repetition keeps the peak of a single call at the same starting allocation.
+
+`bennett run --device count` reports gate totals, peak allocated qubits including scratch, and depth.
+A gate's layer is one plus the latest layer on any of its wires. Allocation starts a fresh wire at layer
+zero. Measurements contribute no gate layers. By default the CLI takes synthetic measurement bits from a
+seeded generator (`--seed`, default 0) and prints the source and the consumed bits in order. Counts describe
+the execution for those bits, so a program whose control reads a measurement (a C program reading its fault
+register after an `apply`, say) can follow another execution than the circuit's, or stop where it would not.
+`--count-outcomes simulated` counts alongside a simulation instead (`bennett_emit::CountingAlongside` over
+`SimulatedDevice`): the simulation carries out every counted command and gives each measurement its sampled
+outcome, as the OpenQASM writer's simulated outcomes do, with the same configuration limit
+(`--max-configurations`, by default 2^20; beyond it, or below the initial state's one configuration, the run is
+refused by name, naming `--count-outcomes synthetic`). A command is counted once the simulation has carried it out,
+gate by gate inside a block, so a run the simulation stops (an allocation it cannot store, say) is counted up to
+where it stopped.
+The library counter also accepts a fixed sequence or a source that always gives zero.
+The counter and the lowering wrapper keep the live wires as runs, one entry per allocation however
+wide, and a layer only for the wires a gate has acted on; a block's summary keeps its scratch the same
+way. So a register of 2^32 - 1 qubits that uses a few of them is counted in a few megabytes, allocated
+directly or as a block's scratch (`crates/cli/tests/wide_registers.rs` and
+`crates/emit/tests/wide_scratch.rs` run them under a 192 MiB address-space limit). The peak is counted
+in 64 bits on every host.
+
+| Example | One-qubit gates | Two-qubit gates | Toffolis | Peak qubits | Depth |
+|---|---:|---:|---:|---:|---:|
+| `calls.bn` | 0 | 0 | 0 | 0 | 0 |
+| `exit.bn` | 1 | 0 | 0 | 1 | 1 |
+| `retaddr.bn` | 0 | 0 | 0 | 0 | 0 |
+| `setjmp.bn` | 0 | 0 | 0 | 0 | 0 |
+| `sum.bn --arg 10` | 0 | 0 | 0 | 0 | 0 |
+
+These are the examples without `apply`. Each uses the default entry and seed.
+
+The test tool in `crates/emit/tests/support/bits.rs` runs gate lists of X, CNOT and Toffoli on 64
+definite inputs at a time. It checks that a circuit preserves its input register, XORs a Rust
+reference result into the output register, and clears scratch. The checks exhaust small registers
+and sample larger registers with a fixed seed.
+
+## OpenQASM output
+
+`bennett run --device qasm --qasm-output FILE` streams the quantum commands of one execution to a
+temporary file beside the requested path. The final comment gives the return and its scalar value
+when present, or the fault or stop reason, along with the run status assigned to that controller
+outcome. The terminal run summary, including the gate compiler's report of each `apply`, follows
+publication and can independently affect the process exit status; a trace that is not published
+leaves no such report. The counter and the simulator print each report as they compile the `apply`. The exporter publishes the completed trace without replacing an existing file. A rejected
+start or a trace write error leaves the requested path untouched. The trace has the usual permissions
+for a new file in its directory, including the process umask on Unix.
+
+As with the counter, `apply` is compiled to gates. Both devices decompose gates beyond
+the native controls described under [What a device carries out](#what-a-device-carries-out), so their one-qubit, two-qubit and Toffoli gate totals agree
+for the same measurement outcomes.
+The file expands gate blocks at each call. Gates use `stdgates.inc` with `ctrl @` for each control,
+in control-then-target order; the phase rotation is its `p`, whose `p(λ)` is `diag(1, e^{iλ})` as the device's.
+The rotation angles round-trip to the exact finite `f64` angles used by the run: a literal, or for a
+rotation by a computed angle the value that run computed (the file records the run, not the program).
+
+Each device allocation declares a fresh qubit array and resets it to zero, including allocations of
+scratch. OpenQASM declarations leave the initial state undefined. The reset implements the allocation
+and contributes no gates. [OpenQASM qubit declarations](https://openqasm.com/versions/3.0/language/types.html#qubits)
+
+A `qfree` drops a register by partial trace. The file marks its qubits with a `discard` comment and
+leaves them declared and idle. Ignoring those qubits gives the state of the remaining qubits after the
+partial trace. The file marks the controller's requests to release wires in zero with `release_zero`
+comments. Both comments name each run of consecutive qubits of an array once: `q0[5]` for one qubit,
+OpenQASM 3's inclusive range `q0[0:999]` for more. With the live wires kept as runs, one entry per
+allocation, a file's size and the writer's own memory grow with the qubits a run names, not with the
+width of its registers. With simulated outcomes (the default) the simulation's storage still grows with
+the width: an allocation whose columns the host cannot hold stops the run by name, as in `bennett run`.
+What is promised is that and no more: where the simulation grows otherwise, a gate that adds
+configurations above all, a host that cannot hold the growth ends the writer with an allocation failure
+("Running a program", "Not yet"). Synthetic outcomes need no simulation. Declared qubits accumulate over the run, so their total can exceed the counter's peak live qubits.
+
+Each qubit measurement is a `measure` statement annotated with the bit the controller received.
+The writer forwards every command, after the lowering, to a `SimulatedDevice` and takes the outcomes
+from it (`--seed`, default 0), sampling a register's qubits jointly with one draw, as the simulator does.
+Each annotated outcome has nonzero probability in the simulated state, up to the simulator's floating-point
+rounding: an outcome of exact probability zero is returned only if its computed weight changes the running
+sum of weights (the simulator's `measure`, "Running a program"). A draw that equals a running sum takes the
+next outcome whose interval is not empty, so an outcome whose weight leaves the sum unchanged is never taken
+(`a_draw_on_a_rounded_boundary_selects_only_possible_outcomes` in `crates/cli/tests/qasm_device.rs`), but one
+whose weight is entirely rounding error and still advances the sum can be.
+
+Like the counter, the writer compiles every `apply` to gates, as the simulator's gate mode
+(`--apply-circuit auto`) does, and takes the same draws for the same seed. So the OpenQASM run has the
+outcomes, result and stop of `--device simulator --apply-circuit auto` with that seed, unless rounding in the
+amplitudes moves a draw across the boundary between two outcomes. An `apply` the gate compiler refuses stops
+both with status 2, and the trace is published with the stop. The simulator's default direct evaluation runs
+such an `apply`. It also stops, with a region fault (status 1, a diagnostic only a simulator can make), at an
+`apply` of the register form that faults for some argument value (an `apply` to a block never stops so), unless `--machine-meaning` or `--allow-region-faults` is
+given; the gate mode and the devices write the fault code and go on. `examples/device/fault.bn` with `--arg 5`
+returns 261 in the OpenQASM run, in the gate mode and under either option, and stops in the default.
+A `release_zero` request the simulated state does not satisfy stops the run. The simulation holds at
+most `--max-configurations` basis configurations, by default 2^20 (the state before any gate holds one);
+a run whose state needs more is refused by name with no trace published, and the message names
+`--qasm-outcomes synthetic`. With that
+option the writer takes the counter's seeded synthetic bits instead and simulates nothing; an annotated
+outcome can then have probability zero. The file's header comment says which kind of outcomes it carries.
+The counter keeps its synthetic bits unless `--count-outcomes simulated` is given, so by default, where
+control depends on a measurement, its counts can describe another execution.
+The file follows the ordinary control decisions taken for the recorded outcomes and omits the ordinary
+control program. A `release_zero` request assumes a replay with the recorded outcomes. Running the
+file may produce different measurements while still issuing the recorded sequence of gates. The writer
+spells each gate with its name in `stdgates.inc` from its own table.
+
+The CLI test independently recounts gate statements and compares them with `--device count`.
+It also reads back the one-qubit gates of a file around T and T-dagger and requires each recorded
+outcome to have probability one there, which an exchange of the two names fails, and requires both
+measurements of a Bell pair to agree under every seed it tries. The
+syntax test uses `python3` on `PATH` and version 1.0.1 of the reference parser. It reports a skip if
+the interpreter, pinned parser or parser runtime is unavailable. Install `openqasm3[parser]==1.0.1`
+in a virtual environment and put its `bin` directory on `PATH` to run the parser check.
+[Python OpenQASM reference parser](https://pypi.org/project/openqasm3/1.0.1/)
+
+## Gate emitter
+
+<a id="gate-emitter-details"></a>
+
+**Gate emitter.** A **program point** identifies a function copy (the applied entry or the function
+at a particular sequence of call sites), a block, and the index of its instruction or terminator.
+In the **definite prefix**, all definite argument assignments still running share one next point.
+The slot values there can still depend on qubits. A **proved constant** bit has the same value
+for every assignment reaching its point on every visit. The compiler can use a proved constant
+condition to select a jump even if other assignments have a different value in that slot.
+The compiler represents each bit as a constant, a qubit's value or its complement. It computes
+new bits by reversible gates into scratch qubits.
+
+The emitter's full instruction subset is `add`, `sub`, `mul`, `and`, `or`, `xor`,
+`udiv`, `sdiv`, `urem`, `srem`, `shl`, `lshr`, `ashr`, `icmp`, `select`, `zext`, `sext`, `trunc`,
+`faddr`, unconditional and conditional `br`, `switch`, `ret`,
+and direct `call` and `call_indirect` as described under "Copied calls" below. The emitter supports
+`load` and `store` at proved definite addresses, including addresses proved definite under a
+dispatch guard. It also supports `alloca`, `stacksave`, `stackrestore`, `fault`, `effect` and `exit`
+inside an applied function. The [refusal table](#not-yet) gives the excluded
+operations and the limits on calls. A jump reads all incoming values before assigning block
+parameters. Entry stack overflow takes precedence over the budget test. Every successful instruction
+or terminator costs one step. A reached `fault` writes its named code, `effect` gives
+`effect_in_region` and `exit` gives `exit_in_region`. A reached quantum instruction, including a
+nested `apply`, gives `quantum_in_region` before checking the register or address it names.
+These attempts end the run for their enabled inputs before any side effect, with the same
+budget check as other instructions.
+
+Automatic mode first tries the in-place residue update described below. In the general
+construction a qubit-dependent conditional jump can use **control gates**. A **guard** is a bit
+that is one exactly on the definite argument assignments that take a route. The compiler combines
+the incoming guard with the condition or its complement to form the two new guards. Each controls
+the gates for its route, and the route's slot values are meaningful only where its guard is one.
+When the conditional tests an integer slot against a literal with `eq` or `ne` in the same block,
+the compiler records the tested bits' values for the equal route. A retained copy is a wire whose
+value is known to equal its source bit. Facts use the underlying source wire and account for
+polarity when recording or reading a value. Literals already have a definite value. Ordinary
+conditional jumps transfer their original bits, including when they assign block parameters.
+Instructions use the recorded values on their route. At a join the compiler reuses a bit
+if it can prove agreement with both incoming values under their respective guards. Otherwise it
+selects the value of the enabled route.
+Wire facts survive the join when both routes agree on them.
+The compiler emits the continuation once. Its analysis looks for the nearest common continuation of the routes
+to a return or explicit stop, using only the selected target of each literal conditional or switch. If both
+routes could emit shared code before reaching a common stop, the compiler uses the step machine, which
+represents each assignment's current point with qubits. This covers short-circuit tests whose early returns bypass
+the shared code. A loop whose test stays definite can use control gates for a choice in its body.
+
+The compiler accumulates guarded returns and faults from different routes or steps. For each
+definite assignment, exactly one outcome guard is one. The circuit XORs that result or fault code
+into its destination, then reverses the computation and releases the scratch in zero.
+
+At a join the compiler keeps the smallest and largest possible step counts. If it can
+still charge the next instruction at the largest count, every enabled input may attempt it.
+If even the smallest count has spent the budget, all enabled inputs get `budget`. If
+the counts straddle the next attempt, the compiler abandons the control gates and uses
+the step machine for the qubit-dependent part of the whole function. This preserves the
+first return or fault for each input. Gates from the abandoned construction are removed
+before compilation continues.
+
+A **proved pass count** comes from the program. For a test of whether a block parameter
+is zero, the compiler checks that every route from the nonzero outcome back to the test
+passes a logical right shift by one of that pass's parameter. The proof stops each route
+at an unconditional instruction fault. A word of width `w` must then be zero after at most
+`w` passes. Each emitted pass uses one control formed by
+combining the previous pass's running inputs with the new test. The test may also sit at
+the end of a pass, compare the old unsigned word with two and pass its shift by one back
+to the body. The compiler checks that another edge cannot replace the word before the
+body reaches that test again. On a proved shift-loop exit, the compiler substitutes literal zeros
+for the drained word before assigning the exit arguments. A later outer pass
+that receives this zero skips the drained inner loop's body. Exits are collected at the
+shared continuation, which is subject to the same budget check as any join. Proved
+counts can nest. A loop with a qubit-dependent exit and no such proof uses the step
+machine or the single-loop construction below. A route still cycling without a program
+proof at the budget boundary also uses the step machine, so an enclosing proved loop
+cannot copy a schedule whose length comes from the budget.
+
+**Unsigned value bounds.** A word's maximum is obtained by treating every bit not
+proved zero as one. Zero extension keeps its added bits definite. For a product
+the emitter caps the working width at the bit length of the product of the
+operand bounds, or the declared width if that bound overflows. Bits above the working
+width are represented as literal zero and allocate no qubits. The operand analysis keeps
+these high zeros for later proofs without generating the product gates.
+
+**Comparisons.** A pair of known unequal bits decides equality immediately. In an
+ordered comparison, a known difference also decides all the lower positions. The
+emitter starts the comparison at that difference and uses only the higher bits
+that can override it. Signed comparisons reverse the ordering at the sign bit.
+A comparison proved constant emits no gates and needs no temporary qubits.
+
+**Products of qubit-held words.** Each bit pair contributes one AND to the column
+of its two indices' sum. A half adder reduces two column bits and a full adder reduces
+three, keeping the sum bit in that column and passing the carry to the next column.
+Only the declared low bits matter. The gadget reserves its result, computes the
+product, copies it to the result and reverses the computation. Its work wires return
+to zero and can be reused by the next gadget. The full `apply` also reverses this gadget
+when clearing the result.
+
+**Variable shifts.** For each power of two `d` below the word width, the amount's
+corresponding bit chooses between shifting by `d` and leaving the word alone. Arithmetic
+right shifts fill with the sign bit. A comparison using all amount bits clears the result
+when the amount is at least the word's width, including for arithmetic right shift.
+A proved constant amount is wired directly, with no shift gates.
+
+**Division and remainder.** Read the dividend from high bit to low bit. Each new bit
+doubles the current remainder and adds the bit. A trial subtraction, with one extra
+high bit, selects the difference when the candidate is at least the divisor. The
+previous remainder is below a nonzero divisor, so one subtraction suffices for the new
+remainder to stay below it. Each decision to subtract also gives one quotient bit, from
+most significant to least significant. A quotient needs just the comparison on its last
+trial because no later trial reads the residue. For signed operations, the circuit first
+forms the unsigned magnitudes using conditional two's complement negation. It negates
+the quotient if the signs differ, or negates the remainder if the dividend was negative.
+The result uses the declared width, so the signed minimum divided by minus one wraps
+back to the signed minimum.
+
+For unsigned remainder, a known modulus makes
+bits above its maximum residue definite zero. A power-of-two modulus takes only the
+low bits. When the dividend's upper bound equals a known modulus, the comparison
+with that value selects zero on equality and leaves the other values unchanged.
+The general gadget copies its result and reverses the work, including on inputs
+with divisor zero.
+
+A separate zero test makes each reached division or remainder fault with
+`divide_by_zero` for exactly those inputs. A failed input writes only the fault code and
+stops before any later instruction. A successful attempt costs one step. A qubit-dependent zero
+test in the definite prefix records the fault under the zero-test guard and starts the step machine
+at the next point for the successful inputs, with one step spent.
+On a controlled route it records the fault under the route guard AND the zero test, then
+continues on that route with its guard narrowed to the successful inputs. In the step machine
+itself only the successful inputs receive a successor and the result write.
+
+**Value identity.** The emitter represents an immutable bit by a literal or by its source and polarity.
+Unconditional retained copies preserve the original identity, including copies of complemented copies.
+An unconditional result copy preserves its source identity when the source survives local reversal.
+Restoring division gives its trial-subtraction copies fresh identities, even when copying literals, to keep
+the trial gate sequence fixed.
+
+A fact on a control route can resolve an identity to a literal for the inputs taking that route. Arithmetic, route joins,
+selector and call proofs, write guards and modular exit replay use the same identities. Copied-call proofs
+number the argument sources by first occurrence and translate the result's identities back to the caller's
+bits. Gate operands retain their physical wire addresses. A private write also keeps a version for guarded
+byte selection.
+
+Reversal ends the lifetime of temporary sources. Reusing a wire gives the new value a fresh identity.
+The in-place multiplier exposes its changing residue as immutable bits after the last update.
+
+**Private byte versions.** The emitter borrows the caller's ordinary
+bytes and held-byte addresses when it compiles an applied call. A sparse map holds the current
+private value of each written byte, shared across copied calls. A load or store checks the full
+span for bounds before checking whether any byte holds qubits. Access to a held byte faults
+even if its qubits hold zero. Little-endian loads use the current private values for written
+bytes and the caller's values for the rest. Stores zero the unused high bits in a partial byte.
+An unconditional write to a definite address records literal values and shares a
+plain immutable wire without gates or scratch. Each shared bit keeps the identity
+of its byte version for guarded selection. This preserves the same equality of
+versions that separate retained copies would have, so a merge cannot introduce
+negative controls by conflating two copies. An inverted source uses the retained
+copy into a fresh positive wire. Plain stores use a retained copy once the 32-bit version counter fills.
+An overwrite replaces the map entry, so a value already loaded still refers to
+its original bits. The caller's memory stays intact.
+A failed work-wire allocation prevents folding the affected gadget and fails circuit construction before
+emission.
+Calls and memory instructions use the same step budget.
+
+For each call the compiler reports the retained memory scratch qubits, the memory gates including the
+inverse, and the peak number of positions in current byte versions that refer to qubits. Several
+positions can refer to the same qubit. A later qubit-dependent choice can use the ordinary control
+construction until it needs a memory or stack operation. The step machine performs the
+accesses within the remaining whole-function budget. Loads and stores check the pre-tick map.
+Each successful store selects its bytes under its dispatch guard after all accesses in that tick
+have read. The guards are disjoint, so each input sees just its own store.
+
+When only fixed-address stores can reach a byte, the emitter can fold simultaneous
+literal writes. For each bit it starts with the old literal value and XORs the guards
+of writes that change that bit. Disjoint guards make this the selected value on each
+input. A single positive guard can be used directly as the byte's new bit, with a
+separate byte-version identity. Guards cancel by their canonical source and polarity.
+Bits with the same old value and writes share one parity computation. Symbolic byte
+values use ordinary selection. Any unproved store address disables folding for all
+declared bytes, including those in a disjoint declared region.
+
+Earlier versions are available to reverse the call. The compiler can prove an
+address definite on its dispatch guard by replaying forward gates over at most eight distinct argument qubits and at most $2^{20}$ gates.
+
+**Constant values and remainder bounds.** The emitter proves a literal zero, a zero shifted
+by a qubit-dependent amount, and `(x*x) XOR x` on one bit. A remainder by a known
+nonzero divisor has magnitude at most the smaller of the dividend's maximum
+magnitude and the divisor magnitude minus one. A zero bound produces literal
+zero before memory lowering. A dividend whose magnitude is always less than the
+divisor's magnitude supplies its own remainder. A nonzero signed remainder takes
+the dividend's sign. The emitter extends the result above its proved width. Both arithmetic analysis and gate
+emission use the bounds. A zero divisor still faults at the instruction.
+
+**Varying addresses.** A `data` segment declares a region for varying-address accesses.
+For small argument interfaces, the emitter replays every assignment allowed by the dispatch guard.
+The fallback interval from known address bits covers every configuration.
+Each non-faulting candidate span must fit entirely in a declared segment. An unproved bound
+is refused at the attempted instruction. The executor's bounds
+and held-byte checks still determine faults, in that order.
+
+The equality to a candidate address selects the bytes for that candidate. A load copies selected
+bits from the pre-tick map into a fresh word, leaving equal constant bits as literals. A store
+queues each candidate under its address equality and dispatch guard. Several candidate spans
+can cover the same byte. The tick combines their writes into one new version, keeping the old
+value for inputs that did not write. The controls are disjoint because a definite input executes
+one instruction per tick and has one address. Every version stays available through the inverse.
+
+The report includes the number of varying load and store dispatches, the sum of in-bounds
+candidate span sizes, and the Toffolis and retained scratch from address selection. The latter
+include fault conditions, controlled copies and the cost of combining writes at a byte touched
+by a varying store. The gate counts include the inverse.
+
+**Private stack state.** Each copied frame has a stack pointer and a ceiling at the address just
+below its slots. A call with a dynamic stack reserves its slots below the current caller pointer.
+The caller keeps its own pointer while the callee runs. A return resumes the caller with that
+pointer and shared private bytes. `alloca` subtracts the size and rounds down to an eight-byte
+boundary. Underflow or crossing the floor gives `stack_overflow`. `stacksave` reads the pointer.
+`stackrestore` accepts any address from the current pointer through the ceiling, inclusive, and
+otherwise gives `bad_stack_restore`. A failed instruction keeps its first fault and does not write
+a successor. These stack operations use the same tick as the rest of the applied function.
+
+**Copied calls.** Each sequence of call sites has its own copy of the callee's slots and
+program points. Before building gates, the compiler counts one unit for each slot, instruction
+and terminator in the entry and each copy, including those in bypassed blocks. The same site
+can run repeatedly using its copy. A successful call charges one step, reserves eight bytes per
+slot below the caller, zeros the new frame and assigns the
+arguments. A return charges one step, writes the result to the caller and continues
+after that site. A copied call may take or return a register, represented in its frame by
+a 64-bit handle. The applied entry itself takes and returns integers. A reached
+instruction that allocates a register or operates on its qubits gives `quantum_in_region`.
+Calls and returns use the same budget as the applied entry.
+An address with no target of the required signature gives `bad_indirect` before the callee
+frame check. A failed frame reservation gives `stack_overflow`. The budget is checked before
+the call attempt, and the entry frame check comes before the first budget check.
+
+The planner creates copies only for sites the entry analysis can reach. An indirect site
+with one proved definite address uses the same copy construction. For a qubit-dependent address,
+the planner copies each function whose signature matches and whose address agrees with the proved
+constant bits and shared qubit values. It selects candidates while the local instruction analysis
+still has those relationships and retains any candidates discovered on later visits. The emitter refuses
+reachable recursion and copy expansions above the limit before issuing gates. A copied frame keeps the
+caller's proved literal bits and equalities between argument bits across all visits to the call site.
+Every call's return analysis and emitted copy use the same argument facts at the call site, including
+calls whose results are discarded. The analysis keeps literals and argument-bit identities that agree
+across the reachable normal returns of the possible targets. A target proved to stop with those arguments
+contributes no normal continuation or return word. The analysis translates shared identities to the
+caller's argument bits for operand evaluation. The call executes and charges its normal steps, including
+any fault before a return. Proofs are cached by function and normalized argument facts. Active recursive
+queries and queries that exceed the proof-work allowance contribute an unknown return word.
+
+When the first qubit-dependent jump is in a frame
+entered by the definite prefix, the control construction can follow calls and returns under
+the route guard. A return from a copied frame stops at the caller's continuation
+until sibling routes have been lowered. If a copied program first branches on qubits
+in the entry frame, or routes reach incompatible continuations, the emitter can use
+the step machine. A copied fixed-charge loop can use the single-loop proof below.
+
+The **step machine** carries one **dispatch bit** per possible program point, set for the
+definite assignments whose next instruction or terminator is there. In one **tick** it evaluates
+the operation at each such point once from the slot values at the start of the tick. The
+dispatch bits guard the writes and successor points. Only after all reads does the machine
+install the new slot values and dispatch bits. Incoming edges to a point are mutually exclusive
+per assignment, so XOR joins their dispatch bits. A returned or faulted assignment stops
+dispatching. At the budget boundary each still-running assignment gets the code `budget`.
+
+A `switch` with one possible edge follows that edge directly. The call planner and
+dispatcher skip case values that disagree with known selector bits or with the
+polarity of bits that share a source. If the compatible cases cover every assignment to the selector's
+distinct sources, they also skip the default. A switch with multiple possible edges uses
+the step machine. Each remaining case compares the full selector with its case value
+and combines the match with the dispatch bit at that point. Case values are distinct,
+so XORing the matched dispatch bits out of the incoming dispatch bit gives the guard
+for a default that remains possible. Each target reads its arguments from the same
+pre-tick frame, including when several cases share a target. The whole switch costs
+one step.
+
+A qubit-dependent `call_indirect` uses the same instruction dispatch. The address is compared with
+each compatible target. A matched input enters that target's copied frame if it fits below the
+current stack pointer, or gives `stack_overflow`. If the possible targets leave any addresses
+unmatched, the compiler XORs the match guards out of the incoming dispatch bit and records
+`bad_indirect` under the leftover guard. With no compatible target, the call faults immediately.
+One compatible target uses a direct transfer when its address is the only possible value.
+Only successful calls advance with the next tick. A two-bit selector with two signature-compatible
+addresses and two unmatched addresses needs two Toffolis to compare the addresses, a third scratch
+bit for their XOR, and two inverse Toffolis to clear the work.
+
+The C function-pointer test dispatches between two predicates on an eight-bit input. The
+front lowers the ordinary C function and a device-program harness applies it with a budget
+of 20. Both modes agree with direct evaluation on all 256 inputs. Each emits 70 one-qubit
+gates, 6 two-qubit gates and 58 Toffolis. Peak use is 47 qubits, including 21 argument, result
+and fault qubits. Run `front/test.sh --test emitted_indirect -- --nocapture` to reproduce the counts.
+
+Dispatch uses the steps left after the definite prefix, with the first qubit-dependent jump,
+switch or call target counting as the first tick when it triggers dispatch. All loops share that budget.
+Nesting adds possible points to a tick. When no possible point remains, dispatch stops early.
+
+When control gates encounter a loop without a proved pass count, the compiler can try
+**saved decisions**, bits recording whether each definite input is still running at each loop test.
+The first qubit-dependent jump may be the loop test or a choice between entering the loop and
+returning early. At the loop test, one route goes back to the test and the other returns from the
+applied function. Both routes are straight sequences of integer operations, unconditional jumps,
+and returns from already-entered copied calls. The integer operations are `add`, `sub`, `and`, `or`, `xor`,
+`icmp`, `select`, `zext`, `sext`, `trunc`, `mul` with a literal operand, and shifts. The proof counts the steps on each route,
+including conditional and unconditional jumps and each return. At each test, a return is considered only
+if its whole exit route fits in the steps left. A saved decision prevents an earlier return
+from contributing again. A still-running input with no remaining affordable return must
+exhaust the budget, because the skipped instructions cannot fault. Compilation reports the
+construction and its reason.
+
+For saved decisions, the compiler can enumerate all definite values of at most eight distinct
+argument qubits and trace the instructions under the whole function's budget. This gives
+an upper bound on the unsigned value written to each result slot. For low-bit arithmetic and
+selections the compiler omits gates for bits proved zero, while keeping the declared word width
+for later instructions. When every input stops, the schedule ends at the last reached return or
+fault attempt. The analysis has a work limit. Above eight argument qubits, or if the trace would
+exceed that limit, the compiler uses the original widths and the full remaining budget.
+
+A pass count proved from the program may be used at any nesting depth. For example, a
+logical right shift of a `w`-bit loop variable by one on each pass makes it zero after at most
+`w` passes. The whole applied function still uses `budget B` to determine whether it runs
+out of steps. The emitter may derive a pass count from that budget for one loop only.
+It may never repeat a budget-derived inner schedule for each budget-derived outer slot.
+
+The 8-bit Collatz test uses a 14-bit trajectory word and an 8-bit update count. It returns
+after `5 + 9k` steps for `k` updates. The maximum trajectory value is 13,120 and the longest
+terminating input takes 127 updates. Zero never returns. The bit-level runner checked all 256
+inputs at 253 distinct budgets, including immediately before, at and after each terminating
+input's return. It checked both zero and patterned destinations, unchanged inputs, and zero
+scratch. The hand-written program's rows use `B = 1,148`. Counts include the forward gates, the
+output and fault XORs, and all inverse gates. Peak includes the 21 input, output and fault qubits.
+Depth counts layers of gates on disjoint qubits.
+
+| Construction | One-qubit gates | Two-qubit gates | Toffolis | Peak qubits | Depth |
+|---|---:|---:|---:|---:|---:|
+| Step machine (1,145 ticks after 3 definite steps) | 8,410 | 53,269 | 65,688 | 26,888 | 44,745 |
+| Saved decisions (128 decisions after 3 definite steps) | 7,136 | 28,513 | 19,258 | 14,330 | 3,729 |
+| C Collatz, saved decisions (127 loop decisions at `B = 1,150`) | 14,152 | 36,875 | 20,252 | 15,327 | 7,001 |
+
+Run `cargo test -p bennett-emit --test apply collatz_eight_bit_budget_sweep_and_counts -- --ignored --exact --nocapture`
+to repeat the sweep and counts.
+
+The C Collatz program uses an ordinary `unsigned` trajectory and returns zero for inputs
+zero and one. The front emits a call to a helper that tests the initial value before its first
+pass. Including the call and both returns, it takes five steps for inputs zero and one and
+`7 + 9k` steps for `k` updates. The loop-carried value still fits in 14 bits. The front computes
+the tripled value plus one before selecting the odd or even result, so that intermediate
+needs at most 16 bits. The emitted circuit uses saved decisions and keeps one budget across
+the wrapper and helper.
+
+The C row was measured on the marker interface's form of the program (`emitted_collatz.rs`, against the executor
+on all 256 inputs at 250 distinct budgets, including immediately before, at, and after every return cutoff; a
+budget one full pass beyond the last return produced the same gate list). That form and its test were removed with
+the marker interface on 2026-12-01; the handle form below is the one that runs now.
+
+The same function in the handle interface (`front/tests/handles/collatz.c`: `bq_apply` of a private block whose
+in field is the 8-bit value and whose out field is the step count) gets the step machine, not saved decisions: the
+emitter tries saved decisions only for an applied function without memory, and an `apply` to a block always has
+memory, the block. That is a cost debt, not a wrong result. At `-O0` the longest return takes 1,153 steps and the
+circuit at that budget is 7,720 one-qubit, 136,223 two-qubit and 150,974 Toffoli gates, peak 62,193 qubits, depth
+99,217; at `-O2` 1,151 steps and 8,224, 133,355, 145,304, peak 60,879, depth 99,089. A step machine grows with the
+budget, so the old check of a budget one pass beyond the last return is a check of that budget's circuit. The
+circuits agree with the device's direct evaluation of the `apply`, amplitude by amplitude, and bit by bit on all
+256 inputs with zero and patterned destinations, at 250 budgets at each level. Run
+`front/test.sh --test handles_collatz -- --include-ignored --nocapture`.
+
+The next counts use the same convention and include the argument, eight result and five fault
+qubits in the peak. The ordinary loop adds the three-bit input on odd inputs and subtracts it
+on even inputs, three times. The unequal routes reach a shared return after two or three steps.
+The shift loops return the bit length of the input, taking `4 + 5k` steps for `k` passes.
+One nested example shifts a two-bit word and reloads the three-bit inner input in each outer
+pass. The draining example instead carries the final value of its six-bit inner word across
+passes of a six-bit outer loop. It emits at most six body passes for each loop. Each measurement
+uses a budget that allows every input to return.
+
+| Example and budget | Construction | One-qubit gates | Two-qubit gates | Toffolis | Peak qubits | Depth |
+|---|---|---:|---:|---:|---:|---:|
+| Ordinary loop, 31 | Control gates | 948 | 104 | 612 | 170 | 1,265 |
+| Ordinary loop, 31 | Step machine | 460 | 326 | 354 | 181 | 639 |
+| Unequal routes, 3 | Control gates | 3 | 0 | 0 | 14 | 1 |
+| Unequal routes, 3 | Step machine | 6 | 6 | 0 | 14 | 12 |
+| 2-bit shift, 14 | Control gates | 44 | 10 | 22 | 26 | 52 |
+| 2-bit shift, 14 | Step machine | 78 | 19 | 53 | 35 | 81 |
+| 3-bit shift, 19 | Control gates | 108 | 18 | 56 | 42 | 104 |
+| 3-bit shift, 19 | Step machine | 134 | 49 | 132 | 62 | 165 |
+| 4-bit shift, 24 | Control gates | 172 | 28 | 103 | 60 | 147 |
+| 4-bit shift, 24 | Step machine | 190 | 95 | 242 | 99 | 273 |
+| 5-bit shift, 29 | Control gates | 260 | 40 | 165 | 83 | 227 |
+| 5-bit shift, 29 | Step machine | 254 | 157 | 383 | 146 | 405 |
+| 6-bit shift, 34 | Control gates | 352 | 54 | 239 | 109 | 289 |
+| 6-bit shift, 34 | Step machine | 326 | 235 | 555 | 203 | 561 |
+| 8-bit shift, 44 | Control gates | 556 | 88 | 424 | 170 | 434 |
+| 8-bit shift, 44 | Step machine | 494 | 439 | 992 | 347 | 945 |
+| Nested shifts, 53 | Control gates | 288 | 106 | 357 | 139 | 405 |
+| Nested shifts, 53 | Step machine | 1,468 | 2,810 | 5,169 | 1,675 | 1,527 |
+| Draining shifts, 85 | Control gates | 868 | 248 | 847 | 310 | 1,039 |
+| Draining shifts, 85 | Step machine | 4,744 | 9,342 | 18,285 | 5,614 | 4,939 |
+
+Run `cargo test -p bennett-emit --test apply controlled_apply -- --nocapture` for the counts and
+boundary checks. The simulator compares amplitudes with direct evaluation at the return
+boundaries for shift widths 2 through 6 and for the nested example. The bit-level runner
+checks every 8-bit input at budgets 0 through 45, with zero and patterned destinations, and
+all 4,096 inputs to the 12-bit draining example at budget 85, with patterned destinations.
+For 8, 9 and 10 short-circuit pairs with early returns, automatic mode emits the same
+gate lists as forced dispatch, with 3,343, 4,544 and 5,999 gates respectively.
+The literal-switch loop test selects the default edge back to an unchanged word.
+Nonzero inputs exhaust the budget in both modes because that edge never shifts the word.
+
+**Arithmetic counts.** The table counts native Toffolis for each gadget, including
+the reversal that clears its own work wires after copying the result. An `or`
+of two words with distinct variable bits uses one Toffoli per bit pair by
+complementing the inputs and result of an AND. For a product
+of two words with distinct variable bits, `P` counts bit pairs in the retained columns,
+`F` counts full adders that produce a carry and `H` counts half adders that produce a
+carry. The product uses `2(P + 2F + H)` Toffolis, or `6w² − 6w` for two words of width
+`w ≥ 2` with a double-width result. The general remainder uses `6pm` for a dividend
+with `p` possible significant bits and a divisor with `m`. A general unsigned quotient
+uses `6pm − 2m` Toffolis. An eight-bit unsigned quotient at `B = 2` including its zero
+test, output and fault XORs, and full reversal uses 2,331 two-qubit gates and 772 Toffolis
+and peaks at 520 qubits. For independent `w`-bit signed operands, both trial widths
+are `w`. The two input negations and one result negation add a total of
+`6 max(2w − 3, 0)` Toffolis, including local reversal. The zero test for a divisor
+of `m` distinct variable bits uses `2(m − 1)` for `m ≥ 1`. A known nonzero modulus
+needs no zero-test gates, and a power-of-two modulus needs no reduction gates.
+
+| Operand width `w` | Product, `6w² − 6w` | Remainder, `p = 2w, m = w` | Variable divisor zero test, `2(w − 1)` |
+|---:|---:|---:|---:|
+| 4 | 72 | 192 | 6 |
+| 6 | 180 | 432 | 10 |
+| 8 | 336 | 768 | 14 |
+| 64 | 24,192 | 49,152 | 126 |
+
+For a variable shift of an independent `w`-bit word by a `w`-bit amount, a logical stage
+at distance `d` uses `2w − d` Toffolis. An arithmetic right stage uses `2(w − 1)`.
+If `t` is the number of trailing zero bits of `w`, the range comparison uses `w − t − 1`
+Toffolis, and clearing an out-of-range result uses `w`. The gadget doubles the sum of
+these costs to clear its work wires after copying the result.
+
+A switch at the start of dispatch with `k` explicit cases and a selector made of `w`
+distinct variable bits uses `k(w − 1)` Toffolis for the case matches. The default guard
+uses XOR gates. With separate targets that return constants, the complete circuit
+uses `2k(w − 1)` Toffolis, including reversal.
+
+The C Grover test uses the ordinary predicate that sums the decimal digits of an 8-bit
+input and checks for 12. At `B = 40` and two Grover iterations, the emitted gates and direct
+evaluation give the same amplitudes after each `apply` and before measurement. They also
+give the same measured result with the same seed. Each emitted circuit releases its
+scratch in zero.
+
+The complete `mulmod` applies a double-width product followed by remainder with
+modulus `2^w − 3` held in an ordinary value. Both modes emit the same gate list at
+`B = 7`. For `3 ≤ w ≤ 64`, reversing both gadgets after copying the result gives
+`2((6w² − 6w) + 6(2w)w) = 36w² − 12w` Toffolis. At width two the modulus is
+one, so the remainder takes no gates and the complete circuit uses 24 Toffolis
+for the product and its reversal. Peak qubits include both inputs, the output and
+the fault register.
+
+| Operand width `w` | One-qubit gates | Two-qubit gates | Toffolis | Peak qubits | Depth |
+|---:|---:|---:|---:|---:|---:|
+| 2 | 0 | 24 | 24 | 23 | 34 |
+| 3 | 440 | 765 | 288 | 165 | 440 |
+| 4 | 780 | 1,436 | 528 | 282 | 754 |
+| 6 | 1,748 | 3,402 | 1,224 | 612 | 1,622 |
+| 8 | 3,100 | 6,200 | 2,208 | 1,070 | 2,814 |
+| 64 | 196,860 | 422,336 | 146,688 | 65,862 | 166,110 |
+
+Run `cargo test -p bennett-emit --test apply controlled_apply::mulmod -- --nocapture`
+to repeat the measurements. At widths 4, 6 and 8 the simulator compares exact
+amplitudes with direct evaluation at budgets 6, 7 and 8. The bit-level runner checks
+all operand pairs at widths 2, 3, 4, 6 and 8, and 128 sampled pairs and five corner pairs at
+width 64. It checks unchanged inputs, XOR into the two destinations, and zero scratch.
+
+**In-place modular multiplication.** The compiler can reuse a residue word in a
+single shift loop. It recognises an unsigned product followed by a remainder,
+including a direct helper that returns that pair of operations. The loop carries
+the remainder back as its next residue. A conditional update can use the low
+exponent bit and pass the old residue through the other route. The exponent shifts
+right by one each pass, and the base is squared and reduced by the same modulus.
+The test can sit before the body or at its end.
+
+For up to eight independent input qubits carrying the exponent, the compiler can
+prove the recurrence over every definite input. It follows the copied calls and
+returns and transfers the values on each feasible edge, including distinct entries
+to the loop and iterations with multiple updates. The block form supplies the
+private object's fixed base and its input bytes at entry. Loads and stores must
+use addresses fixed at their sites. The proof carries the private byte versions
+through those accesses and joins the definite initial residue, base and modulus
+across the reached routes.
+
+The proof follows preserved projections of the exponent and checks the exact
+products and squarings. Each stage takes the factor carried by the preceding
+modular square, even when successive factors have the same numerical value.
+When the first definite product could be either a square or a residue update,
+the proof checks its role against the subsequent uses and the complete return.
+A pending product records the factor stage and the residue version read at
+multiplication. Its reduction can advance only that same residue version. A
+product using the definite initial residue must be reduced before any update.
+The observed updates occur in stage order, at most once per exponent bit.
+For every input the scheduled enable must match an update the program reaches
+and takes. An even update needs a nonzero remaining exponent as well as a clear
+low bit. Every instruction and terminator in a complete return counts against
+the original budget. After each update the proof tracks a fresh set of opaque
+residue bits. Their last version must match all returned bits in order, including
+every output field and any untouched image bytes. A return that reaches no
+update must give the same initial residue. The proof requires exact conversions,
+a nonfaulting route, and an inverse for each scheduled multiplier.
+
+The compiler charges a fixed allowance per applied call, independent of its
+step budget, for fact visits, copied slots and byte versions, factor checks,
+return steps, the bytes read and bits built or compared, and the gates built or
+scanned. The new proof compares the completed circuit with the existing
+lowering. It requires no increase in Toffolis, scratch or peak qubits. The
+interface stays the same, so a reduction in scratch also reduces the peak.
+It prefers a reduction in Toffolis or scratch. When both tie, it requires fewer
+one- and two-qubit gates in total and no increase in isolated depth. The
+allowance also covers a replay with the other role for an ambiguous initial
+product. Exhausting it keeps the existing lowering.
+
+The structural proof also serves wider exponents and exponents already combined
+with constants. It checks the data flow before allocating the residue. The product has one
+use. The old residue can feed the update, pass through the skipped route or leave
+the loop before another update. The initial residue must be a known value below the
+known modulus, which fits in 64 bits. The remainder preserves that bound. The
+compiler checks the widths of the products, squarings and output conversions.
+When checking a route, the compiler records the comparison value for that edge
+before it transfers any block arguments. Each multiplier must have a computed
+and verified modular inverse. An upper bound on the full route length, including
+calls, returns, branches and exits, must fit the applied function's single budget.
+The shift gives the pass count independently of that budget. Any failed proof
+leaves the existing compilation and fault behaviour in use.
+
+Ordinary emission finds the first qubit-dependent jump and supplies the
+number of successful steps before it. A resolved indirect call can enter the
+definite prefix just like a direct call. The compiler recognises the loop shape
+before saving its entry slots and circuit position. It keeps that entry while
+control stays inside the loop and tries the proof at the first qubit-dependent
+jump. Control that reaches the loop exit with every jump definite keeps ordinary
+emission. Both constructions use temporary wire identities. The compiler merges
+overlapping or adjacent interface ranges and maps each resulting span with one
+offset. Overlapping arguments keep sharing the same wires, and layout storage
+depends on the number of spans. Only the selected block's scratch range must fit
+the caller's wire placement. The compiler charges the
+entry and the longest loop route before trying an exit. It requires a successful replay
+of the zero-exponent exit when the original entry comparison can take it.
+When that comparison excludes zero and skipping its exit is needed for the proof, automatic
+emission also tries the prior control construction. For this structural candidate the comparison
+requires an improvement in at least one counted resource, with Toffolis, scratch, peak qubits,
+one- and two-qubit gates and isolated depth all equal or lower. It counts the complete
+compute, copy and reversal. The value proof uses the Toffoli and scratch priorities described above.
+Each exit replay stops at its remaining budget. The replays use the initial residue or fresh
+symbolic residue bits. Inside the loop frame it follows only lossless conversions
+and unconditional transfers, since it has replaced the loop's computation.
+After a return to a caller it has the caller's suspended state, including the
+private byte versions, and can follow memory accesses. A successful replay
+must end with the same residue bits in the output. A possible fault, unresolved
+choice or unknown result keeps ordinary emission. The replay charges every step
+against the original budget. It can elide a proved store and load on the way
+out because only the result and fault are visible after the call. Functions
+using dynamic stack operations keep ordinary emission.
+
+For an `n`-bit residue the gates accumulate the modular product in an `n + 1`-bit
+temporary word by adding one constant per set residue bit under the update control.
+Each modular addition subtracts the
+modulus, restores it when the subtraction is negative, and clears that decision.
+A controlled exchange puts the new value in the residue. Subtracting the product
+of the new residue and the inverse multiplier clears the old value from the
+temporary word. The controls leave the residue unchanged on an unused update.
+The temporary and adder work qubits return to zero on each pass. At the end the
+oracle XORs the residue into the target and reverses the computation to release
+its work qubits.
+
+Run `cargo test -p bennett-emit modular` for the gadget and the proof and fallback checks.
+
+**Period finding from C.** The C square-and-multiply function receives the whole
+eight-bit exponent register in one `apply` with `B = 96`. The compiler schedules
+eight controlled passes using the same residue word through the copied call.
+The test requires this in-place construction and checks the amplitudes immediately
+after the oracle against direct evaluation, then runs Fourier gates in device IR
+before the measurement written in C. The exponent probabilities agree with the exact
+Fourier sum to within `5.6e-16` for 15 and `2.5e-16` for 21.
+
+The hand-built oracle uses ripple-carry modular additions of constants to multiply
+in place under each exponent bit. The adder omits the unused top carry. The inverse
+multiplier clears the multiplication's temporary word. The oracle copies its residue
+by XOR and reverses the computation. The bit-level test checks both circuits on all
+256 exponents with zero and patterned destinations. It checks the preserved exponent,
+the XOR of the expected residue, the fault bits, and the cleared scratch.
+
+Gate counts and depth cover the exponentiation. Both gate lists use the same
+cancellation of adjacent identical Toffolis and count a Toffoli as one native gate.
+The isolated peak includes eight exponent, eight output and five fault qubits,
+including the output's high zero bits. Scratch is the peak beyond those 21 qubits.
+The harness peak is measured by running each oracle inside the same C harness with
+the Fourier gates. It includes two further five-qubit fault registers that remain
+live across the exponentiation.
+
+| Modulus and base | Oracle construction | Toffolis | Isolated peak qubits | Scratch | Harness peak qubits | Oracle depth |
+|---|---|---:|---:|---:|---:|---:|
+| 15, base 7 | C, in-place updates | 1,552 | 37 | 16 | 47 | 3,695 |
+| 15, base 7 | Hand-built, controlled modular multiplications | 1,552 | 37 | 16 | 47 | 4,015 |
+| 21, base 2 | C, in-place updates | 9,240 | 40 | 19 | 50 | 22,459 |
+| 21, base 2 | Hand-built, controlled modular multiplications | 9,240 | 40 | 19 | 50 | 24,059 |
+
+Both C oracles match the hand-built Toffoli counts and full harness peaks. Before
+the in-place update, the C oracles used 3,228 and 18,999 Toffolis and peaked at
+543 and 763 qubits in the harness. They retained intermediate products, remainders
+and guards across passes. The in-place construction reuses the residue and the
+accumulator and adder work qubits. The benchmark enforces the factor-of-two limit
+on both the Toffoli count and the full harness peak.
+
+The C rows were measured on the marker interface's form of the program (`emitted_shor.rs`), removed with that
+interface on 2026-12-01. The handle form equals them: [Shor for 15 and 21 against the hand-built circuit](front.md#shor-baseline),
+`front/test.sh --test handles_shor_baseline -- --nocapture`.
+
+**Private-block argument passing.** The emitter test models the scalar form
+in `docs/HANDLES.md`, sections 6 and 8.3. It compares the register form with a
+scalar wrapper that passes the same eight input and output bits through private
+memory. It uses the front's lowered exponentiation for 15, an eight-bit
+identity and the eight-bit predicate `x == 42`. An image containing the scalar
+function pointer and two zeroed 64-bit members is copied into a block at address
+16. An input byte overwrites the low byte of the second member. The wrapper loads
+the pointer and the full 64-bit argument, calls the function through the pointer,
+and stores the 64-bit result in the third member. The output is its low byte.
+
+The fixture assumes successful placement and field checks. The chosen block is
+free and outside the heap and live stack, with the same address for every input
+and budget. The field widths, offsets and directions are fixed in the program. Today's register-form `apply` charges six instructions to copy
+the image, one to write the input, one to enter the wrapper and one to load the
+output. The handle device does the setup and extraction outside the budget and
+passes the block address in the entry state. The model also charges a return to
+pass the extracted byte to today's XOR destination. The budget includes the
+wrapper body and the adapter to the same eight-bit function. The exponentiation
+has 96 steps available in each case plus the model's wrapper and adapter charges.
+
+Both circuit lists use the adjacent Toffoli cancellation above. An operation is
+a gate, scratch allocation or scratch release. The isolated interface holds
+21 qubits. The Shor harness peak is counted with the same register allocations
+as the period-finding test. The Fourier gates only use the live exponent
+register. For every row the test compares all 256 inputs with the executor and
+checks both zero and patterned XOR destinations and zeroed scratch.
+
+| Function | Input form | Construction | One-qubit | Two-qubit | Toffolis | Isolated peak | Harness peak | Operations | Inputs agreed |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Identity | Registers | Definite | 0 | 8 | 0 | 21 | — | 10 | 256/256 |
+| Identity | Private block | Definite | 0 | 40 | 0 | 37 | — | 42 | 256/256 |
+| Predicate | Registers | Definite | 20 | 1 | 14 | 28 | — | 37 | 256/256 |
+| Predicate | Private block | Definite | 20 | 19 | 14 | 37 | — | 55 | 256/256 |
+| Shor 15, base 7 | Registers | In-place, eight passes | 962 | 3,236 | 1,552 | 37 | 47 | 5,752 | 256/256 |
+| Shor 15, base 7 | Private block | Step machine, 99 ticks | 98,796 | 186,069 | 86,810 | 7,875 | 7,885 | 371,677 | 256/256 |
+
+At baseline, the direct-call and definite indirect-call variants reproduced
+the register counts for identity and predicate. The private block stores eight nonconstant
+input bits and eight identity or one predicate result bits. Each stored bit
+accounts for one retained qubit and two CNOTs including the inverse. Both
+loads of field values reuse the stored bit references, and all image values
+are definite. The stores account for all 16 qubits and 32 CNOTs added to
+identity and all nine qubits and 18 CNOTs added to predicate.
+
+In the baseline Shor fixture a direct call through the adapter also reproduces
+the register counts. A definite indirect call without memory leaves the in-place
+construction and emits 1,306 one-qubit gates, 570 two-qubit gates and 3,228
+Toffolis, with a peak of 533 qubits (543 in the harness) and 5,106 operations.
+The in-place proof follows direct calls and lossless conversions. The
+indirect call and its address instruction lie outside that proof. The block
+also stores its result after the input-dependent loop, which requires the
+step machine. To separate dispatch from the wrapper, forcing the register
+form to use the step machine at the same 99 ticks uses 98,796 one-qubit gates,
+183,785 CNOTs and 82,280 Toffolis. It peaks at 6,741 isolated qubits and
+6,751 in the harness, with 364,863 operations. Thus 80,728 of the extra
+85,258 Toffolis already occur in register-only dispatch. At the usual budget
+of 96 the forced register form emits 93 ticks and uses 74,228 Toffolis.
+
+Against the matched dispatch run, the wrapper adds 2,284 CNOTs, 4,530
+Toffolis and 1,134 peak qubits. These counts include dispatch through the
+wrapper's returns and the guarded result stores. The memory counters attribute
+234 retained qubits and 1,360 gates, including the inverse, to fixed-address
+memory. The eight input copies account for eight of those qubits and 16 of
+those gates. The remaining memory cost comes from guarded writes to the
+result, attempted on different return ticks.
+
+After extending the modular proof through the wrapper, the register rows stay
+at the counts above. The private-block measurements in automatic mode are:
+
+| Function | Construction | One-qubit | Two-qubit | Toffolis | Isolated peak | Harness peak | Operations | Inputs agreed |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Identity | Definite | 0 | 40 | 0 | 37 | — | 42 | 256/256 |
+| Predicate | Definite | 20 | 19 | 14 | 37 | — | 55 | 256/256 |
+| Shor 15, base 7 | In-place, eight passes | 962 | 3,252 | 1,552 | 45 | 55 | 5,768 | 256/256 |
+
+At that step, Shor's definite indirect call without the block matched the
+register form. The block retained eight input copies, accounting for all 16 additional CNOTs
+and eight additional qubits. The benchmark checks the Toffoli count and both
+peaks against twice the hand-built circuit's counts.
+
+Sharing source bits for unconditional stores removes the remaining copies.
+The private-block and register forms now have the same counts in automatic mode.
+
+| Function | Construction | One-qubit | Two-qubit | Toffolis | Isolated peak | Harness peak | Operations | Inputs agreed |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Identity | Definite | 0 | 8 | 0 | 21 | — | 10 | 256/256 |
+| Predicate | Definite | 20 | 1 | 14 | 28 | — | 37 | 256/256 |
+| Shor 15, base 7 | In-place, eight passes | 962 | 3,236 | 1,552 | 37 | 47 | 5,752 | 256/256 |
+
+Run `cargo test -p bennett-emit --test handle_price -- --nocapture` to repeat
+the measurements.
+
+<a id="block-apply"></a>
+
+**`apply` to a block** (`compile_block_apply`, `crates/emit/src/apply/block.rs`) is compiled by the same
+constructions, with one budget for the whole applied function. The device resolves the instruction's operands
+after its checks (`bennett_exec::BlockApplyInput`): the block's base and size, each field's qubits and the
+address of its first byte, the control qubits, the five low fault qubits, and a placement or setup failure as
+the result on every input; while it compiles, its memory holds the image in the block, as every input's run
+starts (the bytes are put back after). The applied function's one argument is the base, a definite value. Its
+private memory is that memory with each *in* field's qubits in its bytes, least significant first, the unused
+high bits 0: only those bytes become symbolic, so an image costs the emitter host memory only where an
+instruction reaches it. Setup and extraction take no steps. A return of the applied function gives the *out*
+fields' bits as the private memory holds them at that return, whichever construction reaches it, and the copy
+XORs them into the *out* fields' qubits, which the wire layout places first, in list order; a fault code goes
+into the fault qubits. Each copy is enabled where every control is 1: the controls' AND is computed into fresh
+wires inside the copy and cleared there, so an `apply` without controls gets the gates of the register form and
+the compute and undo halves never depend on the controls. A result known before any step (a failed placement
+or setup, then a budget of 0) is copied under the controls without planning the function. In fields take part
+in the address proofs as argument registers do. A load in the applied function's entry block before any store
+or call (the block not entered again) reads the memory at entry, so the call planner's constants take the
+image's bytes outside the in fields: a function pointer in the image, as the library's scalar forms pass the
+function they apply (`bq_w1` in `front/include/bq.h`), is one call, not a copy of every function of its type.
+The analysis keeps no other memory facts: a load after a jump, a store or a call is unknown to the planner
+(a debt in "Not yet").
+Words wider than 128 bits (out fields can be) are compared bit by bit, never as integers. Shor for 15's
+`modexp` of `examples/shor.c`, written as a device program (the block `{base, modulus, exponent,
+residue}`, the fixture's `powmod`), compiles at its measured budget of 100 steps to the register form's
+circuit: 962 one-qubit gates, 3,236 CNOTs, 1,552 Toffolis, 16 scratch wires (37 qubits with its interface).
+With one step less, an input ends at the budget, and the step machine's circuit has 74,162 Toffolis. With
+`powmod` inlined at clang `-O2`, the value proof gives the same in-place counts at the finishing budget of 99 steps.
+At 98 steps the step machine gives the budget fault for exponent 255. Tests
+(`crates/emit/tests/block_apply.rs`) compare the simulator's direct evaluation with this circuit on the
+executor's gate compiler path, state against state: in the small cases with every value of every in field
+present and out, fault and control qubits in superposition (unequal amplitudes and phases on the fault qubits
+in one), and the 72-qubit field one input position at a time, each of the 72. They cover control gates, the
+step machine and private memory, budgets one below, at and one above the measured steps, the exact fault code
+of each input (8, 19 to 24 and the faults of ordinary code), placement, setup and zero-budget results, fields
+over 64 and over 128 qubits, partial bytes, shared *in* qubits, an out field in the fault register's sixth
+qubit (a result, not a fault), controls, the checks of 6.2 and the compiler's own interface checks (an
+unmarked function, a control at the last wire), a function pointer in the image beside a recursive function of
+its type, and a 512 KiB image under a 192 MiB address-space limit. A varying address inside the block is
+refused by name, as for any memory outside declared data ("a proved address bound within a declared memory
+region"): a cost and coverage debt.
+
+The counting and OpenQASM devices use the compiler for each `apply` they reach. Pass
+`--apply-circuit auto` to run the same gates on the simulator, or `--apply-circuit step-machine`
+to select instruction dispatch whenever control depends on qubits. These modes implement the
+machine's fault semantics, writing fault codes into the program's register. The reference
+simulator run is `bennett run --machine-meaning` with its default direct evaluation.
+
+Before consulting the budget, the emitter checks every instruction and terminator in every
+planned function copy, including those in bypassed blocks. Planning follows each path until an
+unconditional instruction fault or a call with no possible returning target. The emitter summarizes
+possible returns with unconstrained function arguments. It schedules direct callees before their
+callers and propagates newly found returns to dependent summaries. A copied frame retains the control
+facts from a summary used to rule out its return, including when the frame would otherwise skip the
+constant analysis. A call at the stopping point stays in the plan. It can fault there or enter a copied frame that
+will fault or exhaust the budget. In that frame, each attempted instruction uses the same budget as
+the call that entered it. Other live predecessors can still reach a shared continuation.
+
+A proved shift amount uses fixed wiring and a proved switch selector follows one target. A qubit-held amount
+uses the shift circuit. A switch with several possible edges uses step machine dispatch.
+
+Each function copy has one word of facts per slot, shared across blocks and visits. Within
+a block, an operand can use the word just computed there. An absent word means its facts
+are pending. The first word supplies the initial facts. When words meet, matching constants
+and matching argument bits survive. Conflicts and other computed qubit bits become unknown bits
+identified by slot and bit index. The analysis starts at the entry and follows the selected
+edge when a conditional jump or switch folds to a constant. For a qubit-held condition it
+follows both edges. For a qubit-held switch selector it follows the cases and default its
+bit facts permit. It waits for operands whose facts are pending. Reachability can grow as
+more facts arrive, including on later loop visits. Dispatch starts with the possible switch edges
+and indirect targets recorded by the analysis. It reads the selector or address for the current
+visit and combines each match with the incoming dispatch bit.
+Refusals for given arguments apply at every budget, including zero.
+
+The controller resolves the targets and arguments first, keeping dangling and aliased
+handles as enclosing faults. It checks entry frame space, then builds and validates the
+whole circuit before sending an allocation or gate for that `apply`. A compiler refusal stops
+the enclosing run and leaves the result and fault registers as supplied. An unsupported-operation
+error identifies the function, operation, block and instruction index, and the construction needed.
+Other compiler errors report an invalid circuit interface or exhausted wire address space.
+
+**Faults for some argument values.** With a fault register that starts at 0, measuring it afterwards finds a
+fault with probability equal to the total weight of the faulting configurations, and the state collapses onto
+the outcome found; nothing in the program learns more than that one measurement shows. The executor sees every
+configuration.
+It counts each `apply` execution that faulted for some configuration of nonzero amplitude, with their weight,
+in the run statistics. By default such an `apply` of the register form stops the run (an `apply` to a block
+writes its fault codes in its fault register in every mode) with the run error `region fault`, leaving the
+state as it was before the `apply`. Either `--allow-region-faults` or `--machine-meaning` lets the run go
+on, for programs that read their fault registers on purpose (`examples/device/fault.bn`). Programs from `front` are
+always run with the stop in the tests. The stop is the simulator's ("The simulator's own stops and reports",
+below); the program's meaning is the fault code in the register.
+
+## Not yet
+
+- **The call planner knows the image's bytes only in the applied function's entry block**, before its first
+  jump, store or call. A function pointer loaded from the image after an unconditional jump, or after a store to
+  another byte, is unknown to the planner, which then plans every function of its type and refuses the `apply`
+  by name if one of them cannot be copied (witness: `a_pointer_loaded_after_a_jump_is_refused_by_name` in
+  `crates/emit/tests/block_apply.rs`, with a recursive function of the pointer's type beside it, "recursive call
+  frames"; the simulator gives 7). Route: memory facts in the constant analysis along control flow, the image's
+  known bytes carried across edges, met at joins and removed by any store or call that may change them.
+- **The modular value proof enumerates up to eight independent exponent qubits.** Wider inputs, or
+  recurrences that cannot be followed with exact value transfers and fixed-address memory operations,
+  use the existing lowering. Route: reuse common facts along edges without enumerating the entire
+  exponent domain.
+
+| Refused inside emitted `apply` | Construction needed |
+|---|---|
+| A reachable direct or indirect call candidate that recurses or raises the copy total above 16,384 slots and program points | Shared call frames and return positions |
+| An indirect call whose joined address bits admit an impossible recursive target, for example addresses 1 and 2 held in a loop parameter | Track sets of possible addresses at joins if a measured program needs the precision |
+| `retaddr` | Pass the suspended callers' return sites in one field of the apply input and derive the applied function's return sites from its copied calls |
+| Varying-address `load` or `store` without a proved bound within a declared memory region | Prove the range or declare its full span |
+| `setjmp`, `longjmp` | Private memory and non-local control transfer |
