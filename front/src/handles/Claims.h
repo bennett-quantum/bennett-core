@@ -1,5 +1,5 @@
 // What an attribute or a metadata attachment on a call tells LLVM, for the declaration check of the handle
-// interface (docs/DESIGN.md, "The declaration check"), and the removal of claims from calls through a pointer.
+// interface (docs/design/front.md, "The declaration check"), and the removal of claims from calls through a pointer.
 //
 // An attribute or a metadata attachment only gives the optimiser permission to do something (delete, merge, move or
 // speculate a call, assume what it does to memory or returns), or limits it, or says how arguments are passed.

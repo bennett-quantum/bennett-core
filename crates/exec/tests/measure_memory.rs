@@ -1,4 +1,4 @@
-//! `measure iN [ADDR]` (`docs/DESIGN.md`, "Qubits in memory"; the maintainer's decision M2 of 2026-11-16):
+//! `measure iN [ADDR]` (`docs/design/device.md`, "Qubits in memory"; the maintainer's decision M2 of 2026-11-16):
 //! the `N` bits from bit 0 of the integer at the address, little-endian, read as a load reads them. The bits
 //! of bytes that hold qubits are sampled jointly and the state collapses onto them, only those bits; the bits
 //! of other bytes are the memory's. A byte whose eight bits were all measured is ordinary memory again,

@@ -1,4 +1,4 @@
-//! Registers wider than 64 qubits (`docs/DESIGN.md`, "The device program"): the simulator stores one in
+//! Registers wider than 64 qubits (`docs/design/device.md`, "The device program"): the simulator stores one in
 //! several columns of at most 64 qubits, which must not show in what a program finds. Checked at the widths
 //! 64, 65, 128 and 1000: values set by gates across the column boundary, correlations between qubits in
 //! different columns, `apply` with arguments and results of 65 and 128 qubits, releases of whole registers

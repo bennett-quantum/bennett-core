@@ -1,5 +1,5 @@
 //! Raw-sweep acceptance, independently constructed bit patterns. Requirement:
-//! the NaN decision of the afternoon of 2026-11-16 (`HANDOFF.md`, "Decisions in force") and
+//! the NaN decision of the afternoon of 2026-11-16 (`docs/records/2026-11-16-decisions.md`, "Decisions the maintainer took on 2026-11-16, in the afternoon") and
 //! rt/libgcc/README.md's exact rule.
 
 use std::path::Path;

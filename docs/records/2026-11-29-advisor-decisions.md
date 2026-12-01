@@ -2,7 +2,7 @@
 
 ## Decisions the advisor took, 27 to 29 November
 
-Each cheap to reverse and listed in `HANDOFF.md` for the maintainer to confirm or reverse; the newest first.
+Each cheap to reverse and listed in [the December 1 decisions record](2026-12-01-decisions.md#decisions-in-force) for the maintainer to confirm or reverse; the newest first.
 
 - **2026-11-29, coverage counts are not limits.** Seeds, random-program counts, samples and repetitions in tests stay
   named test parameters, outside the rule on numeric limits: exhaustive where the domain is small (the 256 inputs of
@@ -15,7 +15,7 @@ Each cheap to reverse and listed in `HANDOFF.md` for the maintainer to confirm o
   needs more than `B` frames per input; the smaller count wins, with no host-memory stop as the answer. A proof
   prefers an a-priori lower bound of the emission it replaces and says where it must emit and count instead. The
   choice over declared memory replaces the address refusal. One unit of emitter work is one cell visited or one gate
-  emitted, written once in `docs/DESIGN.md`; the charge weights and the unchecked gate bound give way to the
+  emitted, written once in [the emitter note](../design/emitter.md); the charge weights and the unchecked gate bound give way to the
   constructions' own counts. A test that pins a construction states the `B` it holds for, and every changed row is
   reported. The device's memory size (B14, B15) is the maintainer's. Reason: each replacement must be a count the
   program or a specification gives.
@@ -27,9 +27,9 @@ Each cheap to reverse and listed in `HANDOFF.md` for the maintainer to confirm o
   the coherent class is restated shape by shape in handle form and does not shrink without the maintainer; ordinary
   C from plain clang stays accepted; primitives through pointers only where the mark is (widening that is the
   maintainer's); the old marker names get a refusal by name; `--region-budget` goes with the commit;
-  `docs/NorthStar.md` is not touched. Reason: nothing measured or tested may be lost by silence.
+  [`docs/history/NorthStar.md`](../history/NorthStar.md) is not touched. Reason: nothing measured or tested may be lost by silence.
 - **2026-11-28, cost rule.** "No measured table worse" means no row worse in Toffolis, scratch or peak qubits; more
-  CNOTs or depth on a row that improves those is reported, not refused (`docs/DESIGN.md` names the resources).
+  CNOTs or depth on a row that improves those is reported, not refused ([the emitter note](../design/emitter.md) names the resources).
   Reason: those are the costs the emitter orders by, and the benchmark is stated in Toffolis. The row it admitted:
   register form at `-O2`, `B` = 100: Toffolis 3,144 → 1,552, scratch 496 → 16, CNOTs 518 → 3,236, depth 3,194 → 3,695.
 - **2026-11-28, the simulator's dropped amplitudes.** A document statement and a count, not a change of the model:

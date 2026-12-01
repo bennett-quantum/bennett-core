@@ -1,4 +1,4 @@
-// bennett-front's part of the declaration check of the handle interface (docs/HANDLES.md, section 4; docs/DESIGN.md,
+// bennett-front's part of the declaration check of the handle interface (docs/HANDLES.md, section 4; docs/design/front.md,
 // "The declaration check", rule 7), run on every module before anything else.
 #pragma once
 

@@ -1,4 +1,4 @@
-//! Independent dense and bijection checks of gates, controls, `apply` and reversal (`docs/DESIGN.md`, "Tests").
+//! Independent dense and bijection checks of gates, controls, `apply` and reversal (`docs/design/device.md`, "Tests").
 //! Run: cargo test -p bennett-exec --test independent_oracles -- --nocapture
 
 mod oracle_support;

@@ -4,13 +4,13 @@
 whole-world test reference, a model of `mark`, `rewind` and machine states in superposition; it was removed
 with them. Rungs 1 and 2 are now checked on `bennett-exec` against native only, and the runner runs those
 stages alone; the "both implementations" results below are the measurements of 2026-11-16/17 and are not
-repeated. Restoring the second implementation is a debt (`HANDOFF.md`, "Debts"): an independent
+repeated. Restoring the second implementation is a debt ([the dated debts](../../docs/records/2026-11-28-handoff.md#debts)): an independent
 reference of the current device language, of which the planned reference that runs `apply` by its
 construction can be the start.
 
 Rung 2 measured on 2026-11-17 against production base `bd2e384`, with the
 persistent independent interpreter in this revision. **The C portion of all
-three rungs now passes as worded** against [NorthStar §8](../../docs/NorthStar.md).
+three rungs now passes as worded** against [NorthStar §8](../../docs/history/NorthStar.md#8-demo-ladder-success-criteria-each-with-its-acceptance-test).
 The rung-1/rung-3 receipts below remain the earlier 2026-11-16 measurements at
 `5361c717bd4c05068424a0694b62175fb8a3fd36`; those full experiments were not rerun
 for this storage change. Rust and Julia are outside this run.

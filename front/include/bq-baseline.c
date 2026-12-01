@@ -1,4 +1,4 @@
-/* bq-baseline.c: the baseline of bennett-cc's declaration check (docs/DESIGN.md, "The declaration check").
+/* bq-baseline.c: the baseline of bennett-cc's declaration check (docs/design/front.md, "The declaration check").
  *
  * bennett-cc compiles this file with bq-prefix.h included by force, as in every unit, every LLVM pass disabled,
  * and of the user's command only the code-generation options its table names (front/src/driver/BaselineOptions.h): no

@@ -37,7 +37,7 @@ pub struct ClassicalSnapshot {
     /// The step count.
     pub steps: u64,
     /// The allocation count, the last handle given, and each live handle with the simulator's handle of its
-    /// register and the register's width, in handle order (`docs/DESIGN.md`, "Running a program").
+    /// register and the register's width, in handle order (`docs/design/device.md`, "Running a program").
     pub handles: (u64, Vec<(u64, u64, u32)>),
 }
 
@@ -47,14 +47,14 @@ pub struct QuantumSnapshot {
     /// The state of each register id: of each column, for a register stored in several.
     pub registers: Vec<RegisterState>,
     /// The wire table: each run of consecutive live wires bound to consecutive bits of the columns, with
-    /// the bit of its first wire (bit `b` of column `c` is `64 * c + b`), in wire order (`docs/DESIGN.md`,
+    /// the bit of its first wire (bit `b` of column `c` is `64 * c + b`), in wire order (`docs/design/device.md`,
     /// "Running a program"). It says which qubits form which register: without it, two states whose
     /// columns hold the same words but form different registers would compare equal.
     pub wires: Vec<(Range<Wire>, u64)>,
     /// Each basis configuration (one value per register id in use) with its amplitude, in order.
     pub amplitudes: Vec<(Vec<u64>, Complex64)>,
     /// The memory bytes that hold qubits, in address order, each with the register id holding its value
-    /// (`docs/DESIGN.md`, "Qubits in memory"); the classical memory holds 0 there.
+    /// (`docs/design/device.md`, "Qubits in memory"); the classical memory holds 0 there.
     pub cells: Vec<(u64, usize)>,
 }
 

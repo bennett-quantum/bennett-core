@@ -1,4 +1,4 @@
-//! A model test of the simulator's qubit storage (`docs/DESIGN.md`, "Running a program"): seeded random
+//! A model test of the simulator's qubit storage (`docs/design/device.md`, "Running a program"): seeded random
 //! sequences of allocations, releases and allocations again, at the two grains its clients use, compared
 //! after every command with a model that is correct by inspection.
 //!

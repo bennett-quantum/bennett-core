@@ -10,7 +10,7 @@ unchanged at `bennett/docs/Bennett-NorthStar.md`. The status paragraph
 below is iteration 7's and is kept as history.
 
 This document fixes scope and vision. Mechanism is worked out in code and
-recorded in `DESIGN.md`; when the code teaches something this document
+recorded in [the design notes](../design/); when the code teaches something this document
 got wrong, this document is corrected.
 
 **Date:** 2026-10-28. **Status:** vision settled at the level of "what it

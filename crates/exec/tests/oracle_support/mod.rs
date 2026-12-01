@@ -1,4 +1,4 @@
-//! Independent test oracles. Semantics: DESIGN.md "`apply`: a coherent region", "Tests"; SYNTAX.md (the
+//! Independent test oracles. Semantics: docs/design/device.md "`apply`", "Tests"; SYNTAX.md (the
 //! shared reader); SYNTAX.md "Grammar sketch" (rotations). No executor implementation helpers.
 //!
 //! - `permutation::check_bijection(inputs, outputs, step)` accepts any complete, ordered, cloneable state

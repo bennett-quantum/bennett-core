@@ -1,5 +1,5 @@
 /* timer_create is refused by name (`unreachable`) at run time like the other timer calls, until the route in
- * docs/DESIGN.md is built (rt/musl/README.md, "Sleeping"). */
+ * docs/design/runtime.md is built (rt/musl/README.md, "Sleeping"). */
 #include <time.h>
 int main(void)
 {

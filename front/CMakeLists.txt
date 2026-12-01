@@ -37,7 +37,7 @@ add_executable(bennett-front
   src/lowering/Reductions.cpp
   src/handles/UnitMark.cpp
 )
-# A new LLVM attribute or metadata kind stops the build until Claims.cpp classifies it (docs/DESIGN.md, "The
+# A new LLVM attribute or metadata kind stops the build until Claims.cpp classifies it (docs/design/front.md, "The
 # declaration check").
 set_source_files_properties(src/handles/Claims.cpp PROPERTIES COMPILE_OPTIONS "-Werror=switch")
 target_include_directories(bennett-front PRIVATE src)

@@ -227,7 +227,7 @@ database (N=8 Grover below does).
 | Keep classical `main`; add `experiment_coherent_c` as a separate entry | `not handled yet: a call that depends on a qubit, to a function that writes memory or performs quantum operations` (6.85 s) | `marker.c:11`, the call of `experiment_query(2,row)`. The query writes SQLite cursor/VM/allocator memory. The front's documented memory-writing fallback would remove this refusal; today's device already runs it through the hand-written `apply`. |
 
 Both were compiler exit status 3 when measured (2026-11-16). Since 2026-11-17 the front applies a call with
-qubit-dependent arguments whole, whatever memory it writes (`docs/DESIGN.md`, "Applied calls"): the second
+qubit-dependent arguments whole, whatever memory it writes ([Applied calls](https://github.com/bennett-quantum/bennett-core/blob/8229a939/docs/DESIGN.md#applied-calls)): the second
 attempt is accepted, and stage 4 below is its acceptance run. The first refusal stands: musl's startup passes
 `main` by pointer, and a function with quantum operations may not have its address taken, so the C entry is a
 function of its own and `main` stays ordinary. `refusals.py` measures both again.

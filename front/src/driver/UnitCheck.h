@@ -1,4 +1,4 @@
-// The declaration check of one unit before any optimiser pass (docs/DESIGN.md, "The declaration check"; rules 2 to
+// The declaration check of one unit before any optimiser pass (docs/design/front.md, "The declaration check"; rules 2 to
 // 4 there), run by bennett-cc on the unit's LLVM IR as clang wrote it with every pass disabled, against the
 // *baseline*: bennett-cc's own compilation of a unit that only calls each primitive once (bq-baseline.c), which
 // nothing of the user's or the host's reaches (BaselineOptions.h).

@@ -38,7 +38,7 @@ pub struct Options {
     /// their fault registers on purpose. Either way the faults are counted in [`Stats`].
     pub allow_region_faults: bool,
     /// Whether to run the machine's meaning instead of the simulator's strict mode (the default,
-    /// `docs/DESIGN.md`, "Strict mode"). Strict mode adds one diagnostic no device can make, as a sanitizer
+    /// `docs/design/device.md`, "Strict mode"). Strict mode adds one diagnostic no device can make, as a sanitizer
     /// does: an `apply` faulting for only some argument values stops the run. On the machine the fault code
     /// is in the fault register, the program's to measure. Since `qfree` became the partial trace this does
     /// exactly what `allow_region_faults` does.
@@ -201,14 +201,14 @@ pub struct Stats {
     pub region_fault_max_weight: f64,
     /// The size of the undo journal, in reversible mode.
     pub journal_bytes: Option<usize>,
-    /// Memory bytes that hold qubits now (`docs/DESIGN.md`, "Qubits in memory"). Each is an 8-qubit
+    /// Memory bytes that hold qubits now (`docs/design/device.md`, "Qubits in memory"). Each is an 8-qubit
     /// register, counted in `live_qubits` too.
     pub memory_qubit_bytes: usize,
     /// Qubits allocated now, those left over included. The simulator keeps the total within a `u32`
     /// ([`RunError::QubitCount`]).
     pub live_qubits: u32,
     /// Qubits left over now: the columns the simulator keeps for registers released by `qfree` while not
-    /// zero (`docs/DESIGN.md`, "Releasing a register"). A report of the simulator.
+    /// zero (`docs/design/device.md`, "Releasing a register"). A report of the simulator.
     pub leftover_qubits: u32,
     /// Executions of `qfree` (forward) whose register was not zero in some configuration of nonzero
     /// amplitude. A report of the simulator, which no program can read: the release is the partial trace
@@ -218,7 +218,7 @@ pub struct Stats {
     /// summed over those executions.
     pub nonzero_release_weight: f64,
     /// What the simulator dropped after gates in the whole run, reversal included: configurations whose
-    /// nonzero amplitude was at most `f64::EPSILON`, and their weight (`docs/DESIGN.md`, "The simulator's
+    /// nonzero amplitude was at most `f64::EPSILON`, and their weight (`docs/design/device.md`, "The simulator's
     /// own stops and reports"). A report of the simulator, which no program can read.
     pub dropped: Dropped,
     /// Peak allocated qubits, including scratch for simulated applied circuits.
@@ -529,7 +529,7 @@ impl<'m> Executor<'m> {
     }
 
     /// Keeps a step report for each `apply` the run executes from now on and the simulator evaluates
-    /// directly (`docs/DESIGN.md`, "The step report"). Without it the run keeps none.
+    /// directly (`docs/design/device.md`, "The step report"). Without it the run keeps none.
     pub fn keep_apply_reports(&mut self) {
         self.keep_apply_reports = true;
     }

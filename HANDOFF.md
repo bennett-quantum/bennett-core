@@ -35,12 +35,12 @@ for archived branch findings.
    gate too, without refusing a program `main` runs; the test tolerances, none wider than its derivation; the
    emitter's caps (B3 to B11) after [question 11](docs/records/2026-12-01-decisions.md#question-11), no row worse than `main`.
 7. **SQLite in gates, step 1:** the audit's fixes with a proof-credit rule that keeps every call `main` compiles;
-    then the scaling rows (16, 64, 512) on the reviewed step, and the design note's later steps.
+    then the scaling rows (16, 64, 512) on the reviewed step, and the [emitter note's later steps](docs/design/emitter.md#block-apply).
 8. **[Front and runtime debts](docs/DEBTS.md)**, in their order.
 
 ## Open question
 
-restructure. **Open, left by the maintainer until that step is built and measured:** the saved-decision width
+**Open, left by the maintainer until that step is built and measured:** the saved-decision width
 analysis costs more than the emission it would replace in most measured cases (5.7 to 6.4 times on an OR
 countdown, 23.5 at nine input qubits, up to 128 on Collatz at small remaining budgets; less only at long
 budgets), so its cap (B6) and the work allowance (B8) cannot be replaced by "a proof spends at most the replaced

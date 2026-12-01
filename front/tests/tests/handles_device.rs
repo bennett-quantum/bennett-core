@@ -203,7 +203,7 @@ fn run(module: &bennett_ir::ValidModule, seed: u64, observe: Option<u32>) -> Run
 /// The joint distribution of the live registers `width` qubits wide in the snapshot, in handle order: the sum of
 /// the squared magnitudes of the amplitudes of the configurations that hold each tuple of values. A handle names its
 /// register's head column `c` in its low 32 bits, the register's qubit `i` is the wire `c * 2^32 + i`, and the wire
-/// table gives each wire's bit of the configurations (`docs/DESIGN.md`, "Running a program").
+/// table gives each wire's bit of the configurations (`docs/design/device.md`, "Running a program").
 fn registers_of_width(snapshot: &Snapshot, width: u32) -> Distribution {
     let quantum = &snapshot.quantum;
     let live = snapshot.classical.handles.1.iter().filter(|&&(_, _, w)| w == width);

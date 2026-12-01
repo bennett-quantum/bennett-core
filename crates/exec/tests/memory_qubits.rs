@@ -1,4 +1,4 @@
-//! Gates that take addresses (`docs/DESIGN.md`, "Qubits in memory"): a qubit can live at a bit of memory.
+//! Gates that take addresses (`docs/design/device.md`, "Qubits in memory"): a qubit can live at a bit of memory.
 //! Grover with x in memory gives the register form's answers seed by seed, its oracle applied to a register
 //! that x is copied into by controlled X gates; an applied function that reads a byte holding qubits faults
 //! `qubit_memory_access` for every argument value, while the byte beside it is memory; a gate past the end of

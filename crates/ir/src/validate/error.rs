@@ -207,7 +207,7 @@ pub enum Problem {
     #[error("case {0} is repeated or does not fit the switch's width")]
     BadCase(u128),
     /// `measure` of a whole register wider than an integer: copy at most 128 of its qubits into a fresh
-    /// register with controlled X and measure that (`docs/DESIGN.md`, "The device program").
+    /// register with controlled X and measure that (`docs/design/device.md`, "The device program").
     #[error(
         "`measure` of a whole register of {0} qubits gives an integer of at most 128 bits; copy at most 128 of \
          its qubits into a fresh register with controlled X and measure that"

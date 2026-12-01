@@ -1,4 +1,4 @@
-//! The step report of a measuring run (`docs/DESIGN.md`, "The step report"): for each `apply` the simulator
+//! The step report of a measuring run (`docs/design/device.md`, "The step report"): for each `apply` the simulator
 //! evaluates directly, its position among every `apply` the run executed, its function, its budget, the
 //! inputs evaluated, the largest step count among inputs that returned or faulted (the faulting step
 //! counted) and how many the budget ended. Checked against each input run on its own as the entry of a run,

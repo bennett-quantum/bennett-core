@@ -749,7 +749,7 @@ void BodyWriter::call(const Instruction &inst) {
       return;
     }
     // `__builtin_return_address(N)`: the device's code address of the call the frame N levels down returns
-    // to (docs/DESIGN.md, "Return addresses"). LLVM requires a constant level.
+    // to (docs/design/device.md, "Return addresses"). LLVM requires a constant level.
     if (intrinsic->getIntrinsicID() == Intrinsic::returnaddress &&
         intrinsic->getType()->getPointerAddressSpace() == 0) {
       const auto *level = dyn_cast<ConstantInt>(intrinsic->getArgOperand(0));

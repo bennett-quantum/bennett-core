@@ -1,4 +1,4 @@
-//! Independent native witnesses of DESIGN.md "Return addresses" across frames, jumps and inlining.
+//! Independent native witnesses of docs/design/device.md "Return addresses" across frames, jumps and inlining.
 use bennett_exec::{Executor, Options, Outcome};
 use bennett_testkit::{CLANG_FLAGS, CLANG_O2_FLAGS, c_dir, entry, lower, native_build, options};
 use std::collections::BTreeMap;

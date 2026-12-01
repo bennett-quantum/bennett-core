@@ -1,4 +1,4 @@
-//! Handles as integers (`docs/DESIGN.md`, "Running a program"): the register made by the `k`-th successful
+//! Handles as integers (`docs/design/device.md`, "Running a program"): the register made by the `k`-th successful
 //! allocation of a run is named by the integer `k`, from 1, and no integer names two registers of one run. An
 //! `i64` handle holds that integer; a `qN` slot holds it too, above the register's head column in the low 32
 //! bits ([`register_value`]; no instruction lets a program read a `qN` value, and tests of the old layer read

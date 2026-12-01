@@ -1,4 +1,4 @@
-//! `apply`: a coherent region (`docs/DESIGN.md`, "`apply`: a coherent region").
+//! `apply`: a coherent region (`docs/design/device.md`, "`apply`").
 //!
 //! `apply @f(args) -> out, fault budget B` is one step of the run that called it. For each definite value
 //! of the argument registers (each basis configuration of nonzero amplitude), `f` runs on those values, on

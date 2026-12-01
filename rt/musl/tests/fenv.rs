@@ -223,7 +223,7 @@ fn a_direct_read_of_the_flags_is_not_evaluated_away() {
 /// its bits, is accepted at -O0, but clang inlines it at -O2 into the strict caller, which then holds the value, so
 /// the device refuses what native code computes (`3c00 0`).
 #[test]
-#[ignore = "defect: over-refusal of a non-strict _Float16 helper inlined into a strict function at -O2 (docs/DESIGN.md, floating point)"]
+#[ignore = "defect: over-refusal of a non-strict _Float16 helper inlined into a strict function at -O2 (docs/DEBTS.md, floating point)"]
 fn a_non_strict_half_helper_inlined_into_a_strict_caller_is_computed() {
     let source = write_c(
         "fenv_inline_plain",

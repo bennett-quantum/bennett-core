@@ -7,6 +7,7 @@
 - [Non-local jumps (`setjmp`, `longjmp`)](#non-local-jumps-setjmp-longjmp)
 - [Return addresses (`__builtin_return_address`)](#return-addresses-__builtin_return_address)
 - [Decided in code](#decided-in-code)
+  - [Qubits in memory](#qubits-in-memory)
 - [Releasing a register](#releasing-a-register)
 - [The simulator's own stops and reports](#the-simulators-own-stops-and-reports)
 - [Text form](#text-form)
@@ -194,11 +195,11 @@ returns `r`, and to `|a, y, z ⊕ c⟩` where it ends with fault code `c`: a per
 configurations, which undoes itself when applied again with the same memory and the same `B`. Inside `@f` a
 quantum instruction is the fault `quantum_in_region`, `effect` is `effect_in_region` and `exit` is
 `exit_in_region`, each an ordinary stop of the run of `@f`. This is the lifted-oracle contract of the North
-Star (§4.2).
+Star ([§4.2](../history/NorthStar.md#42-execution-semantics-by-tier)).
 
 The executor evaluates it directly (`crates/exec/src/region.rs`); that it does is a claim
 about the tree, checked by its tests ("Tests"), among them an independent reference that carries out the
-construction below on small functions. For each basis configuration of nonzero amplitude it runs `@f` on
+[construction in the model note](model.md#why-a-device-can-carry-it-out) on small functions. For each basis configuration of nonzero amplitude it runs `@f` on
 that configuration's argument values, with an undo journal of its own, until it finishes or has taken `B`
 steps (the next step is the fault `budget`; a run that finished earlier would only have idled), XORs the
 result or fault code into that configuration's `out` or `fault`, and undoes the run. An `apply` is one step of
@@ -209,7 +210,7 @@ Control needs no special form at this level: `if (q) y = f(3)` is an `apply` who
 **One bound for the whole applied function.** `budget B` is one bound on all the steps of `@f`, however its
 loops and calls nest: a step of a loop inside a loop inside a callee counts against the same `B` as any other.
 There is no bound per loop. `B` is an operand, so it may be an ordinary value computed at run time; like every
-ordinary value it is definite when the `apply` executes, so the circuit a device runs for this `apply` (below)
+ordinary value it is definite when the `apply` executes, so the circuit a device runs for this `apply` ([construction](model.md#why-a-device-can-carry-it-out))
 is fixed before it starts. One clock covers all the steps.
 
 ## `apply` to a block
@@ -628,7 +629,7 @@ zero.
 The IR mnemonic tests (`crates/ir/tests/mnemonic_contract.rs`) specify all 36 words independently of
 the production macro, check each reader variant and writer instruction against that specification,
 and reject missing operands. Shared reader/writer swaps cannot hide behind a round trip. The explicit
-macro-expansion mutation trials and their failing tests are recorded in `docs/RECORDS.md`, "IR and CLI mutation pass (2026-11-16)".
+macro-expansion mutation trials and their failing tests are recorded in [IR and CLI mutation pass (2026-11-16)](../records/2026-11-16-mutation-pass.md#ir-and-cli-mutation-pass-2026-11-16).
 
 Independent machine-decision probes (`crates/exec/tests/machine_decisions/` and
 `crates/ir/tests/machine_decisions.rs`) cover every integer measurement width, partial-cell complex

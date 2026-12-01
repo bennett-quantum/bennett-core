@@ -3,7 +3,7 @@
 //! A configuration holds one column per register id: the register's value as an integer. A register
 //! released while zero in every configuration has its column removed or reused; one released while not zero
 //! keeps its column, unnamed and never reused, so the stored state stays the exact purification of the
-//! state after the partial trace (`docs/DESIGN.md`, "Releasing a register"). A register of more than 64
+//! state after the partial trace (`docs/design/device.md`, "Releasing a register"). A register of more than 64
 //! qubits is stored in consecutive columns from its head, whose id its handle names, 64 qubits each; it is
 //! kept or removed whole. Which wire names which bit of which column is the wire table's
 //! (`wire_storage.rs`): allocation and release work on wires, for the controller's registers as for any
@@ -63,7 +63,7 @@ const NEGLIGIBLE_AMPLITUDE: f64 = f64::EPSILON;
 
 /// What the simulator has dropped from the stored state so far: the configurations whose nonzero amplitude
 /// was at most `NEGLIGIBLE_AMPLITUDE` after a gate, and their total weight (squared amplitude). A report of
-/// the simulator, read by no instruction (`docs/DESIGN.md`, "The simulator's own stops and reports").
+/// the simulator, read by no instruction (`docs/design/device.md`, "The simulator's own stops and reports").
 /// A configuration whose amplitude cancelled to exactly zero is not counted: nothing of it was stored. One
 /// of nonzero amplitude is counted whatever its weight: below about 2^-537 its square underflows binary64 to
 /// zero, so `weight` is then a lower bound, and `underflowed` says how many of them added nothing to it.
@@ -119,11 +119,11 @@ pub(crate) struct QuantumState {
     pub(crate) nonzero_release_weight: f64,
     /// What the simulator dropped after gates, over the whole run: never decreased, reversal included.
     pub(crate) dropped: Dropped,
-    /// The memory bytes that hold qubits ("cells", `docs/DESIGN.md`, "Qubits in memory"): byte address to
+    /// The memory bytes that hold qubits ("cells", `docs/design/device.md`, "Qubits in memory"): byte address to
     /// the column of the 8-qubit register that holds the byte's value. Part of the register table.
     cells: BTreeMap<u64, usize>,
     /// The columns left over, in the order they were left: kept by a release that was not zero, with no
-    /// bound wire and no live handle (`docs/DESIGN.md`, "Releasing a register").
+    /// bound wire and no live handle (`docs/design/device.md`, "Releasing a register").
     leftovers: Vec<usize>,
     /// Whether the state stores columns (the simulator); an external device's run only names registers.
     stores_columns: bool,

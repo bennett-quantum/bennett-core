@@ -1,4 +1,4 @@
-//! What `qfree` does beside qubits in memory (`docs/DESIGN.md`, "Qubits in memory"): a `qfree` of a
+//! What `qfree` does beside qubits in memory (`docs/design/device.md`, "Qubits in memory"): a `qfree` of a
 //! register that is not zero and a memory byte holding qubits both keep the qubits in the stored state.
 
 mod common;

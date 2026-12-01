@@ -1,4 +1,4 @@
-//! Qubits in memory (`docs/DESIGN.md`, "Qubits in memory"): gates that take addresses.
+//! Qubits in memory (`docs/design/device.md`, "Qubits in memory"): gates that take addresses.
 //!
 //! The memory of a basis state is the classical memory, except at the bytes that hold qubits, the
 //! **cells**, whose values are the configuration's. A cell is an 8-qubit register column bound to a byte

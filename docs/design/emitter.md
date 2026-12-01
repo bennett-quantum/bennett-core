@@ -95,14 +95,14 @@ width of its registers. With simulated outcomes (the default) the simulation's s
 the width: an allocation whose columns the host cannot hold stops the run by name, as in `bennett run`.
 What is promised is that and no more: where the simulation grows otherwise, a gate that adds
 configurations above all, a host that cannot hold the growth ends the writer with an allocation failure
-("Running a program", [design detail](../DEBTS.md#design-detail)). Synthetic outcomes need no simulation. Declared qubits accumulate over the run, so their total can exceed the counter's peak live qubits.
+([Running a program](device.md#running-a-program-exec), [design detail](../DEBTS.md#design-detail)). Synthetic outcomes need no simulation. Declared qubits accumulate over the run, so their total can exceed the counter's peak live qubits.
 
 Each qubit measurement is a `measure` statement annotated with the bit the controller received.
 The writer forwards every command, after the lowering, to a `SimulatedDevice` and takes the outcomes
 from it (`--seed`, default 0), sampling a register's qubits jointly with one draw, as the simulator does.
 Each annotated outcome has nonzero probability in the simulated state, up to the simulator's floating-point
 rounding: an outcome of exact probability zero is returned only if its computed weight changes the running
-sum of weights (the simulator's `measure`, "Running a program"). A draw that equals a running sum takes the
+sum of weights (the simulator's `measure`, [Running a program](device.md#running-a-program-exec)). A draw that equals a running sum takes the
 next outcome whose interval is not empty, so an outcome whose weight leaves the sum unchanged is never taken
 (`a_draw_on_a_rounded_boundary_selects_only_possible_outcomes` in `crates/cli/tests/qasm_device.rs`), but one
 whose weight is entirely rounding error and still advances the sum can be.

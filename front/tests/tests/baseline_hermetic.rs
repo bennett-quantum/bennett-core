@@ -1,5 +1,5 @@
 //! Observe the bitcode that bennett-cc actually uses for the declaration check.
-//! See the baseline rules in docs/DESIGN.md, "The declaration check".
+//! See the baseline rules in docs/design/front.md, "The declaration check".
 use bennett_testkit::{bennett_cc, clang, out_dir};
 use std::collections::BTreeMap;
 use std::env;

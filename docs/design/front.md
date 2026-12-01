@@ -3,7 +3,7 @@
 - [From C to a device program (`front`)](#from-c-to-a-device-program-front)
 - [The declaration check](#the-declaration-check)
 - [Translating the handle interface](#translating-the-handle-interface)
-- [Front end](#front-end)
+- [Other front-end decisions](#other-front-end-decisions)
 
 ## From C to a device program (`front`)
 
@@ -18,12 +18,12 @@ check" below and its translation "Translating the handle interface". Every other
 front lowers as the rest of this section says. The marker interface of the front's first months (qubit variables
 named by the addresses given to `bennett_h` and the other markers, with code that depends on a qubit outlined and
 applied by the front) was removed on 2026-12-01; a program that uses one of its functions is refused by name
-(`front/src/handles/HandleProgram.cpp`, `refuseMarkers`). `docs/RECORDS.md` and git keep its design and measurements.
+(`front/src/handles/HandleProgram.cpp`, `refuseMarkers`). [The records](../records/README.md) and git keep its design and measurements.
 
 Ordinary C that the device program has no instruction for is rewritten into what it has, with LLVM's own passes
 and utilities where they exist (`Abi.h`, `Normalise.h`):
 
-- **Variadic functions** emulate the x86-64 System V convention in memory, because clang has already lowered
+- <a id="variadic-functions"></a>**Variadic functions** emulate the x86-64 System V convention in memory, because clang has already lowered
   `va_arg` inline against it. A variadic function takes one more parameter, an area the caller fills: a register
   save area followed by the stack arguments, each argument placed where the psABI puts it, counting the
   registers of the named arguments. Putting everything on the stack is not enough: clang passes a
@@ -33,7 +33,7 @@ and utilities where they exist (`Abi.h`, `Normalise.h`):
   struct with `aligned(32)`, a 32- or 64-byte vector) is read at the next multiple of its alignment in memory,
   not in the area, so the area is aligned to its widest argument and the argument placed at that boundary.
   A 16-byte vector takes one vector register; a wider one, passed directly under AVX, goes to the stack.
-- **Calls through a prototype that differs from the callee's definition** (an unprototyped K&R call, a
+- <a id="calls-through-a-prototype"></a>**Calls through a prototype that differs from the callee's definition** (an unprototyped K&R call, a
   library function redeclared with another type, a cast function pointer) read what a native x86-64 call
   reads (`lowerMismatchedCalls`, before the variadic lowering). Each side's values are laid out in registers
   and 8-byte stack slots as the convention places them, with the bits each one sets as clang 18 sets and
@@ -57,7 +57,7 @@ and utilities where they exist (`Abi.h`, `Normalise.h`):
   as the native call does: a match is called as above, or, where nothing is determined and the device call
   would run, stops with `unreachable`; any other target keeps the device's own check (`bad_indirect`). The
   comparisons cost calls through correctly typed pointers too: on the musl tests 107 to 353 steps (0.06% to
-  5%) and 5% to 16% more device code (`docs/RECORDS.md`, "Known weak spots").
+  5%) and 5% to 16% more device code ([Known weak spots](../records/2026-11-18-handoff.md#known-weak-spots)).
 - **Aggregate results of at most 128 bits of integer and floating-point fields** (`{ i64, i64 }`, how
   clang returns a small struct in two registers; SoftFloat's `extFloat80_t`) come back as one integer, the
   fields side by side, so code under a condition on a qubit can call such a function. **Other aggregate and vector
@@ -378,6 +378,8 @@ oracle (base 4 in the applied function) and asserts that the printed checks pass
 The budgets measured on the device, at `-O0` and `-O2`: `negate` 17 and 17 steps, `is_marked` 21 and 21, `modexp`
 100 and 99 (the stand-in counts its own steps, `docs/HANDLES.md`, section 7).
 
+<a id="their-counts"></a>
+
 **Their counts.** The result builds also run on the counter with every `apply` compiled by the gate emitter. Each
 program measures its fault register after every `apply` (`bq_faults_check`); with the counter's default synthetic
 bits that measurement can read a nonzero code, and then the program ends at that check, returning 4, after
@@ -460,7 +462,7 @@ released while entangled keeps its values in the state: Shor for 15 releases its
 every attempt, and the number of basis configurations grows fourfold per attempt: at most 256 in the first, 4,096
 measured in the third. The test allows 2^16, five attempts; its seeds need at most three.
 
-## Front end
+## Other front-end decisions
 
 - Funnel shifts and byte swaps are lowered after the front's own analyses (it inverts them), and a funnel
   shift is lowered without a shift by the full width, which is poison in LLVM: the front runs LLVM's

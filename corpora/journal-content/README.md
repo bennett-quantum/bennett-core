@@ -1,11 +1,11 @@
 # journal-content: how much of a coherent region's history is irreducible
 
-Question (`docs/RECORDS.md`, "Next steps, in order", step 2; `docs/DESIGN.md`, "The next extension"): when ordinary code runs on
+Question ([Next steps, in order](../../docs/records/2026-11-18-handoff.md#next-steps-in-order), step 2; [The next extension](https://github.com/bennett-quantum/bennett-core/blob/f81a70a/docs/DESIGN.md#the-next-extension-code-that-is-not-a-clean-function-decided-mark-rewind-worlds-the-memory-overlay-gates-at-addresses-and-apply-as-the-idiom-built)): when ordinary code runs on
 every branch of a superposition, each step keeps what it destroys as history. How much of that history is the
 same on every branch, how much can be recovered from what the machine still holds, and how much is irreducible?
 And does the irreducible part stay constant or grow with the number of steps? The answer decides whether keeping
 history under superposition costs a constant or orders of magnitude, and it is the falsifier named for two of the
-audition's proposals (`docs/AUDITION.md`: B, "align journal entries by (instruction, count)"; C, "classify
+audition's proposals ([`docs/history/AUDITION.md`](../../docs/history/AUDITION.md): B, "align journal entries by (instruction, count)"; C, "classify
 journal words zero / recoverable / irreducible").
 
 **Measured answer: linear growth survives these common-circuit producer chains, without a depth limit.**

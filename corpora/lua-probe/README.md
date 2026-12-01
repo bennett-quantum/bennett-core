@@ -195,7 +195,7 @@ stack/VM state and uses protected calls. The device already handles the call thr
 hand-written `apply`; no Lua, front or executor change is included here.
 
 Since 2026-11-17 the front applies a call with qubit-dependent arguments whole,
-whatever memory it writes (`docs/DESIGN.md`, "Applied calls"), so this refusal
+whatever memory it writes ([Applied calls](https://github.com/bennett-quantum/bennett-core/blob/8229a939/docs/DESIGN.md#applied-calls)), so this refusal
 is gone. Re-measured on 2026-11-17 with Lua/musl bitcode linked from the current runtime
 (`marker.py`, which replaces the refusal script): the front lowers `marker.c`
 with status 0 and no warning in 15.9 s, emitting one `apply` of the outlined

@@ -7,8 +7,8 @@ interface of the front's first months, which it replaced: that interface was rem
 milestone programs and Grover over SQLite ran in the new form.
 
 Sections 4 to 6 and 8 are built: `bennett-cc` checks the declarations, `bennett-front` translates each interface
-call into one device instruction, and the simulator runs them (`docs/DESIGN.md`, "The declaration check" and
-"Translating the handle interface"). The two lists at the end ("What the device must
+call into one device instruction, and the simulator runs them ([The declaration check](design/front.md#the-declaration-check) and
+[Translating the handle interface](design/front.md#translating-the-handle-interface)). The two lists at the end ("What the device must
 provide", "What the runtime must provide") say what exists today and what the other parts of the tree must add.
 
 Contents: 1 why handles; 2 the device as this design sees it; 3 handles; 4 programs and primitives; 5 the interface,
@@ -45,11 +45,11 @@ register table violates rule R. That is the test a reviewer applies.
 That everything a qubit reaches becomes quantum stays the purpose: `apply` turns a whole C function, with its loops,
 calls, memory and C library, into a unitary on the qubits it is applied to. Only the way the point of contact is
 found changes: the program names it; the compiler never infers it. `if (q) { ... }` and `y = q + 3` are not part
-of this interface (`docs/DESIGN.md`, decision of 2026-11-25); section 9 shows what they become.
+of this interface ([decision of 2026-11-25](records/2026-11-28-handoff.md#decisions-in-force)); section 9 shows what they become.
 
 ## 2. The device as this design sees it
 
-The device is the one of `docs/DESIGN.md`, "The model": a fixed target with its data layout, ordinary instruction
+The device is the one of [The model](design/model.md#the-model): a fixed target with its data layout, ordinary instruction
 set, calling convention, limits and numbered fault codes. This section defines the terms the interface uses, in
 the standard quantum circuit model.
 
@@ -153,8 +153,7 @@ with the gate inside, as natively. `bennett-front` makes the same check on every
 module that uses the interface and defines a function without the driver's mark, which the driver puts on every
 function of a unit it checked. This is the only compile-time refusal specific to
 primitives. It looks at declarations and calls alone and asks nothing about what depends on what. Refusals of
-ordinary C that the compiler's lowering makes still apply, as for any program. `docs/DESIGN.md`, "The declaration
-check", states each rule with the measured behaviour of clang 18 it rests on.
+ordinary C that the compiler's lowering makes still apply, as for any program. [The declaration check](design/front.md#the-declaration-check), states each rule with the measured behaviour of clang 18 it rests on.
 
 Because the declarations file is included everywhere, the C library's own files take their declarations of the
 effect primitives from it and lose their own (section 15). The file declares the exit primitive `noreturn`, as the
@@ -421,7 +420,7 @@ The choices of 2026-11-25 that this section depends on:
   function that uses the block as a type needing more than 16-byte alignment has no defined result at the source
   level.
 - Addresses have one concrete layout: an address is the 64-bit index of a byte in the device's flat memory, and a
-  function's address is its index plus 1 (`docs/DESIGN.md`, "Derived forms"). A pointer converted to an integer
+  function's address is its index plus 1 ([Derived forms](design/device.md#derived-forms)). A pointer converted to an integer
   gives that number, which always fits a 64-bit integer; storage the C source treats as never exhausted meets the
   fixed width as the resource fault `out_of_memory`. The loader makes no free choice: the initial memory is the
   device program's data, and the stack starts at the top of memory.
@@ -469,7 +468,7 @@ memory, with `b` a fresh object of `size` bytes at a multiple of 16, outside the
 block placed by its fixed rule; only the steps of `f` count.
 
 **How a device carries it out.** A device computes each step of `f` into fresh qubits that keep the whole previous
-state, copies the result out, and runs the steps backwards (`docs/DESIGN.md`, "`apply`"; the model paper's
+state, copies the result out, and runs the steps backwards ([`apply`](design/device.md#apply); the model paper's
 compute, copy and undo construction, Theorem 7.5, and its comparison of time with retained workspace, Theorem 8.3).
 Every implementation of `apply` returns its scratch qubits to 0 (decision of 2026-11-25): an implementation that
 realises the same map in another way, for example by flipping and then discarding an independent scratch qubit, is
@@ -502,8 +501,7 @@ It obtains it from a run that reports the steps an `apply` used:
   register in the first iteration; for a function applied to a register in a narrower state, the measuring run
   should apply it once to a uniform superposition of its inputs.
 - **What the simulator kept.** The simulator approximates the ideal state in binary64 and drops a configuration
-  whose amplitude is at most `f64::EPSILON` after a gate (`docs/DESIGN.md`, "The simulator's own stops and
-  reports"). A budget it measures therefore covers the configurations it kept, not every configuration of nonzero
+  whose amplitude is at most `f64::EPSILON` after a gate ([The simulator's own stops and reports](design/device.md#the-simulators-own-stops-and-reports)). A budget it measures therefore covers the configurations it kept, not every configuration of nonzero
   amplitude in the ideal state: after `Ry(2^-54)` from 0 the ideal state has two, the second of weight about
   2^-110, and the simulator evaluates one input where the native stand-in (below), which drops only exact zeros,
   evaluates two. So the report of each `apply` also says what the simulator had dropped in the run when the
@@ -525,7 +523,7 @@ It obtains it from a run that reports the steps an `apply` used:
   needs nothing from the device but the report (D16), so it was taken (13).
 
 The thesis program, Grover over a C predicate and Shor for 15 run this way on the device, with budgets from its
-step report (`front/tests/tests/handles_device.rs`; `docs/DESIGN.md`, "Translating the handle interface"). The
+step report (`front/tests/tests/handles_device.rs`; [Translating the handle interface](design/front.md#translating-the-handle-interface)). The
 example programs of `examples/*.c` and the checks of `front/tests/handles/` also run this way on a native
 stand-in for the device (`front/tests/handles/standin.c`, a state-vector simulator; `front/tests/tests/handles_native.rs`
 runs it). It is a comparison aid, not the device, and the device is the reference for everything it does. It
@@ -1026,10 +1024,10 @@ which includes a call through a `const` pointer that the compiler folds into a d
 call of an unknown external function of the same type. This is a requirement on the front end, not a consequence of A1
 to A4: a translator that adds a filter refusing direct calls of `bq_measure` satisfies them just as well. Equal
 acceptance at different optimisation levels is not claimed. The proof reads "name" as the C identifier; with the
-linker-name clauses of section 4 as built (`docs/DESIGN.md`, "The declaration check") it is open and is to be checked
+linker-name clauses of section 4 as built ([The declaration check](design/front.md#the-declaration-check)) it is open and is to be checked
 again against that check.
 
-**Claim 11.** Grouped by cause, the known wrong results of the marker front end (`HANDOFF.md`) have no counterpart:
+**Claim 11.** Grouped by cause, the known wrong results of the marker front end ([the 2026-11-28 handoff](records/2026-11-28-handoff.md#known-wrong-results-on-main)) have no counterpart:
 optimiser rewrites of a qubit-dependent condition, store or choice (a call with explicit controls or an `apply` has no
 classification to go wrong; that the calls follow the source and agree across compilations is claims 3 and 4, with
 their premises); exchange placement (C memory never holds qubits); a value computed more than once (one `apply` into a
@@ -1078,7 +1076,7 @@ on 2026-11-27.
   the header would give one per translation unit.
 - **Field macros check the member's size.** `BQ_IN` and `BQ_OUT` stop with `bad_argument` when the field's bytes do
   not fit the member they name (8.1). The interface is unchanged by it.
-- **The placement rule** is fixed by the device and stated in `docs/DESIGN.md` when it is built. This document lets it
+- **The placement rule** is fixed by the device and stated in [the device note](design/device.md#apply-to-a-block) when it is built. This document lets it
   read only `size` and where the heap and live stack lie at the call (6.3), so that the budget and the other operands
   cannot move the block; that is the narrowest reading, and widening it later breaks nothing written here except
   section 7's argument, which would then need the budget excluded explicitly. A natural rule: the highest multiple of
@@ -1117,24 +1115,23 @@ operands and issues the operation in the caller's frame on that step. "Today" re
 | D7 | A control list read from memory: `n` entries of 16 bytes (handle at 0, position at 8, little-endian), checks in the order of 5.4 (`bad_argument` 24, `bad_handle`, `bad_range`, `control_in_use` = `qubit_alias` 10) | 5.4, 6.2, 8.4 | yes: `gate(%k) ... ctrl list(%p, %n)` and `rotate(%k, %a) ... ctrl list(%p, %n)` with the checks in this order and a repeated entry as one control (`docs/SYNTAX.md`, "Control lists"); written controls keep the rule that a repeated control is refused, by the validator for the same `qN` register slot at the same literal position or the same address operand at the same bit, otherwise `qubit_alias` at run time |
 | D8 | Rotations by a run-time angle, `bad_angle` (18) for a non-finite one, in the instruction of D6 | 5.4 | yes: in `rotate(%k, %a)` (D6), and in `rx`, `ry`, `rz` and `p` with a run-time angle (`Inst::RotateBy`) |
 | D9 | The phase rotation `p(angle) = diag(1, e^{i angle})`, with controls | 5.4, 8.4 | yes: `p` with a literal or run-time angle, with controls |
-| D10 | `apply` as one device instruction, with the function as a run-time operand (D11), an image and a field list in memory (40-byte entries of 6.1), a run-time budget, a fault register by handle, controls by D7; the checks of 6.2 in order; placement, snapshot, setup, run and extraction of 6.3; the unitary of 6.4. A fault of the applied function on some input is a value XORed into the fault register, never a stop of the run: every execution path of the handle interface keeps private faults as register values. A diagnostic mode that stops at such a fault may exist, but it is outside this meaning and must say so | 6 | yes on the simulator: `apply F budget B, fault R, image(P, S), fields(Q, M), ctrl list(C, N)` (`Inst::ApplyBlock`; `docs/SYNTAX.md`, "Applying to a block"; `docs/DESIGN.md`, "`apply` to a block"), every operand a run-time value, faults always register values; the counter, the OpenQASM writer and `--apply-circuit` run the gate emitter's circuit for it (D17) |
-| D11 | `bad_function` as `bad_indirect` (4) for a function operand outside the program's set of *apply targets*, or that is a primitive's device function. The apply targets are the functions of the program whose compiled signature is one pointer parameter and no result (6.2, check 1), read from the compiled module before pointers are lowered to 64-bit integers, primitives excluded. So `void a(void *)` and `void b(int *)` are both apply targets (compiled, both are `void (ptr)`; passing `b` is undefined at the source, check 1 †), while `void c(uint64_t)` is not, although its device signature equals that of `a`. The front end records the set in the device program; the device's `apply` instruction takes `f` as a run-time operand and makes this check itself, after the in-region test of D14, in the same step; it does not recompute the set from device signatures. The source test, type `bq_fn` exactly, stays a source-level rule | 6.2, 10 (P6) | yes for the new `apply`: the device program marks apply targets `applied func` (one `i64`, no result), and the instruction's function operand must name one (`bad_indirect`); `bennett-front` marks them from the compiled C signatures (`docs/DESIGN.md`, "Translating the handle interface"); no primitive's device function has the type of one, so none is marked; `call_indirect` still checks by device signature |
-| D12 | The fixed placement rule for the block: before any input is written, the same base for every input, a multiple of 16, outside heap and live stack, computed from `size` and where the heap and live stack lie at the call only (not from the budget or any other operand, nor from other memory); `out_of_memory` when there is none. Setup failures in a fixed order: `out_of_memory` before `stack_overflow` (6.3). Neither placement, setup nor the entry state of the applied function depends on the budget | 6.3, 7 | yes: the highest multiple of 16 at which the block ends at or below the stack pointer at the call, at or above the stack floor, else `out_of_memory` for every input (also when a byte there holds qubits); a frame that does not fit below it is `stack_overflow` (`docs/DESIGN.md`, "`apply` to a block") |
+| D10 | `apply` as one device instruction, with the function as a run-time operand (D11), an image and a field list in memory (40-byte entries of 6.1), a run-time budget, a fault register by handle, controls by D7; the checks of 6.2 in order; placement, snapshot, setup, run and extraction of 6.3; the unitary of 6.4. A fault of the applied function on some input is a value XORed into the fault register, never a stop of the run: every execution path of the handle interface keeps private faults as register values. A diagnostic mode that stops at such a fault may exist, but it is outside this meaning and must say so | 6 | yes on the simulator: `apply F budget B, fault R, image(P, S), fields(Q, M), ctrl list(C, N)` (`Inst::ApplyBlock`; `docs/SYNTAX.md`, "Applying to a block"; [`apply` to a block](design/device.md#apply-to-a-block)), every operand a run-time value, faults always register values; the counter, the OpenQASM writer and `--apply-circuit` run the gate emitter's circuit for it (D17) |
+| D11 | `bad_function` as `bad_indirect` (4) for a function operand outside the program's set of *apply targets*, or that is a primitive's device function. The apply targets are the functions of the program whose compiled signature is one pointer parameter and no result (6.2, check 1), read from the compiled module before pointers are lowered to 64-bit integers, primitives excluded. So `void a(void *)` and `void b(int *)` are both apply targets (compiled, both are `void (ptr)`; passing `b` is undefined at the source, check 1 †), while `void c(uint64_t)` is not, although its device signature equals that of `a`. The front end records the set in the device program; the device's `apply` instruction takes `f` as a run-time operand and makes this check itself, after the in-region test of D14, in the same step; it does not recompute the set from device signatures. The source test, type `bq_fn` exactly, stays a source-level rule | 6.2, 10 (P6) | yes for the new `apply`: the device program marks apply targets `applied func` (one `i64`, no result), and the instruction's function operand must name one (`bad_indirect`); `bennett-front` marks them from the compiled C signatures ([Translating the handle interface](design/front.md#translating-the-handle-interface)); no primitive's device function has the type of one, so none is marked; `call_indirect` still checks by device signature |
+| D12 | The fixed placement rule for the block: before any input is written, the same base for every input, a multiple of 16, outside heap and live stack, computed from `size` and where the heap and live stack lie at the call only (not from the budget or any other operand, nor from other memory); `out_of_memory` when there is none. Setup failures in a fixed order: `out_of_memory` before `stack_overflow` (6.3). Neither placement, setup nor the entry state of the applied function depends on the budget | 6.3, 7 | yes: the highest multiple of 16 at which the block ends at or below the stack pointer at the call, at or above the stack floor, else `out_of_memory` for every input (also when a byte there holds qubits); a frame that does not fit below it is `stack_overflow` ([`apply` to a block](design/device.md#apply-to-a-block)) |
 | D13 | Every implementation of `apply` (the simulator's direct evaluation, the gate emitter, the counter, the OpenQASM writer) returns its scratch qubits to 0 | 6.4 | the emitter's compute, copy and undo does, for both forms of `apply` (the controls' AND is computed and cleared inside the copy); the simulator's direct evaluation of the new `apply` keeps no scratch qubits; the counter and the OpenQASM writer run the emitter's circuit for both |
 | D14 | The device's instructions for the interface calls (the gate and rotation instructions with kind and axis as run-time operands, D6, and those of allocation, release, width, measurement and `apply`) make the in-region test as their first check: inside an applied function the instruction gives `quantum_in_region` (8), output `effect_in_region` (7), exit `exit_in_region` (13), before any other check of the call, then the call's checks in order outside one. A direct call is that one instruction, one step; a call through a pointer to a primitive's device function raises the code at the indirect call step. So with one step of the budget left the result is the class code (8 for a quantum call, 7 for output, 13 for exit), never `budget` (1), and `bq_gate` with kind 0 inside an applied function gives 8, not `bad_gate` | 5.7 | yes: direct instructions and calls to matching primitive addresses give 8, 7 or 13 at the call step inside an applied function. Both named stops give 19 or 24 at the call step inside or outside one, including with one step of budget left (`docs/SYNTAX.md`, "Primitive addresses") |
 | D15 | New fault codes: `bad_width` 20, `out_of_handles` 21, `bad_range` 22, `bad_gate` 23, `bad_argument` 24 (`out_of_memory` 19 comes from the runtime's work); 25 to 31 stay free | 5.2 | yes: the codes are assigned (`crates/ir/src/fault.rs`); `bad_width`, `out_of_handles` and `bad_range` are raised by the device's checks, `bad_gate` by those of D6, `bad_argument` by the control lists of D7 and by `fault NAME` |
-| D16 | A per-`apply` step report in a measuring run (7): for each executed `apply`, its position in the run, the function, the inputs evaluated, the largest step count among inputs that finished, and how many reached the ceiling | 7 | yes for the simulator's direct evaluation of `apply`: `Executor::apply_reports` and one line per `apply` from `bennett run --stats`, each with its budget operand as the ceiling, positions counting every `apply` executed (`docs/DESIGN.md`, "The step report"), and, the simulator's own addition, what it had dropped before the `apply` (7, "What the simulator kept"); an `apply` compiled to gates has no report |
-| D17 | The gate emitter, counter and OpenQASM writer accept D1 to D10 | 6, 7 | yes: the gate emitter compiles `apply` to a block with one budget, its in fields as private memory, its out fields XORed, controls and faults (`docs/DESIGN.md`, "`apply` to a block" among the emitter's measurements), and the counter, the OpenQASM writer and `--apply-circuit` run that circuit; the counter takes its outcomes from a simulation with `--count-outcomes simulated`. Counted through it as whole runs (`docs/DESIGN.md`, "Translating the handle interface", "Their counts"): the thesis program, Grover over a C predicate and Shor for 15 at `-O0` and `-O2`, Shor's `modexp` at both levels the register form's in-place circuit (1,552 Toffolis, 16 scratch qubits) |
+| D16 | A per-`apply` step report in a measuring run (7): for each executed `apply`, its position in the run, the function, the inputs evaluated, the largest step count among inputs that finished, and how many reached the ceiling | 7 | yes for the simulator's direct evaluation of `apply`: `Executor::apply_reports` and one line per `apply` from `bennett run --stats`, each with its budget operand as the ceiling, positions counting every `apply` executed ([The step report](design/device.md#the-step-report)), and, the simulator's own addition, what it had dropped before the `apply` (7, "What the simulator kept"); an `apply` compiled to gates has no report |
+| D17 | The gate emitter, counter and OpenQASM writer accept D1 to D10 | 6, 7 | yes: the gate emitter compiles `apply` to a block with one budget, its in fields as private memory, its out fields XORed, controls and faults ([`apply` to a block](design/emitter.md#block-apply) among the emitter's measurements), and the counter, the OpenQASM writer and `--apply-circuit` run that circuit; the counter takes its outcomes from a simulation with `--count-outcomes simulated`. Counted through it as whole runs ([Their counts](design/front.md#their-counts)): the thesis program, Grover over a C predicate and Shor for 15 at `-O0` and `-O2`, Shor's `modexp` at both levels the register form's in-place circuit (1,552 Toffolis, 16 scratch qubits) |
 
 The front end's own part, for the record (lane of the front end, not a device item): the declaration check of section
 4 with linker names, on each unit before any optimiser pass so that a rename of a header declaration is refused
-(clause 2), built in `bennett-cc` and `bennett-front` (`docs/DESIGN.md`, "The declaration check"); the force-included
+(clause 2), built in `bennett-cc` and `bennett-front` ([The declaration check](design/front.md#the-declaration-check)); the force-included
 header; one `primitive func` entry for each primitive whose address the program takes; each `bq_gate` and
 `bq_rotate` translated to the one device instruction of D6, kind or axis passed as an operand (no switch on the codes
 and no `bad_gate` issued by the front end); the set of apply targets, read from the compiled signatures before
 pointers are lowered to integers, for D11; and the two named stops lowered to `fault NAME`. All of it is built:
-every interface call becomes one device instruction with the call's operands (`docs/DESIGN.md`, "Translating the
-handle interface"), and the apply targets are printed `applied func`.
+every interface call becomes one device instruction with the call's operands ([Translating the handle interface](design/front.md#translating-the-handle-interface)), and the apply targets are printed `applied func`.
 
 ## 15. What the runtime must provide
 

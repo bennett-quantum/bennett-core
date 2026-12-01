@@ -1,6 +1,6 @@
 //! `retaddr`: the code address a frame returns to, read from the live frames; the same for every call from
 //! one site, different between sites, the entry and beyond defined; un-run like any value; inside a coherent
-//! region the region's frames sit on the run's own (`docs/DESIGN.md`, "Return addresses").
+//! region the region's frames sit on the run's own (`docs/design/device.md`, "Return addresses").
 mod common;
 
 use bennett_exec::{Options, Outcome};

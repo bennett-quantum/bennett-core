@@ -6,8 +6,7 @@ plumbing exists once, behind a module boundary.
 
 The device program is the quantum circuit model driven by ordinary code: ordinary code issues `qalloc`, gates,
 `measure` and `qfree` (the partial trace), and `apply` runs an ordinary function for each definite value of its
-argument registers, within one step bound, XORing the result into a target register (`docs/DESIGN.md`, "The
-model"). Writes made inside an applied function are undone. Calls that must share writes belong in
+argument registers, within one step bound, XORing the result into a target register ([The model](docs/design/model.md#the-model)). Writes made inside an applied function are undone. Calls that must share writes belong in
 one applied function.
 
 | Module | What it is | State |
@@ -37,7 +36,7 @@ simulator with `bennett run --apply-circuit auto program.bn`. The simulator, cou
 `--apply-circuit step-machine` to select general instruction dispatch when control depends on qubits.
 The simulator defaults to direct evaluation. Either `--machine-meaning` or `--allow-region-faults`
 lets a run continue after an `apply` faults for some argument values, with the fault code in its register.
-The emitted subset and refusal routes are in [DESIGN.md](docs/DESIGN.md#apply).
+The emitted subset and refusal routes are in [the emitter note](docs/design/emitter.md#gate-emitter) and [debts](docs/DEBTS.md#gate-emitter).
 
 Use `--device qasm --qasm-output FILE` to write one run's quantum commands to a new OpenQASM 3 file.
 The file appears after the trace has been written in full, including a final comment with the run's outcome.
@@ -47,7 +46,7 @@ simulation it counts alongside. A circuit whose state the simulation cannot hold
 than `--max-configurations`, by default 2^20) is refused unless `--qasm-outcomes synthetic` asks for the
 counter's synthetic bits, with which an annotated outcome can have probability zero. A `release_zero` comment records the controller's
 request and assumes a replay with those outcomes. The file records the quantum commands reached and omits the ordinary code between them.
-See [the OpenQASM device](docs/DESIGN.md#openqasm-output).
+See [the OpenQASM device](docs/design/emitter.md#openqasm-output).
 
 Ordinary C goes in through `clang` and `bennett-front`:
 
@@ -61,9 +60,9 @@ A unit of a program in the handle interface (`front/include/bq.h`, `docs/HANDLES
 `bennett-cc` instead of `clang`. Its options are clang's. It includes the primitives' declarations file
 (`front/include/bq-prefix.h`) by force, checks the unit's declarations and calls of the primitives before any
 optimiser pass against a baseline that nothing of the user's or the host's reaches, and refuses a unit that breaks the header's
-declaration rule by name, writing no bitcode ([the declaration check](docs/DESIGN.md#the-declaration-check)).
+declaration rule by name, writing no bitcode ([the declaration check](docs/design/front.md#the-declaration-check)).
 `bennett-front` then translates each call of the seven `bq_*` functions into one device instruction
-([translating the handle interface](docs/DESIGN.md#translating-the-handle-interface)):
+([translating the handle interface](docs/design/front.md#translating-the-handle-interface)):
 
 ```sh
 target/front/bennett-cc -O0 -Xclang -disable-O0-optnone -gline-tables-only -o prog.bc prog.c
@@ -85,7 +84,7 @@ The startup enters musl's own start and exit code. Limits and options, including
 explicit stderr fault, are in [rt/musl/README.md](rt/musl/README.md).
 
 `bennett-front` runs its own O2 pipeline, so the input need not be optimised. It may come from clang's vectorisers:
-vector values are split into their elements, and vector reductions are expanded first (`docs/DESIGN.md`).
+vector values are split into their elements, and vector reductions are expanded first ([front-end note](docs/design/front.md#from-c-to-a-device-program-front)).
 `float`, `double` and `long double` become calls of the floating-point runtime, `target/front/float-runtime.bc` by default
 (`--float-runtime file.bc` takes any bitcode defining the libgcc soft-float names). Complex products and quotients
 call libgcc's six self-contained helpers (including long-double division), from
@@ -97,7 +96,7 @@ Constructors and destructors wrap `main` by default; `bennett-front --entry name
 startup entry (use the same `bennett run --entry name`). A C runtime that references the standard init/fini
 array bounds owns startup instead; the front supplies those arrays for it.
 
-The current design and language guarantees are in `docs/DESIGN.md`.
+The current design and language guarantees are in the [design notes](docs/design/).
 The text form of the device program is in `docs/SYNTAX.md`; `examples/device/` has one program per feature.
 
 The [SQLite device experiment](corpora/sqlite-on-device/README.md#larger-sql-oracles) checks
@@ -110,6 +109,6 @@ The C portion of rung 1 passes exhaustively on the declared Int8 functions, and 
 output, exact reset and deterministic tape replay. Rung 2's ten original cases pass native agreement and
 byte-exact reversal at both compiler inputs, under the unchanged resource cap. An independent second
 interpreter agreed on rungs 1 and 2 until 2026-11-17, when it was removed with the forms it modelled
-(`HANDOFF.md`, "Debts"). The experiment records the profile, complete domains and measurements.
+([the dated debts](docs/records/2026-11-28-handoff.md#debts)). The experiment records the profile, complete domains and measurements.
 
-Repository checks and the optional exact-revision pre-push hook: [docs/CHECKS.md](docs/CHECKS.md). The dated measurement and testing records are in [docs/RECORDS.md](docs/RECORDS.md). The current state, decisions and next steps are in `HANDOFF.md`.
+Repository checks and the optional exact-revision pre-push hook: [docs/CHECKS.md](docs/CHECKS.md). The dated measurement and testing records are in [docs/records/README.md](docs/records/README.md). The current state and next steps are in [HANDOFF.md](HANDOFF.md). See the [decision index](docs/DECISIONS.md) and [debts](docs/DEBTS.md).

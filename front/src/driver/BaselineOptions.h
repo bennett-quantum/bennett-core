@@ -1,4 +1,4 @@
-// The options bennett-cc gives the baseline of the declaration check (docs/DESIGN.md, "The declaration check",
+// The options bennett-cc gives the baseline of the declaration check (docs/design/front.md, "The declaration check",
 // rule 1): of the user's command, only those of code-generation kinds that one table names. They are the options
 // for which clang puts attributes or metadata on the declarations and calls of the primitives (`-O`, the target,
 // `-funsigned-char`, `-fno-builtin`, `-fsanitize=kcfi`, ...), so that the unit and the baseline agree on them. Every

@@ -42,7 +42,7 @@ impl Width {
 
 /// The number of qubits in a quantum register: 1 to [`Qubits::MAX`]. A register may be wider than any
 /// integer; only the instructions that read a register as an integer (`measure` of the whole register and
-/// the operands of `apply`) need its width to be at most [`Width::MAX_BITS`] (`docs/DESIGN.md`, "The device
+/// the operands of `apply`) need its width to be at most [`Width::MAX_BITS`] (`docs/design/device.md`, "The device
 /// program").
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Qubits(pub(crate) u32);

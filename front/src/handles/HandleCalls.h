@@ -1,5 +1,5 @@
 // The translation of the handle interface's calls into device instructions (docs/HANDLES.md, sections 5 and 6;
-// docs/DESIGN.md, "Translating the handle interface").
+// docs/design/front.md, "Translating the handle interface").
 //
 // Rule R: each call is translated from its callee's name and its run-time operands alone. Nothing here asks where
 // an operand came from, what a value depends on, or what any other statement does; every check of a call is the

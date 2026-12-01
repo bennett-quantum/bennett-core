@@ -207,7 +207,7 @@ fn run_simulator(module: &ValidModule, entry: FuncId, values: &[u64], args: &Run
 }
 
 /// One line per `apply` the simulator evaluated directly: the steps its inputs used, from which a program
-/// takes its budget (`docs/DESIGN.md`, "Step budgets").
+/// takes its budget (`docs/HANDLES.md`, "Step budgets").
 fn report_applies(module: &ValidModule, reports: &[ApplyReport]) {
     for report in reports {
         let largest = report.largest.map_or_else(|| "none".to_owned(), |steps| steps.to_string());

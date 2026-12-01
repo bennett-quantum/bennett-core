@@ -9,6 +9,7 @@ Fail fast, fail loud, merge quick.
 - A bug may land if it is found quickly. A red `main` or a finding after landing is said at once, then fixed forward
   or reverted with `git revert`.
 - A change that alters the result of a program stops until it is understood.
+- For documentation, a code change edits the [design note](docs/design/) for its own part and adds a [dated record](docs/records/README.md) only.
 
 ## What a build needs
 

@@ -1,4 +1,4 @@
-//! Rotations by an angle computed at run time (`docs/DESIGN.md`, "The device program"): `rz(%a)` reads the
+//! Rotations by an angle computed at run time (`docs/design/device.md`, "The device program"): `rz(%a)` reads the
 //! `i64` in `%a` as the bits of an IEEE 754 binary64. Checked: the same amplitudes as the literal angle, on
 //! register and memory qubits, with and without controls; forward then reverse back to the entry; and the
 //! fault `bad_angle` for an angle that is not finite, before anything changes.

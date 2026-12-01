@@ -1,4 +1,4 @@
-//! The declaration check of the handle interface (`docs/HANDLES.md`, section 4; `docs/DESIGN.md`, "The declaration
+//! The declaration check of the handle interface (`docs/HANDLES.md`, section 4; `docs/design/front.md`, "The declaration
 //! check"): the driver `bennett-cc` checks each unit's LLVM IR before any optimiser pass against the baseline,
 //! removes the claims of calls through a pointer, optimises, and checks redirection and call shape again;
 //! `bennett-front` removes the same claims, checks redirection and shape on every module, and refuses the interface

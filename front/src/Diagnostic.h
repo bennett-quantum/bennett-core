@@ -21,7 +21,7 @@ std::string locationOf(const llvm::Value *at);
 [[noreturn]] void misuse(const std::string &what, const llvm::Value *at);
 
 // Records "warning: <what>, at <location>" and goes on: the program is lowered, but may not do what the C
-// source would do natively (docs/DESIGN.md says what each warning means). Printed by printWarnings when the
+// source would do natively (docs/design/model.md says what each warning means). Printed by printWarnings when the
 // device program is written; a run that stops at a refusal prints only the refusal.
 void warning(const std::string &what, const llvm::Value *at);
 

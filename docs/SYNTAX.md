@@ -52,7 +52,7 @@ statement  := %d = BINOP iN operand, operand             ; add sub mul udiv sdiv
             | %d = measure iN "[" operand "]"            ; N bits from bit 0 of the integer at the i64 address
             | %d = measure i64 operand "[" operand, operand "]" ; a slice of a register ("Measuring a slice")
             | apply @f(typed, ...) -> %out, %fault budget operand  ; %fault: a register of 5 qubits or more
-                                                                   ; meaning: docs/DESIGN.md, "apply"
+                                                                   ; meaning: docs/design/device.md, "apply"
             | apply operand budget operand, fault operand, image(operand, operand),
                     fields(operand, operand), ctrl list(operand, operand)  ; "Applying to a block"
 terminator := br label[(typed, ...)]
@@ -71,11 +71,11 @@ conjugate transposes. Each has its own name in OpenQASM's `stdgates.inc`. The co
 most one control as one gate (one-qubit or two-qubit), and `x` with two controls as one Toffoli; any other
 gate with `k` controls it counts as lowered to the target's ideal gate set, a ladder of Toffolis computing
 the controls' AND into `k - 1` scratch wires, the gate under that one control, and the ladder undone
-(`docs/DESIGN.md`, "What a device carries out"): `y` with two controls is two Toffolis and one two-qubit
+([What a device carries out](design/emitter.md#what-a-device-carries-out)): `y` with two controls is two Toffolis and one two-qubit
 gate.
 `rx`, `ry` and `rz` are the rotations `exp(-iθσ/2)` about X, Y and Z; `p` is the phase rotation
 `diag(1, e^{iθ})`, applied where every control is 1 (a controlled `p` is a controlled phase, which a
-controlled `rz` is not; `docs/DESIGN.md`, "The model").
+controlled `rz` is not; [The model](design/model.md#the-model)).
 
 Integers are decimal or `0x` hex and may be negative (two's complement at the type's width). An `ANGLE` is
 a decimal literal that must be finite as an `f64`. A literal that overflows (`1e999`) is a read
@@ -167,7 +167,7 @@ from 128 (`MemoryBitOutOfRange`), the same address operand and bit twice in one 
 and an address that is not an `i64`.
 
 Ordinary code does not touch a byte that holds qubits: a `load`, `store`, `setjmp` or `longjmp` touching
-one faults `qubit_memory_access`, inside an applied function too (`docs/DESIGN.md`, "Qubits in memory").
+one faults `qubit_memory_access`, inside an applied function too ([Qubits in memory](design/device.md#qubits-in-memory)).
 
 Measuring all eight bits of a byte that holds qubits makes it ordinary memory again. A planned
 instruction will drop the qubits in addressed bytes unexamined by partial trace, as `qfree`
@@ -221,7 +221,7 @@ constants) of a `qN` register, an `i64` handle or an `i64` constant handle (`mea
 checks the handle (`dangling_register`) and then that `BITS` is from 1 to 64 and `LOW + BITS` at most the
 width, computed without wrapping (`bad_range`), before anything changes; the validator checks only the
 types, constants included. Inside an applied function it is `quantum_in_region` before either check. Its
-meaning is the measurement of those qubits in the computational basis (`docs/DESIGN.md`, "The model"). As
+meaning is the measurement of those qubits in the computational basis ([The model](design/model.md#the-model)). As
 every measurement it ends reversal: a reversible run cannot step back over it.
 
 ## Gate kinds at run time
@@ -286,7 +286,7 @@ marked `applied func`, with one `i64` parameter, the block's address, and no res
 For each value of the in fields' qubits where every control is 1, the apply target runs for `B` steps on its
 block: the image, with the in fields' values written into their bytes; then the out fields' bytes are XORed
 into their qubits, or a fault code into the five low qubits of `R`. The checks, their order, the block's
-placement and the meaning are in `docs/DESIGN.md`, "`apply` to a block". Inside an applied function it is
+placement and the meaning are in [`apply` to a block](design/device.md#apply-to-a-block). Inside an applied function it is
 `quantum_in_region` before any check. The simulator evaluates it directly; the CLI's counter, OpenQASM writer
 and `--apply-circuit` run the gate emitter's circuit for it.
 
@@ -326,7 +326,7 @@ The gate compiler for `apply` covers a subset of integer instructions. It can us
 gates for qubit-dependent choices and loops with a proved pass count, or dispatch instructions
 with a single clock for the rest of the apply. A `switch` needs a proved definite selector.
 The counter uses the compiler automatically and the simulator accepts `--apply-circuit auto`.
-See "Gate emitter" in [DESIGN.md](DESIGN.md#apply).
+See the [gate emitter](design/emitter.md#gate-emitter).
 
 ## Primitive addresses
 
@@ -356,7 +356,7 @@ the entry type.
 frame `N` levels below the current one returns to: `(f + 1) << 32 | p`, where `f` is the index of the caller's
 function (so `f + 1` is its address) and `p` the position after the call in that function, counting from 0
 every instruction and every terminator of its blocks in order (so `p` is at least 1). The outermost frame of the
-run gives `0xFFFF_FFFF_0000_0000`, a level beyond it 0 (`docs/DESIGN.md`, "Return addresses").
+run gives `0xFFFF_FFFF_0000_0000`, a level beyond it 0 ([Return addresses](design/device.md#return-addresses-__builtin_return_address)).
 
 ## Non-local jumps
 
@@ -365,5 +365,5 @@ address and an `i32` value. `setjmp` writes 32 bytes at `%buf`, four little-endi
 depth from 0 (low 32 bits) and function index (high 32 bits); the `setjmp`'s block index (low) and instruction
 index in the block (high); the frame's entry stack pointer; the stack pointer when `setjmp` ran. A record or
 buffer outside memory is `out_of_bounds`; a record `longjmp` cannot match to a live frame and `setjmp` is
-`bad_longjmp` (`docs/DESIGN.md`, "Non-local jumps"). The value is passed as it is: C's rule that 0 becomes 1
+`bad_longjmp` ([Non-local jumps](design/device.md#non-local-jumps-setjmp-longjmp)). The value is passed as it is: C's rule that 0 becomes 1
 is the front's.

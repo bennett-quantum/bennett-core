@@ -1,6 +1,6 @@
 // The primitives of the handle interface (docs/HANDLES.md, section 4): the seven interface functions of `bq.h` and
 // the four reserved effect primitives, known by their linker names, and the checks that hold on every module after
-// optimisation (docs/DESIGN.md, "The declaration check"): no other global carries a primitive's linker name, and
+// optimisation (docs/design/front.md, "The declaration check"): no other global carries a primitive's linker name, and
 // each call of a primitive's declaration has that declaration's type and calling convention.
 //
 // Nothing here asks what a value depends on. A primitive is known by its linker name alone, and the checks look at

@@ -77,8 +77,7 @@ private mappings from the top; without `MAP_FIXED` an address is only a hint. **
 hold (one larger than the arena too) calls `__bennett_out_of_memory`, which ends the run with the console as
 written so far (stdio unflushed, as for every fault). Musl's arithmetic rejections before any system call
 (`malloc(SIZE_MAX)`, an overflowing `calloc`, `mmap` of `PTRDIFF_MAX` bytes or more, the public `brk` and
-`sbrk(n != 0)`, which musl never implements) stay null or `ENOMEM`, as natively (`docs/DESIGN.md`, "Files,
-clock and entropy at the musl boundary"). `mremap` fails with `ENOMEM` (musl's `realloc` then copies); a `MAP_FIXED` mapping longer than
+`sbrk(n != 0)`, which musl never implements) stay null or `ENOMEM`, as natively ([Files, clock and entropy at the musl boundary](../../docs/design/runtime.md#files-clock-and-entropy-at-the-musl-boundary)). `mremap` fails with `ENOMEM` (musl's `realloc` then copies); a `MAP_FIXED` mapping longer than
 the arena fails with `ENOMEM`. The arena is monotone: `munmap` accepts valid
 ranges but does not reclaim storage; use after release is outside the C allocation lifetime. A `MAP_FIXED`
 anonymous mapping is accepted over arena pages already handed out and gives fresh zero pages there (musl's
@@ -333,8 +332,7 @@ calls `timer_create` or takes its address without defining it (an address taken 
 is, so such a program links the stop and runs to the end if it never calls it): ISO C does not reserve the
 name (`tests/timer-own.c`). With no timer and no asynchronous signal `pause` never returns natively;
 `sigsuspend` traps even where natively it would return at once with `EINTR` (a pending signal that its mask
-unblocks), a debt of the same route. The route is in `docs/DESIGN.md`, "Files, clock and entropy at the musl
-boundary": an expiry is a value of the same clock; a sleep or a clock read that carries the clock past it makes
+unblocks), a debt of the same route. The route is in [Files, clock and entropy at the musl boundary](../../docs/design/runtime.md#files-clock-and-entropy-at-the-musl-boundary): an expiry is a value of the same clock; a sleep or a clock read that carries the clock past it makes
 the timer expire there. A timer that notifies by a signal delivers it at that point through the existing
 delivery of self-sent signals; a `timerfd` instead becomes readable, a read giving the number of expirations,
 and sends no signal. A relative sleep interrupted by a delivered signal returns `EINTR` and writes the
@@ -343,7 +341,7 @@ target).
 
 Metadata uses root ownership, a model inode/device identity, and zero timestamps. Unsupported
 operations and flags trap by name instead of claiming success. The remaining debts and their routes
-are in `HANDOFF.md`, including locks, links, directory enumeration, per-invocation image loading,
+are in [Debts](../../docs/DEBTS.md), including locks, links, directory enumeration, per-invocation image loading,
 and permissions/metadata. The existing finite arena bounds the filesystem as well as the application
 heap; a file operation that exhausts it ends the run with `out_of_memory`, so no half-made change is seen.
 
@@ -404,7 +402,7 @@ patches is applied: every upstream file, including floating-point stdio, is inta
 ## On the corpora
 
 Last measured on 2026-11-18 at `babaa5c`, with the totals and named exceptions of the run at `1e06f2f`
-(`corpora/c-corpus/README.md`; `docs/RECORDS.md`, "Corpus results and independent testing of calls"):
+(`corpora/c-corpus/README.md`; [Corpus results and independent testing of calls](../../docs/records/2026-11-18-testing.md#corpus-results-and-independent-testing-of-calls-the-end-of-what-works-in-the-old-handoff-2026-11-18-with-2026-11-16-and-2026-11-17-results)):
 on GCC's C torture tests 1,574 of 1,575 runnable programs agree with native on status and stdout (`990413-2`,
 inline assembly, is refused by name), on c-testsuite 219 of 220 (`00040` reaches the step budget), on GCC's
 `ieee/` 64 of 67; none is wrong and none crashes. The three `ieee/` refusals agree since 2026-11-25 (the table
@@ -414,11 +412,11 @@ removed it or removes it:
 | refused or faulted | programs | what removes it |
 |---|---:|---|
 | files: `open`, `fopen`, `freopen` previously trapped by name | 6 | carried file model at this boundary; targeted rerun results below |
-| `setjmp`, `_setjmp`, `longjmp`: no definition (musl's are x86-64 assembly, not built) | 2 | removed: the device's own `setjmp` and `longjmp` (`docs/DESIGN.md`, "Non-local jumps"); both agree, run alone |
+| `setjmp`, `_setjmp`, `longjmp`: no definition (musl's are x86-64 assembly, not built) | 2 | removed: the device's own `setjmp` and `longjmp` ([Non-local jumps](../../docs/design/device.md#non-local-jumps-setjmp-longjmp)); both agree, run alone |
 | `__mulsc3`, `__divsc3`: no definition | 2 GCC | removed: complex helpers (now libgcc, `rt/libgcc`); both agreed at `b961292` |
 | musl's `ilogb`, `ilogbl` (and ten other math files) under `#pragma STDC FENV_ACCESS ON`: constrained operations refused by the front | 3 `ieee/` (`cdivchkf` was counted at `__divsc3` before the helpers) | removed (2026-11-25): constrained operations are lowered over the carried floating-point environment; all three agree (`rt/libgcc/exact/corpus.py`) |
 | a program's own `int strlen(char *)` against the library's (c-testsuite `00025`) | 1 | a call through a mismatched prototype, a front refusal |
-| not library calls: `llvm.returnaddress`, inline assembly, an over-aligned variadic argument, an unprototyped call with an extra argument (`bad_indirect`), a run past the step budget (`float` to `i128` was one; it agrees since the 128-bit conversions) | 7 (9 before `llvm.eh.sjlj.longjmp` became the device's `longjmp`) | the front's own debts (`HANDOFF.md`) |
+| not library calls: `llvm.returnaddress`, inline assembly, an over-aligned variadic argument, an unprototyped call with an extra argument (`bad_indirect`), a run past the step budget (`float` to `i128` was one; it agrees since the 128-bit conversions) | 7 (9 before `llvm.eh.sjlj.longjmp` became the device's `longjmp`) | the front's own [debts](../../docs/DEBTS.md#front-end) |
 
 ## Tests and text size
 

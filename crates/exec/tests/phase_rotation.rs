@@ -1,4 +1,4 @@
-//! The phase rotation `p(θ)` (`docs/DESIGN.md`, "The model"): `diag(1, e^{iθ})` on the target, applied where
+//! The phase rotation `p(θ)` (`docs/design/model.md`, "The model"): `diag(1, e^{iθ})` on the target, applied where
 //! every control is 1. Checked against amplitudes worked out by hand: alone it is `rz(θ)` times the global
 //! phase `e^{iθ/2}`; under a control the two differ by a relative phase that `h` turns into a measurable
 //! difference; the run-time angle `p(%a)` gives the literal's amplitudes exactly; forward then reverse

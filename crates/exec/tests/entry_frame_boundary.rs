@@ -1,6 +1,6 @@
 //! The entry frame at the stack's edge: every memory size from nine bytes short of the entry frame to nine
 //! bytes past it, for entries of several signatures, with and without static data below the stack. A frame
-//! is eight bytes per named value (`docs/DESIGN.md`; parameters, block parameters and results, counted by
+//! is eight bytes per named value (`docs/design/device.md`; parameters, block parameters and results, counted by
 //! hand below), reserved down from the top of memory and never below the end of the static data. Where it
 //! does not fit, the run is `stack_overflow` before its first step; where it fits, the run ends as with
 //! ample memory, except that a callee whose own frame does not fit faults at its call.

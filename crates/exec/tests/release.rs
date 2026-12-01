@@ -1,4 +1,4 @@
-//! `qfree` is the partial trace (the maintainer's decision of 2026-11-17; `docs/DESIGN.md`, "Releasing a
+//! `qfree` is the partial trace (the maintainer's decision of 2026-11-17; `docs/design/device.md`, "Releasing a
 //! register"): the register is dropped unexamined, in strict mode and on the machine alike, and no release
 //! is a fault. The simulator removes the column of a register that is zero in every configuration, and keeps
 //! the column of any other, unnamed and never reused, so the stored state stays the exact purification; it

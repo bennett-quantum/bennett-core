@@ -1,5 +1,5 @@
 /* bq-prefix.h: the declarations of the handle interface's eleven primitives, the one file bennett-cc includes by
- * force, first, in every unit it compiles, the C library's included (docs/HANDLES.md, section 4; docs/DESIGN.md,
+ * force, first, in every unit it compiles, the C library's included (docs/HANDLES.md, section 4; docs/design/front.md,
  * "The declaration check"). bq.h includes it, so a program that includes bq.h has it without the driver too.
  *
  * It includes nothing, so no search path, overlay or header of the user's or the host's is read before these

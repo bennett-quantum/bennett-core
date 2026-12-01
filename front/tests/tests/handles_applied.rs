@@ -115,7 +115,7 @@ fn around_apply(module: &ValidModule, seed: u64, k: usize) -> (Snapshot, Snapsho
 /// Each basis configuration of the snapshot as the values of the live registers, in handle order, with its
 /// amplitude; and the live handles. A handle names its register's head column `c` in its low 32 bits, the
 /// register's qubit `i` is the wire `c * 2^32 + i`, and the wire table gives each wire's bit of the configurations
-/// (`docs/DESIGN.md`, "Running a program"). Two configurations with the same values would mean qubits outside the
+/// (`docs/design/device.md`, "Running a program"). Two configurations with the same values would mean qubits outside the
 /// live registers, which none of these programs leaves.
 fn register_values(snapshot: &Snapshot) -> (Vec<u64>, BTreeMap<Vec<u64>, Complex64>) {
     let quantum = &snapshot.quantum;

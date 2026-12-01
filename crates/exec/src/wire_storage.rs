@@ -1,7 +1,7 @@
 //! The wire table: which device wire names which bit of the sparse simulator's register columns.
 //!
 //! A qubit of the simulator is a **storage bit**: bit `b` of column `c` is storage bit `64 * c + b`. The
-//! table is a bijection between the live wires and the bound storage bits (`docs/DESIGN.md`, "Running a
+//! table is a bijection between the live wires and the bound storage bits (`docs/design/device.md`, "Running a
 //! program"), stored as **segments**: wires `w..w + n` are the storage bits `s..s + n`, in order. A segment
 //! is what one allocation bound, less what releases took out of it; so the table grows with allocations,
 //! not with qubits. Beside the segments, each column's mask of bound bits, their image, changed only with

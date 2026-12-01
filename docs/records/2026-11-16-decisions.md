@@ -14,7 +14,7 @@ them on 2026-11-17; git has them):
   any other state. This unblocks files and clocks (step 1).
 - **`measure` takes an address** [M2]. Built: `%d = measure iN [ADDR]` reads the `N` bits from bit 0 of the
   integer at the address as a load does; the bits of bytes that hold qubits, only those, are sampled jointly
-  and collapse; other bytes give the memory's bits (`docs/DESIGN.md`, "Qubits in memory";
+  and collapse; other bytes give the memory's bits ([Qubits in memory](../design/device.md#qubits-in-memory);
   `crates/exec/tests/measure_memory.rs`, against the independent reference of the time). The register form stays while
   registers do.
 - **Fault codes widen to 5 bits** [(2), "The fault code space is full"], now; an invalid jump record gets its own
@@ -49,7 +49,7 @@ How work is done:
   kind in the front; a pre-push check of the exact revision being pushed; a guard against host paths, logs and
   stray files in the tree; no work-in-progress commits on `main`; a lint against catch-all match arms in library
   code; a flag on bare time constants in scripts.
-- **Test-writing rules** drawn from past findings go into `docs/DESIGN.md`, "Tests".
+- **Test-writing rules** drawn from past findings go into [Tests](../design/model.md#test-writing-rules).
 - **Order of the next work**: fix the two replay panics and the canceled-keeps refusal ("Known weak spots";
   done on 2026-11-16: a failed rewind is atomic on every path, compared on the whole machine in
   `crates/exec/src/atomic_rewind_tests.rs`, and keeps are refused by their net XOR);
@@ -91,7 +91,7 @@ Its decisions on rewinds, machine states in superposition, time and the call for
   with native. On the musl corpora (`64571ac`) every program that agrees takes more steps (median 2.0 % GCC, 1.5 %
   c-testsuite, 1.8 % `ieee/`; largest `bcp-1` +21.8 %), the dispatch in musl's own calls through pointers. Keep
   full coverage?
-- **`setjmp`/`longjmp`.** (1) `docs/DESIGN.md` ("Non-local jumps") lets a stale jump record succeed when a later
+- **`setjmp`/`longjmp`.** (1) [Non-local jumps](../design/device.md#non-local-jumps-setjmp-longjmp) lets a stale jump record succeed when a later
   call of the same function sits at the same depth and stack address (C leaves it undefined; the testing pass's
   probe returned 77). Keep that, or fault by name? (2) Since `595339c` a copied `sigjmp_buf` carries its own saved
   mask and the mask is restored before the jump, as glibc (the native reference) does; musl's assembly restores
@@ -113,7 +113,7 @@ Its decisions on rewinds, machine states in superposition, time and the call for
   to 5 bits (every fault register one qubit wider; about 24 hand-written programs allocate 4) and give it its
   own code, now or when the next fault comes?
 - **Time and randomness on the device** (clock start value, entropy image): needed before the earlier workspace's
-  clock and entropy models can be carried over (`docs/SALVAGE.md`).
+  clock and entropy models can be carried over ([`docs/history/SALVAGE.md`](../history/SALVAGE.md)).
 - **Equal-priority constructor order across separately compiled objects** follows a native build of the linked
   module, not separately linked objects (C leaves it unspecified). Record as a debt, with the route of lowering
   startup per unit before linking?
@@ -136,7 +136,7 @@ Each recommendation was taken ("Decisions the maintainer took on 2026-11-16, in 
 
 - **Controlled updates of ordinary memory and the coherent class.** The fallback oracle's testing pass asks whether a
   controlled in-place update of ordinary memory (`cells[0] += 2` under a qubit, as in its `nested` and `loop`
-  programs) belongs to the documented coherent class; `docs/DESIGN.md` and `docs/MARKERS.md` limit the class to
+  programs) belongs to the documented coherent class; [the earlier design](https://github.com/bennett-quantum/bennett-core/blob/8229a939/docs/DESIGN.md#what-is-promised-about-coherence) and [marker interface](https://github.com/bennett-quantum/bennett-core/blob/9e1da27d/docs/MARKERS.md) limit the class to
   qubit variables. If the class grows, the oracle's weight-only checks would also accept a fallback that
   collapses such updates, so its checks must grow with it. Recommendation: keep the class as documented.
   Taken meanwhile: as documented.

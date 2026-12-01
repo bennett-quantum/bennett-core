@@ -1,6 +1,6 @@
 //! `__builtin_return_address` (`front/tests/c/retaddr.c`): each `ra_*` function on 32 inputs against the same
 //! file compiled natively, from unoptimised and optimised clang output; whole runs un-run back to their start
-//! (`docs/DESIGN.md`, "Return addresses").
+//! (`docs/design/device.md`, "Return addresses").
 
 use std::collections::BTreeMap;
 use std::process::Command;

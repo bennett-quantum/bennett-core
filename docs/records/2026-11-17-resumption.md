@@ -14,8 +14,7 @@ with proofs, was written that day. What it showed:
   result or fault code into a target it does not read, can be carried out by a device: each ordinary step is
   made reversible by keeping the whole previous state in a fresh record, the result is copied out by XOR, the
   inverse steps run, and the working memory and records return exactly. One `apply` costs `B + 1` steps forward
-  (the last marks a run still running as out of budget), the copy and their inverses (`docs/DESIGN.md`,
-  "`apply`", with the hypotheses and the cost as an upper bound).
+  (the last marks a run still running as out of budget), the copy and their inverses ([`apply`](../design/device.md#apply), with the hypotheses and the cost as an upper bound).
 - `mark`/`rewind` is proved only in a narrow static form (each mark paired with its rewind in the program text,
   nothing allocated, released, measured or printed between). The form the executor runs, where run-time paths
   choose what a rewind undoes, is proved only under conditions and open in general, and several of the
@@ -98,21 +97,20 @@ The order of the work:
    in superposition; also the memory overlay, which existed only so that such machine states could share one
    base. Stepping an ordinary run backwards stays where it is exact (ordinary steps, gates, `apply`) and refuses at
    a measurement.
-3. Done: `qfree` is the partial trace (`docs/DESIGN.md`, "Releasing a register"): no release faults; the
+3. Done: `qfree` is the partial trace ([Releasing a register](../design/device.md#releasing-a-register)): no release faults; the
    simulator keeps a register released while not zero as an unnamed column, so the stored state stays the exact
    purification, and reports the count and weight of such releases, which no program can read. The fault
    `dirty_free` (code 11) is removed and its code stays unused. The front's tests read the report instead of the
    fault (their `run` fails a test on a nonzero release). Ordinary code that reads or writes a byte holding
    qubits (a `load`, a `store`, a jump record) faults `qubit_memory_access` (code 17), in every configuration,
    whatever the qubits hold, inside an applied function too (per argument value); the simulator's stop
-   `SuperposedMemoryRead` and the reading of qubits in memory by applied functions are gone (`docs/DESIGN.md`,
-   "Qubits in memory"). A program applies a function to qubits in memory by copying them into a register with
+   `SuperposedMemoryRead` and the reading of qubits in memory by applied functions are gone ([Qubits in memory](../design/device.md#qubits-in-memory)). A program applies a function to qubits in memory by copying them into a register with
    controlled X gates first. The simulator's own stops and reports (amplitudes of rounding size dropped, the
    configuration limit, the stop at an `apply` faulting for some argument values, amplitudes in snapshots, the
-   report of nonzero releases) are listed in one place in `docs/DESIGN.md` with why none gives a program a value:
+   report of nonzero releases) are listed in one place in [the device note](../design/device.md#the-simulators-own-stops-and-reports) with why none gives a program a value:
    no instruction reads them, a stop ends the run, and inside an applied function every quantum step faults
    before a stop could arise (a test checks the last with the configuration limit set where it would bite).
-4. Done: the documents say what the code does now; `docs/DESIGN.md` states the model, `apply`'s meaning, why a
+4. Done: the documents say what the code does now; [The model note](../design/model.md) states the model, `apply`'s meaning, why a
    device can carry it out and what it costs, and defines the derived forms (`call_indirect`, `stacksave`,
    `stackrestore`, `retaddr`, `setjmp`, `longjmp`, `exit`) and qubits in memory by their expansion. An
    independent reader (Muse) compared DESIGN's model sections with the written account of the model and flagged

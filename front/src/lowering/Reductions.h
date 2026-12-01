@@ -1,4 +1,4 @@
-// Vector reductions (`llvm.vector.reduce.*`) in ordinary C (docs/DESIGN.md, "From C to a device program", vector
+// Vector reductions (`llvm.vector.reduce.*`) in ordinary C (docs/design/front.md, "From C to a device program", vector
 // values).
 #pragma once
 

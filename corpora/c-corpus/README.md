@@ -524,7 +524,7 @@ regression runs normally. The sources are `front_call_independent.c`, `front_var
 ## The programs that waited on calls through another prototype (2026-11-16)
 
 After calls through a prototype that differs from the callee's definition were made to read what native
-x86-64 reads (`docs/DESIGN.md`, "Calls through a prototype"), only the two programs that waited on it were
+x86-64 reads ([Calls through a prototype](../../docs/design/front.md#calls-through-a-prototype)), only the two programs that waited on it were
 run again, with `run-one.sh` (binaries built from the job's tree and copied), with musl linked (`MUSL_LIBDIR`)
 and without the library (`rt.c`), and each also with `OPTNONE=1`:
 
@@ -574,7 +574,7 @@ witnesses, not a claim to have exhausted the call space. The conservative refusa
 ## The program that waited on over-aligned variadic arguments (2026-11-16)
 
 After variadic arguments aligned to more than 16 bytes were placed where clang's `va_arg` reads them
-(`docs/DESIGN.md`, "Variadic functions"), only GCC `pr92904` was run again, with `run-one.sh` (binaries built
+([Variadic functions](../../docs/design/front.md#variadic-functions)), only GCC `pr92904` was run again, with `run-one.sh` (binaries built
 from the job's tree and copied), with musl linked (`MUSL_LIBDIR`) and without the library (`rt.c`):
 
 | program | before (`8bbb56c`) | with musl | without the library |
@@ -585,7 +585,7 @@ The same with `OPTNONE=1`: agrees (without the library in 28,385 steps). Nativel
 
 ## The programs that waited on the return address (2026-11-15)
 
-After `llvm.returnaddress` became the device's `retaddr` (`docs/DESIGN.md`, "Return addresses"), only the
+After `llvm.returnaddress` became the device's `retaddr` ([Return addresses](../../docs/design/device.md#return-addresses-__builtin_return_address)), only the
 three GCC programs refused on it were run again, with `run-one.sh` one at a time (binaries built from the job's
 tree and copied), with musl linked (`MUSL_LIBDIR`) and without the library (`rt.c`):
 
@@ -603,7 +603,7 @@ across five calls. With nothing else changed, GCC with musl would be 1,567 agree
 
 ## The programs that waited on `setjmp` and `longjmp` (2026-11-15)
 
-After `setjmp` and `longjmp` became device instructions (`docs/DESIGN.md`, "Non-local jumps"), only the four
+After `setjmp` and `longjmp` became device instructions ([Non-local jumps](../../docs/design/device.md#non-local-jumps-setjmp-longjmp)), only the four
 GCC programs refused on them were run again, with `run-one.sh` one at a time (binaries built from the job's
 tree and copied), with musl linked (`MUSL_LIBDIR`) and without the library (`rt.c`):
 
@@ -733,7 +733,7 @@ GCC 321 s, c-testsuite 49 s, `ieee/` 14 s (baseline 276 s, 18 s, 8 s, measured b
 runs of this work, before it moved onto the constructor-order change and `zero N`, gave the same outcome and
 detail for every program: one before the `fenv` change (which no corpus program uses) and one after it, whose
 step counts are also unchanged now (its wall time was GCC 492 s, c-testsuite 66 s, `ieee/` 18 s). A run
-after the init/fini bounds were kept undefined through the optimiser (`docs/DESIGN.md`) gave the same
+after the init/fini bounds were kept undefined through the optimiser ([front-end note](../../docs/design/front.md#other-front-end-decisions)) gave the same
 totals and the same refusal and fault detail (GCC 323 s, c-testsuite 53 s, `ieee/` 21 s); the one GCC program
 with a constructor (`20001229-1`) and a musl `printf` hello world (3,718 steps) lower to the same device text
 as before it.
@@ -800,7 +800,7 @@ fresh library resolve nothing (a stale symbol cache) or crash six concurrent lin
 ## Results after floating point (2026-11-15)
 
 `float`, `double` and `long double` now run as calls of Berkeley SoftFloat 3e (`rt/softfloat/README.md`,
-`docs/DESIGN.md`). Measured with the same harness, binaries built once from clean commits and copied: before at
+[front-end note](../../docs/design/front.md#from-c-to-a-device-program-front)). Measured with the same harness, binaries built once from clean commits and copied: before at
 `b875989` (it reproduces the step-5 numbers below exactly), after at `167bafe`. New in the harness:
 `EXTRA_FLAGS` (options for every test of a corpus), a test's `.x` file may add `-fno-trapping-math`, and `KEEP=0`
 deletes each program's outputs once its result line is written. GCC's `gcc.c-torture/execute/ieee/` directory
@@ -1096,4 +1096,4 @@ The final three targeted cases used a build slot with the maintainer's explicit 
 shared heavy-slot wait; memory/step limits and `CARGO_BUILD_JOBS=2` stayed in force.
 
 These are targeted outcomes, not newly measured totals for any whole corpus. The remaining Linux
-filesystem/runtime debts and their removal routes are in `HANDOFF.md`.
+filesystem/runtime debts and their removal routes are in [Debts](../../docs/DEBTS.md).

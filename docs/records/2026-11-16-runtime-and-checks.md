@@ -66,7 +66,7 @@ Debts, with routes (the goal is not narrowed to the present surface):
   before adding it. No host time or random source is read by the device.
 ## Automatic checks (implementation)
 
-The ten checks and test-writing rules are implemented in `docs/CHECKS.md`, `docs/DESIGN.md` ("Tests"),
+The ten checks and test-writing rules are implemented in `docs/CHECKS.md`, [test-writing rules](../design/model.md#test-writing-rules),
 `scripts/`, `.githooks/`, the IR tests and the front checks. `bennett.h` compiles as C++ with bool pointers.
 The hook is opt-in (`git config --local core.hooksPath .githooks`), checks every pushed nondeleted SHA in
 an isolated archive, and rejects incoming WIP ancestors on main. It runs all four repository checks.

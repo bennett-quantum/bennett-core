@@ -1,7 +1,7 @@
 # 2026-11-19 · Classified instructions
 
 ## Classified instructions sealed for LLVM's passes (2026-11-19)
-`docs/DESIGN.md`, "What LLVM's passes may not change". Measured on the commit that introduced it, on top of
+[What LLVM's passes may not change](https://github.com/bennett-quantum/bennett-core/blob/8229a939/docs/DESIGN.md#what-llvms-passes-may-not-change). Measured on the commit that introduced it, on top of
 `83dea21`, against the front of `83dea21` (its front sources are those of `814b6bf`). Inputs `prep n column` of
 `entry`, flags of the project (`-O0 -Xclang -disable-O0-optnone`).
 

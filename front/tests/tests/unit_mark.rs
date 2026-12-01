@@ -1,4 +1,4 @@
-//! The per-function mark of the declaration check (`docs/DESIGN.md`, "The declaration check", rules 6 and 7):
+//! The per-function mark of the declaration check (`docs/design/front.md`, "The declaration check", rules 6 and 7):
 //! `bennett-cc` marks every function it defines in a unit that passed the check (`!bennett.cc` on the function),
 //! and `bennett-front` refuses by name a program that uses the handle interface and holds a defined function
 //! without the mark, however the unit reached the link: by hand, through a bitcode archive, or merged beforehand

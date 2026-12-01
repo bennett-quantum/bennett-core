@@ -1,5 +1,5 @@
 // bennett-cc: compiles one unit of a program in the handle interface to LLVM bitcode with the declaration check of
-// docs/HANDLES.md, section 4 (docs/DESIGN.md, "The declaration check"):
+// docs/HANDLES.md, section 4 (docs/design/front.md, "The declaration check"):
 //
 //   bennett-cc [clang options] -o unit.bc unit.c        (or unit.ll, unit.bc)
 //
@@ -266,7 +266,7 @@ int main(int argc, char **argv) {
   std::string clang = clangPath();
   // The declarations file first, then the header's folder as the first `-I` folder, then the user's options: a
   // `bq.h` in the user's `-I` folders is not found, one beside the unit or in its `-iquote` folders is, by the
-  // quoted search (docs/DESIGN.md, rule 1). The driver's header does not include the declarations file again.
+  // quoted search (docs/design/front.md, rule 1). The driver's header does not include the declarations file again.
   std::string folder = BENNETT_HANDLE_FOLDER;
   std::string prefix = folder + "/bq-prefix.h";
   const std::vector<std::string> passOff = {"-emit-llvm", "-c", "-Xclang", "-disable-llvm-passes"};

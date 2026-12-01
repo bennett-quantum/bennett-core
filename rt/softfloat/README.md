@@ -7,7 +7,7 @@ The device program has no floating-point values. `bennett-front` rewrites every 
 This directory is the default runtime: Berkeley SoftFloat 3e, vendored unmodified (`VENDOR.md`), with the
 8086-SSE specialisation, under the interface in `libgcc.c`. CMake builds it into `target/front/float-runtime.bc`;
 `bennett-front --float-runtime file.bc` takes any bitcode that defines the same names. Decided by the
-maintainer on 2026-11-15 (`docs/DESIGN.md`, "Floating point").
+maintainer on 2026-11-15 ([Floating point](../../docs/design/runtime.md#floating-point-decided-2026-11-15)).
 
 ## Bit for bit against this machine's hardware
 
@@ -28,7 +28,7 @@ operation and of the 32-bit integer conversions.
 | out-of-range conversions to integers (undefined in C) | SoftFloat saturates; `libgcc.c` gives what clang's x86-64 code gives instead |
 
 `rt/softfloat/tests/softfloat.rs` repeats the directed set and a fixed random sample in about 1.5 s and checks
-that these classes are the only ones. The promise that follows (`docs/DESIGN.md`): every result that is not a
+that these classes are the only ones. The promise that follows ([runtime note](../../docs/design/runtime.md#floating-point-lowering)): every result that is not a
 NaN is bit for bit the native one; a NaN result is a NaN. Which NaN, when several operands are NaNs, is
 unspecified, as in LLVM (whose optimiser commutes operands) and on the hardware.
 
@@ -498,8 +498,7 @@ name, one rule drawn by type: there clang 18's x86-64 back end gives `_Float16`'
 (`(__bf16)1.0f` is `0x3c00`), cannot compile most `__bf16` operations, and computes some operations differently at
 `-O0` and `-O2` (`fabs` of a signalling `_Float16` NaN quieted with invalid raised, or its bits kept; the sign of
 `(__bf16)-1` 1 or 0), so no native result is determined. Outside strict functions they are computed as before; a
-non-strict helper that clang inlines at `-O2` into a strict caller is refused too, an over-refusal (`docs/DESIGN.md`,
-"Not yet").
+non-strict helper that clang inlines at `-O2` into a strict caller is refused too, an over-refusal ([Not yet](../../docs/DEBTS.md#design-detail)).
 
 **Against the native program.** `rt/musl/tests/front/fenv_ops.c`, under `#pragma STDC FENV_ACCESS ON`, operands
 through volatile memory, every case under each of the four modes, the result's bits and both units' six

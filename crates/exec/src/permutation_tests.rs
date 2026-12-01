@@ -441,7 +441,7 @@ fn the_fixture_reaches_every_kind_of_step() {
     assert!(outcomes.len() >= 3, "returns, an exit and a fault: {outcomes:?}");
 }
 
-/// Qubits in memory (`docs/DESIGN.md`, "Qubits in memory"): gates at addresses that promote bytes to
+/// Qubits in memory (`docs/design/device.md`, "Qubits in memory"): gates at addresses that promote bytes to
 /// cells, at an address that depends on an argument (in bounds, out of bounds, aliasing another qubit),
 /// coherent regions beside cells, gates after them that promote further bytes, and then, as `%c` chooses,
 /// ordinary code touching a cell, which faults `qubit_memory_access` whatever the cell holds: a load, a store

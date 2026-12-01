@@ -39,7 +39,7 @@ construction of its own, `apply`. Terms used below:
 - A **qubit** is a two-level system with basis states 0 and 1; a **register** is a numbered group of qubits read
   as an integer, little-endian. A **basis configuration** is one definite value of every register. A pure
   quantum state assigns each configuration a complex **amplitude**, and the probability of a measurement outcome
-  is the sum of the squared magnitudes of the amplitudes that give it. After a partial trace (`qfree`, below)
+  is the sum of the squared magnitudes of the amplitudes that give it. After a partial trace ([`qfree`](device.md#releasing-a-register))
   the remaining registers are in general in a **mixture** (a density operator), which no single assignment of
   amplitudes describes; it is the partial trace of a pure state of a larger set of qubits (a
   **purification**), and that is how the simulator stores it ([Releasing a register](device.md#releasing-a-register)).
@@ -181,9 +181,8 @@ interference between inputs that fault and those that succeed.
 Until 2026-12-01 the class also held the shapes the marker interface's front made of code that depends on a qubit:
 in-place bijections, stores at a definite address whose old value is known or can be recomputed (both proved), gate
 loops and updates inside loops under a qubit, applied calls with qubit-dependent arguments and overwrites that keep
-the old value (tested only, by the randomised state comparisons recorded in `docs/RECORDS.md`, "Randomised
-differential runs"). They went with that interface. Their restatement in the handle interface is owed
-(`HANDOFF.md`, "Next steps").
+the old value (tested only, by the randomised state comparisons recorded in [Randomised differential runs](../records/2026-11-18-testing.md#randomised-differential-runs-2026-11-18)). They went with that interface. Their restatement in the handle interface is owed
+([Next steps](../../HANDOFF.md#next-steps)).
 
 ## Test-writing rules
 
@@ -238,7 +237,7 @@ example list, allowed-hit count, mutation percentage, or performance threshold. 
   bijective in-place updates are done (above) without one.
 - **Reversing ordinary code later.** A narrow static form of `mark` and `rewind`, with each mark
   paired with its rewind in the text, has a proof and may be added with its check
-  (`HANDOFF.md`, "Decisions in force"). A program that needs to reverse gates writes the
+  ([Decisions in force](../DECISIONS.md)). A program that needs to reverse gates writes the
   forward and inverse sequences explicitly.
 - **Channels.** A dirty discard is the partial trace, measurement is described by effects, noise by channels; the
   finished Bennett covers them (maintainer, 2026-11-13). This step has unitaries, measurement and the partial

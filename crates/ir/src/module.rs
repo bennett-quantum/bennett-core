@@ -226,7 +226,7 @@ pub struct Qubit {
     pub bit: u32,
 }
 
-/// Where a qubit of a gate lives: in a register, or at a bit of memory (`docs/DESIGN.md`, "Qubits in
+/// Where a qubit of a gate lives: in a register, or at a bit of memory (`docs/design/device.md`, "Qubits in
 /// memory").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -371,7 +371,7 @@ pub enum Inst {
     },
     /// `dst = setjmp buffer`: writes a jump record of [`JUMP_RECORD_BYTES`] bytes at `buffer` naming this
     /// instruction in the current frame, and gives the `i32` 0. A later `longjmp` through the record
-    /// resumes here, giving its value instead. See `docs/DESIGN.md`.
+    /// resumes here, giving its value instead. See `docs/design/device.md`.
     Setjmp {
         /// The `i32` result: 0, or the value of the `longjmp` that resumed here.
         dst: Slot,
@@ -381,7 +381,7 @@ pub enum Inst {
     /// `dst = retaddr level`: the `i64` code address a call returns to ([`code_address`]), for the frame
     /// `level` frames below the current one (0: the current frame's own return). The outermost frame of the
     /// run gives [`ENTRY_RETURN_ADDRESS`], and a level beyond it 0. Reads only the frames. See
-    /// `docs/DESIGN.md`, "Return addresses".
+    /// `docs/design/device.md`, "Return addresses".
     ReturnAddress {
         /// The `i64` code address.
         dst: Slot,
@@ -530,7 +530,7 @@ pub enum Inst {
     /// or a fault code into the five low qubits of the fault register.
     ApplyBlock(Box<BlockApply>),
     /// `apply @callee(args) -> out, fault budget b`: runs `callee` coherently, on each basis
-    /// configuration separately. See `docs/DESIGN.md`.
+    /// configuration separately. See `docs/design/device.md`.
     Apply {
         /// The function run coherently.
         callee: FuncId,
@@ -623,7 +623,7 @@ pub enum MeasureSource {
     /// Every qubit of a register, by its handle.
     Register(Slot),
     /// The `width` bits from bit 0 of the integer at this `i64` address, little-endian, as `load` sees them
-    /// (`docs/DESIGN.md`, "Qubits in memory"): qubits where the bytes hold qubits, else the memory's bits.
+    /// (`docs/design/device.md`, "Qubits in memory"): qubits where the bytes hold qubits, else the memory's bits.
     Memory {
         /// The number of bits, and the result's width.
         width: Width,

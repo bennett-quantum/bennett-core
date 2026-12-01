@@ -23,7 +23,7 @@ of the old layer's removal, which the maintainer overturned.
   form stays; the coherent class is restated in handle form, not shrunk; the removal also waits on the Collatz count
   and on every unported old test being ported or matched. Reason: nothing measured or tested may be lost by silence.
   **Its order is overturned (2026-12-01):** the removal waits on nothing, and what it leaves behind is owed
-  ("Next steps", 4 and 5).
+  ([Next steps](2026-12-01-removal.md#next-steps), 4 and 5).
 - **2026-11-27 and 2026-11-28:** the cost rule (no row worse in Toffolis, scratch or peak qubits; more CNOTs or depth
   on a row that improves those is reported, not refused); the simulator's dropped amplitudes stated and counted in
   the step report; held bytes a proof premise of the block's placement, no new rule; the milestone's wording not
@@ -56,7 +56,7 @@ with the user's options; the shape of the block `apply` instruction and its plac
   steps. One page of workflow, a landing script that runs the checks before `main` moves (no hosted service) and a
   pinned toolchain come into the tree. What the removal
   leaves behind is owed, not lost by silence: the 157 old tests of a property worth keeping, the Collatz count and
-  the comparison programs for the two shapes without a handle form ("Next steps").
+  the comparison programs for the two shapes without a handle form ([Next steps](2026-12-01-removal.md#next-steps)).
 - **2026-12-01, the twelve questions:** answered, one left open ("Questions for the maintainer").
 - **2026-11-29, the stop:** no new work; land what is left with its review and the four checks; the old layer stays.
 - **2026-11-29, no bare numeric limits** (binding). Every fixed limit, threshold or cap in the tools is a definition
@@ -68,12 +68,11 @@ with the user's options; the shape of the block `apply` instruction and its plac
   configuration caps (3 derived), 4 address-space caps and 3 timeouts. Since then the harnesses' whole-run step
   limits, configuration peaks, address-space limits and partial-write limit were counted or derived and two
   deadlines removed (`c2e61b24`, `14ef0945`, `7c98c3b4`), a few kept bare where a derived one would check less
-  ([the 2026-11-28 handoff](2026-11-28-handoff.md)); not recounted. The tolerance lines are unchanged.
+  ([the settled-branches record](2026-11-30-settled-branches.md)); not recounted. The tolerance lines are unchanged.
 - **2026-11-27, the eighteen choices of the handle interface**, none open: names and codes, handles and layouts,
   device operations, named stops and fault reporting, block placement and budgets, musl allocation, the
   floating-point environment, wires and OpenQASM comments, one value identity in the emitter's proofs, the native
-  comparison class, the second paper after re-checking. Full text: `docs/HANDLES.md`, section 13, and the 2026-11-28
-  file in [the 2026-11-28 handoff](2026-11-28-handoff.md).
+  comparison class, the second paper after re-checking. Full text: `docs/HANDLES.md`, section 13, and [the 2026-11-28 handoff](2026-11-28-handoff.md#decisions-in-force).
 - **2026-11-25, the core of the C front end.** Qubits are handles, every quantum operation is an external call, and
   `apply` names a plain C function. `if (q) { ... }` and `y = q + 3` leave the language. Shorter notation only as a
   library in ordinary C or a form expanded at source level by a rule that looks at that form alone. A store that
@@ -109,7 +108,7 @@ sections cite them. Open: the second half of question 11.
 5. <a id="question-5"></a>**Two device additions of 2026-11-18,** never built (an instruction that drops bytes holding qubits by partial
    trace; an argument form of `apply` for bits at an address): withdrawn, to be reopened if another front end needs
    them.
-6. <a id="question-6"></a>**`docs/NorthStar.md`** stays as a dated historical document with a note at its top. A new short vision for the
+6. <a id="question-6"></a>**[`docs/history/NorthStar.md`](../history/NorthStar.md)** stays as a dated historical document with a note at its top. A new short vision for the
    handle design is drafted by the advisor and approved by the maintainer, in the documents stage.
 7. <a id="question-7"></a>**Strict mode at a faulting handle `apply`:** strict mode stops there too, by default, as at the register form;
    the options that turn it off stay. To build; `docs/HANDLES.md`, D10, allows a diagnostic stop that says it is
@@ -130,13 +129,13 @@ sections cite them. Open: the second half of question 11.
 
    The archived match of the old tests counted 322: 70 with a handle equal (57 full, 13 partial) and 252 without,
    of which 157 test a property worth keeping (class P), 76 test the inference itself (class I) and 19 were
-   downgraded from claimed equals. The comparison programs and the 157 are owed ("Next steps").
+   downgraded from claimed equals. The comparison programs and the 157 are owed ([Next steps](2026-12-01-removal.md#next-steps)).
 9. <a id="question-9"></a>**The device's memory size** (B14, B15): one required input, the device's memory size, with the arena being what
    is left after static data and stack, in place of the two bare 1 MiB defaults. To build.
 10. <a id="question-10"></a>**Coverage counts outside the rule:** confirmed.
 11. <a id="question-11"></a>**The Collatz cost and the width analysis.** In handle form Collatz counts 150,974 Toffolis and a peak of 62,193
     qubits at `-O0` (145,304 and 60,879 at `-O2`), against the old form's 20,252 and 15,327; correct at every
-    budget. The removal no longer waits on it; the prototypes above close it, as the first step after the
+    budget. The removal no longer waits on it; the [prototypes in the dated handoff](2026-12-01-removal.md#the-run-stopped-2026-11-29-its-branches-settled-2026-11-30) close it, as the first step after the
     restructure. **Open, left by the maintainer until that step is built and measured:** the saved-decision width
     analysis costs more than the emission it would replace in most measured cases (5.7 to 6.4 times on an OR
     countdown, 23.5 at nine input qubits, up to 128 on Collatz at small remaining budgets; less only at long

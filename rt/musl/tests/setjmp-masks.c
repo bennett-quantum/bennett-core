@@ -1,4 +1,4 @@
-/* The signal mask travels with a jump environment (docs/DESIGN.md, "Non-local jumps"), checked against
+/* The signal mask travels with a jump environment (docs/design/device.md, "Non-local jumps"), checked against
  * native on every way of saving, copying and jumping that one frame allows with two buffers and a copy,
  * two visits and two jumps: five call sites (sigsetjmp with a run-time savemask of 0 or 1, with constant 1
  * and constant 0, and setjmp), each visit under its own mask and each jump from its own, by siglongjmp or

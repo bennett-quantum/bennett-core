@@ -109,7 +109,7 @@ arguments to `bennett run` without relinking needs the separate image loader bel
 ## Files, clock and entropy at the musl boundary
 
 `rt/musl/vfs.c`, `devices.c` and `models.c` carry the earlier workspace's ordinary C models
-(`docs/SALVAGE.md`, section 1; provenance and retained licence: `rt/musl/CARRIED.md`). They run on
+([`docs/history/SALVAGE.md`](../history/SALVAGE.md), section 1; provenance and retained licence: `rt/musl/CARRIED.md`). They run on
 the device; they never call host files, host time or a host random generator. There is no executor
 special case: namespace entries, inodes, sparse 4096-byte pages, open descriptions, shared offsets,
 descriptor flags, cwd, umask, the clock's read count and entropy's byte position are ordinary memory.
@@ -184,7 +184,7 @@ memory. `/dev/null` and `/dev/zero` are present. Standard fd 0 is empty, fd 1 is
 console, and fd 2 retains its explicit nonempty-write fault even through duplication. Closing a standard
 fd makes its number reusable. There is no disk backend without a use for one; block devices, locks,
 links/symlinks, directory enumeration and unmapped system calls remain named faults, with the route
-for each in `HANDOFF.md`, "Debts". Metadata uses a model device/inode identity, root ownership and zero
+for each in [Debts](../DEBTS.md). Metadata uses a model device/inode identity, root ownership and zero
 timestamps, rather than borrowing host-dependent values. This does not implement all Linux filesystem
 semantics; permissions, metadata and namespace lifetime debts are recorded there.
 

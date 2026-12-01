@@ -1,4 +1,4 @@
-// The mark of the declaration check (docs/DESIGN.md, "The declaration check", rules 6 and 7): bennett-cc attaches
+// The mark of the declaration check (docs/design/front.md, "The declaration check", rules 6 and 7): bennett-cc attaches
 // the metadata `!bennett.cc` to every function it defines in a unit that passed the check, and bennett-front
 // requires it of every function defined in a program that uses the handle interface. The mark is per function, so
 // that it survives a link as the functions do: llvm-link keeps each function's metadata, and a function from a

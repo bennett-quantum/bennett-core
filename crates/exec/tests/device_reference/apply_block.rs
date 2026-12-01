@@ -1,4 +1,4 @@
-//! Block-form `apply` (`Inst::ApplyBlock`) from `docs/HANDLES.md` section 6 and `docs/DESIGN.md`.
+//! Block-form `apply` (`Inst::ApplyBlock`) from `docs/HANDLES.md` section 6 and `docs/design/device.md`.
 
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -1,4 +1,4 @@
-//! The simulator's strict mode against the machine's meaning (`docs/DESIGN.md`, "Strict mode"; the
+//! The simulator's strict mode against the machine's meaning (`docs/design/device.md`, "Strict mode"; the
 //! maintainer's decisions of the afternoon of 2026-11-16). Strict mode, the default, adds one diagnostic no
 //! device can make: an `apply` faulting for some argument values stops the run. Under
 //! `Options::machine_meaning` the fault code is the program's to measure. (`qfree` is the partial trace in

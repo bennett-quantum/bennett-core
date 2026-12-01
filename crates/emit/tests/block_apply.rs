@@ -1,4 +1,4 @@
-//! The gate emitter's `apply` to a block (`docs/HANDLES.md`, section 6; `docs/DESIGN.md`, "`apply` to a
+//! The gate emitter's `apply` to a block (`docs/HANDLES.md`, section 6; `docs/design/emitter.md`, "`apply` to a
 //! block"). Each device program runs twice from the same start: on the simulator's direct evaluation and
 //! through the emitter's circuit (the executor's gate compiler path); the states after the `apply` must be the
 //! same, configuration by configuration. In the small cases every value of every in field is present in the
@@ -778,7 +778,7 @@ func @recursive(i64 %a) -> i64 {\nentry:\n    %n = call @recursive(%a)\n    ret 
 
 /// A function pointer loaded after a jump is not one the planner knows (the entry-block rule covers loads before
 /// any jump, store or call): with a recursive function of the pointer's type beside it, the apply is refused by
-/// name, not compiled wrongly. A debt in `docs/DESIGN.md`, "Not yet".
+/// name, not compiled wrongly. A debt in `docs/DEBTS.md`, "Gate emitter".
 #[test]
 fn a_pointer_loaded_after_a_jump_is_refused_by_name() {
     let identity = load(

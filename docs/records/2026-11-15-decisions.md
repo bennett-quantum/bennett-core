@@ -5,7 +5,7 @@
 - **Floating point is Berkeley SoftFloat 3e** behind the compiler runtime-call interface (the libgcc names),
   swappable at link time, for `float`, `double` and `long double` (x87 80-bit): it covers f32 and the 80-bit
   format, it is a verified reference, and it needs no hand port. Bennett.jl's branch-free routines are kept as
-  a later, cheaper alternative for the optimiser, checked bit for bit against it (`docs/DESIGN.md`).
+  a later, cheaper alternative for the optimiser, checked bit for bit against it ([the runtime note](../design/runtime.md#floating-point-decided-2026-11-15)).
 
 ## Decisions the maintainer took on 2026-11-15: the C runtime boundary
 

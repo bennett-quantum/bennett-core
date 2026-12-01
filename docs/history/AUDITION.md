@@ -3,8 +3,8 @@
 Working notes, kept as a record. Five independent proposals for the extension the device program lacks: code that is
 not a clean function, run under a qubit, with its history kept and with memory that stays in superposition. Astra
 and Muse were given only the problem; three Opus champions were each given one seed idea (A, B, C). The numbers in
-these notes are each proposal's own and were not recomputed. The outcome and the decisions are in `HANDOFF.md` ("Decisions in force") and
-`docs/DESIGN.md`.
+these notes are each proposal's own and were not recomputed. The outcome and the decisions are in [the contemporary decisions](../records/2026-11-13-decisions.md) and
+[the earlier design](https://github.com/bennett-quantum/bennett-core/blob/f81a70a/docs/DESIGN.md).
 
 ## Muse [done]: two proposals
   - Muse-1 "One machine, no tiers": coherent epoch first gate..measure; basis config = (pc, frames, write-overlay over an

@@ -1,5 +1,5 @@
 // `setjmp` and `longjmp`: the C library's and clang's built-in forms, onto the device program's own `setjmp`
-// instruction and `longjmp` terminator (docs/DESIGN.md, "Non-local jumps").
+// instruction and `longjmp` terminator (docs/design/device.md, "Non-local jumps").
 #pragma once
 
 namespace llvm {

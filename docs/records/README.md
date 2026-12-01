@@ -1,6 +1,6 @@
 # Records
 
-These are dated records of measurements, testing passes, fixes and decisions, moved here unchanged from the old `HANDOFF.md` (2026-11-18, and the whole file of 2026-11-28 on 2026-11-29); they are not the current state. The current state, the decisions in force, the debts and the open questions are in `HANDOFF.md`.
+These are dated records of measurements, testing passes, fixes and decisions, moved here unchanged from the old `HANDOFF.md` (2026-11-18, and the whole file of 2026-11-28 on 2026-11-29); they are not the current state. The current state and open question are in [HANDOFF.md](../../HANDOFF.md), with the [decisions](../DECISIONS.md) and [debts](../DEBTS.md) in their own files.
 A record says what was run when it was run; read the commit it names before relying on a number.
 
 Add new records as new files. In the older records, references to the old HANDOFF and its sections describe those dated snapshots.

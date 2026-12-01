@@ -1,7 +1,7 @@
 # Salvage survey of the earlier workspace
 
 What in the archived `bennett-*` repositories demonstrably worked, the evidence for it, and what carrying
-each piece into this repository would cost. Ordered by the next step of the plan of the time (`docs/RECORDS.md`, "Next steps, in order") that would use it
+each piece into this repository would cost. Ordered by the next step of the plan of the time ([Next steps, in order](../records/2026-11-18-handoff.md#next-steps-in-order)) that would use it
 (steps 1–6 there, then the optimiser, which is not started). The candidates are the ones that plan named; the hub's list of `wip/` branches was checked against them (§8).
 
 Method, 2026-11-15: every piece below was read in the archive (read-only). Where the evidence was cheap
@@ -54,7 +54,7 @@ Ordinary C, compiled into the published runtime bitcode for LLVM 18 and 23 (`dis
   console transport as a call to an undefined marker; the comparison publication supplies Linux
   definitions instead (`src/device/transports.c`, `src/native/`).
 
-This maps closely onto the boundary already decided here (`HANDOFF.md`, "Decisions in force", 2026-11-15): one function
+This maps closely onto the boundary already decided here ([the decisions of 2026-11-15](../records/2026-11-15-decisions.md)): one function
 taking a syscall number, implemented by device effects, an arena and `exit`, everything else trapping
 by name. The stopped-in-flight runtime on `wip/rt-musl` implements write/writev to descriptor 1,
 empty stdin, close, brk/mmap over a 1 MiB arena, signal masking and exit — and traps on `open`/
@@ -151,7 +151,7 @@ self-contained Python and can be re-run as-is.
 
 ## 3. The journalled machine: Pebble, the VM's journals, and `wip/bake-muse-8f3`
 
-Step 3 is already designed (`docs/DESIGN.md`, "The next extension"): `mark` and `rewind … keep`,
+Step 3 is already designed ([The next extension](https://github.com/bennett-quantum/bennett-core/blob/f81a70a/docs/DESIGN.md#the-next-extension-code-that-is-not-a-clean-function-decided-mark-rewind-worlds-the-memory-overlay-gates-at-addresses-and-apply-as-the-idiom-built)): `mark` and `rewind … keep`,
 memory as an overlay over a classical base, gates taking addresses, `apply` kept until the new forms
 pass every test. The archive bears on that step in three different ways — a design with proofs, three
 working data structures, and one measured failure to avoid repeating.
@@ -296,7 +296,7 @@ Why it cannot be carried as the device runtime today, in order of severity:
 1. **Integer width.** The kernel computes in `unsigned _BitInt(512)`; the published bitcode contains
    i192, i256, i512, i513, i1024, i1025, i2176, i4352 and wider values (counted in this survey from
    the disassembly of `dist/llvm18/bennett-arith.bc`). The device program has integers up to 128 bits
-   and wider ones are refused by name (`docs/DESIGN.md`); splitting them would need the type
+   and wider ones are refused by name ([the model note](../design/model.md#open-questions)); splitting them would need the type
    legaliser the design already notes LLVM only has in SelectionDAG. Carrying the library therefore
    means rewriting its kernel on 128-bit limbs — a new implementation that happens to share an
    algorithm — not a link-time swap.
@@ -314,7 +314,7 @@ otherwise have: independent Fraction/integer oracles that import no implementati
 MPFR interval tests for libm, subnormal-binade sweeps, and the all-encodings half/bfloat exhaustion.
 Those are Python and test-only C++; they transfer at reading cost and apply unchanged to whatever
 implements `fmal`, the 128-bit conversions and the small formats — including the compiler-rt helpers
-since decided on for the complex multiply/divide routines (`docs/RECORDS.md`, "Decisions the maintainer took on 2026-11-15: the two open choices"; since superseded by libgcc), whose own
+since decided on for the complex multiply/divide routines ([Decisions the maintainer took on 2026-11-15: the two open choices](../records/2026-11-15-decisions.md#decisions-the-maintainer-took-on-2026-11-15-the-two-open-choices); since superseded by libgcc), whose own
 `__mulsc3`/`__divsc3` family the arith library does not provide in any case.
 
 ### 5.2 Bennett.jl's branch-free soft-float: the cheap port, for when branches cost
@@ -344,7 +344,7 @@ wrappers, then running the existing bit-for-bit suite plus the §5.1 oracles. Th
 correctness — SoftFloat is the reference it must match — but uniform step counts: a branch-free
 `__adddf3` costs the same on every branch of a coherent region, where SoftFloat's cost varies by
 operand class (today: 67 steps normal, 22 subnormal, 43 NaN; `rt/softfloat/README.md`). That matters
-to the optimiser and to circuit cost, not to branch enumeration, which is why `docs/DESIGN.md`
+to the optimiser and to circuit cost, not to branch enumeration, which is why [the floating-point decision](../records/2026-11-15-decisions.md#decision-the-maintainer-took-on-2026-11-15-floating-point)
 already schedules it as "a later, cheaper alternative for the optimiser, checked bit for bit against
 [SoftFloat]". This survey confirms the routines are still there, self-contained, and — for the
 operations re-ran — still correct.
@@ -499,7 +499,7 @@ records quoted in §§1–6.
 The hub's handoff lists four further `wip/` survivals; each was checked and none is a step 1–6 asset:
 
 - `wip/pa-sol` in `bennett-driver` and `bennett-runtimes`: native-comparison varargs storage. This
-  front already implements variadics its own way (`docs/DESIGN.md`, the register save area in
+  front already implements variadics its own way ([variadic functions](../design/front.md#variadic-functions), the register save area in
   memory); the archive work solves a native-codegen problem this device does not have.
 - `wip/laptop-main` in `bennett-isa-spec` and `bennett-dialect-spec`: those repositories' local
   `main`s, each carrying one issue-tracker entry the published `main` lacks (a reference-interpreter

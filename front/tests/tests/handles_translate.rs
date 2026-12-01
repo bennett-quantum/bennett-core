@@ -1,4 +1,4 @@
-//! The translation of the handle interface's calls (`docs/HANDLES.md`, sections 5, 6 and 14; `docs/DESIGN.md`,
+//! The translation of the handle interface's calls (`docs/HANDLES.md`, sections 5, 6 and 14; `docs/design/front.md`,
 //! "Translating the handle interface"): every call of an interface function is one device instruction whose operands
 //! are the call's, and the device makes every check. Each case below is one C program run through `bennett-cc` and
 //! `bennett-front` four ways: at `-O0` and `-O2`, with its operands written as constants and with each operand of
