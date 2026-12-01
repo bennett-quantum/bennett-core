@@ -1,12 +1,10 @@
 #include "Emit.h"
 
-#include "Classify.h"
 
 #include "Diagnostic.h"
 #include "Jumps.h"
 #include "HandleCalls.h"
 #include "HandleProgram.h"
-#include "Markers.h"
 
 #include <llvm/ADT/MapVector.h>
 #include <llvm/ADT/PostOrderIterator.h>
@@ -137,8 +135,7 @@ void checkAddressSpace(const Type *type, const Value *at) {
 
 } // namespace
 
-ModuleWriter::ModuleWriter(Module &module, const Options &options, const std::set<const Function *> &control)
-    : options(options), module(module), control(control) {
+ModuleWriter::ModuleWriter(Module &module, const Options &options) : options(options), module(module) {
   const DataLayout &layout = module.getDataLayout();
   if (layout.getPointerSizeInBits() != 64 || layout.getIndexSizeInBits(0) != 64) {
     fail("the input's pointers or address offsets are not 64 bits wide");
@@ -172,35 +169,6 @@ ModuleWriter::ModuleWriter(Module &module, const Options &options, const std::se
 }
 
 const DataLayout &ModuleWriter::layout() const { return module.getDataLayout(); }
-
-bool ModuleWriter::isCoherent(const Function *function) const {
-  return function && !function->isDeclaration() && !isControl(function) && function->onlyReadsMemory();
-}
-
-const AppliedCalls &ModuleWriter::appliedCalls() {
-  if (!applied) {
-    applied = std::make_unique<AppliedCalls>(module);
-  }
-  return *applied;
-}
-
-Evaluations &ModuleWriter::evaluations() {
-  if (!repeated) {
-    repeated = std::make_unique<Evaluations>(module);
-  }
-  return *repeated;
-}
-
-const Aliasing &ModuleWriter::aliasing() {
-  if (!reach) {
-    reach = std::make_unique<Aliasing>(module);
-  }
-  return *reach;
-}
-
-bool ModuleWriter::isApplicable(const Function *function) const {
-  return function && !function->isDeclaration() && !isControl(function);
-}
 
 void ModuleWriter::checkFunctionAddress(const Function *function) const {
   uint64_t align = function->getPointerAlignment(layout()).value();
@@ -496,28 +464,6 @@ std::string ModuleWriter::dataSegments() const {
   return text;
 }
 
-std::string ModuleWriter::addFunction(const std::string &hint, const std::string &body) {
-  if (auto found = bodies.find(body); found != bodies.end()) {
-    return found->second;
-  }
-  std::string name = "@" + functionNames.fresh(hint);
-  generated.push_back("func " + name + body);
-  bodies[body] = name;
-  return name;
-}
-
-std::string ModuleWriter::copyFunction(unsigned bits) {
-  auto found = copies.find(bits);
-  if (found != copies.end()) {
-    return found->second;
-  }
-  std::string type = BodyWriter::intType(bits);
-  std::string name =
-      addFunction("bennett.copy." + type, "(" + type + " %value) -> " + type + " {\nentry:\n    ret %value\n}\n");
-  copies[bits] = name;
-  return name;
-}
-
 std::string ModuleWriter::write() {
   std::string functions;
   for (Function &function : module) {
@@ -525,12 +471,8 @@ std::string ModuleWriter::write() {
       continue;
     }
     functions += "\n";
-    functions += isControl(&function) ? writeControlFunction(*this, function) : BodyWriter(*this, &function).function();
+    functions += BodyWriter(*this, &function).function();
   }
-  for (const std::string &text : generated) {
-    functions += "\n" + text;
-  }
-  refuseAppliedCallsRunOrdinarily(module, control, ordinaryCalls);
   std::string header = "; Written by bennett-front.\n";
   header += "memory " + std::to_string(staticEnd + options.stackBytes) + "\n";
   return header + dataSegments() + functions;
@@ -670,9 +612,6 @@ void BodyWriter::body(const Function &function) {
       params += (params.empty() ? "" : ", ") + intType(widthOf(phi.getType(), &phi)) + " " + slot(&phi);
     }
     out += label(block) + (params.empty() ? "" : "(" + params + ")") + ":\n";
-    if (block == &function.getEntryBlock()) {
-      prologue();
-    }
     for (const Instruction &inst : *block) {
       if (isa<PHINode>(inst)) {
         continue;
@@ -829,9 +768,6 @@ void BodyWriter::call(const Instruction &inst) {
   }
   if (call.isInlineAsm()) {
     notHandled("inline assembly", &inst);
-  }
-  if (markerCall(&inst)) {
-    fail("internal: a marker call in a function treated as classical");
   }
   if (call.hasOperandBundles()) {
     notHandled("a call with the operand bundle `" + call.getOperandBundleAt(0).getTagName().str() + "`", &inst);

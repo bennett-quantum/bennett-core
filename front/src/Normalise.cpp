@@ -1,6 +1,5 @@
 #include "Normalise.h"
 
-#include "Classify.h"
 #include "Diagnostic.h"
 #include "Passes.h"
 
@@ -80,12 +79,11 @@ void bitcastsThroughMemory(Module &module) {
 } // namespace
 
 void scalarise(Module &module) {
-  splitClassifiedVectors(module);
   // Splitting a bitcast between vectors of different element counts makes bitcasts between smaller
   // vectors and integers: go round while the vectors get fewer.
   for (size_t before = vectorValues(module); before > 0;) {
     bitcastsThroughMemory(module);
-    scalariseSealed(module);
+    scalariseVectors(module);
     size_t after = vectorValues(module);
     if (after >= before) {
       break;
@@ -481,7 +479,7 @@ void lowerEmptyAssembly(Module &module) {
   }
 }
 
-void lowerIntrinsics(Module &module, bool keepBijections) {
+void lowerIntrinsics(Module &module) {
   const DataLayout &layout = module.getDataLayout();
   TargetTransformInfo costs(layout);
   IntrinsicLowering generic(layout);
@@ -582,17 +580,10 @@ void lowerIntrinsics(Module &module, bool keepBijections) {
       }
       case Intrinsic::fshl:
       case Intrinsic::fshr:
-        if (keepBijections) {
-          continue;
-        }
         replacement = funnel(b, call->getIntrinsicID() == Intrinsic::fshl, call->getArgOperand(0),
                              call->getArgOperand(1), call->getArgOperand(2));
         break;
       case Intrinsic::bswap:
-        if (keepBijections) {
-          continue;
-        }
-        [[fallthrough]];
       case Intrinsic::ctpop:
       case Intrinsic::ctlz:
       case Intrinsic::cttz:

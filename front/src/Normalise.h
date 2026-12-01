@@ -32,13 +32,11 @@ void lowerEmptyAssembly(llvm::Module &module);
 
 // Rewrites min/max/abs/funnel shifts/ctpop/ctlz/cttz/bswap and memset/memcpy/memmove into ordinary
 // instructions and loops, and deletes intrinsics that have no meaning here (lifetime, debug, assume).
-// With `keepBijections`, funnel shifts and byte swaps stay: the front inverts updates made of them
-// (InPlace.h), so they are lowered only after that.
-void lowerIntrinsics(llvm::Module &module, bool keepBijections = false);
+void lowerIntrinsics(llvm::Module &module);
 
 // Vector values (GCC's vector extensions, or what the optimiser made of an array) become their elements,
 // with LLVM's Scalarizer, loads, stores and variable element indices included; InstCombine then folds
-// what is left of the vectors (Passes.h, sealed; classified vector accesses are split first, Classify.h).
+// what is left of the vectors (Passes.h).
 // Vectors that cross a call or a return stay, for the emitter to refuse.
 void scalarise(llvm::Module &module);
 

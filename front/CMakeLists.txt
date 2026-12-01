@@ -20,20 +20,8 @@ add_executable(bennett-front
   src/main.cpp
   src/Abi.cpp
   src/Diagnostic.cpp
-  src/Markers.cpp
   src/Normalise.cpp
-  src/Taint.cpp
-  src/Outline.cpp
   src/Emit.cpp
-  src/Control.cpp
-  src/Applied.cpp
-  src/Predicate.cpp
-  src/Unasked.cpp
-  src/Evaluations.cpp
-  src/RegionResults.cpp
-  src/HeldBytes.cpp
-  src/Aliasing.cpp
-  src/InPlace.cpp
   src/Startup.cpp
   src/SoftFloat.cpp
   src/Denormal.cpp
@@ -41,7 +29,6 @@ add_executable(bennett-front
   src/Complex.cpp
   src/Jumps.cpp
   src/Passes.cpp
-  src/Classify.cpp
   src/Claims.cpp
   src/Primitives.cpp
   src/HandleProgram.cpp

@@ -3,7 +3,6 @@
 #include "Denormal.h"
 #include "Diagnostic.h"
 #include "FpClass.h"
-#include "Markers.h"
 #include "Passes.h"
 #include "Reductions.h"
 #include "UnitMark.h"
@@ -22,7 +21,6 @@
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/TargetParser/Triple.h>
 #include <llvm/Transforms/IPO/Internalize.h>
-#include <llvm/Transforms/Utils/Cloning.h>
 #include <llvm/Transforms/Utils/Evaluator.h>
 #include <llvm/Transforms/Utils/ValueMapper.h>
 
@@ -1328,8 +1326,7 @@ bool linkStateRoutines(Module &module, Runtime &runtime) {
 
 // The runtime's exception flags, both units', when the program cannot read them (it has no call of
 // `__bennett_fegetexcept` or `__bennett_fegetunit`): then every write to them is dead, and each is deleted, so that
-// no routine writes memory (a routine that writes memory cannot run under a qubit branch or coherently). With no
-// store left, each load gives the initial value, and the runtime's denormal-operand checks are switched off
+// no routine writes memory. With no store left, each load gives the initial value, and the runtime's denormal-operand checks are switched off
 // (`denormal_checks`). LLVM's optimiser deletes a global that is only or-ed with one
 // constant, as SoftFloat's own writes of the inexact flag are, but not one or-ed with several, as
 // `softfloat_raiseFlags` does (measured). No routine computes a result from the flags (`rt/softfloat/libgcc.c`).
@@ -1568,31 +1565,6 @@ bool foldConstantCalls(Module &module) {
   TargetLibraryInfo library(libraryInfo);
   bool folded = false;
   for (Function &function : module) {
-    // A rotation's angle computed by a function of the program on constants: inlined, a few levels deep,
-    // so that what is left are runtime calls on constants.
-    for (unsigned depth = 0; depth < 8; ++depth) {
-      std::vector<CallInst *> angles;
-      for (Instruction &inst : instructions(function)) {
-        std::optional<Marker> marker = markerCall(&inst);
-        if (marker && marker->kind == MarkerKind::Rotation) {
-          auto *angle = dyn_cast<CallInst>(cast<CallInst>(inst).getArgOperand(1));
-          Function *callee = angle ? angle->getCalledFunction() : nullptr;
-          if (callee && !callee->isDeclaration() && callee->onlyReadsMemory()) {
-            angles.push_back(angle);
-          }
-        }
-      }
-      bool inlined = false;
-      for (CallInst *angle : angles) {
-        InlineFunctionInfo info;
-        inlined |= InlineFunction(*angle, info).isSuccess();
-      }
-      if (!inlined) {
-        break;
-      }
-      simplifyDeep(function);
-      folded = true;
-    }
     for (bool changed = true; changed;) {
       changed = false;
       for (Instruction &inst : make_early_inc_range(instructions(function))) {

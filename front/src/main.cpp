@@ -1,18 +1,14 @@
 // bennett-front: reads LLVM bitcode (or text IR) and writes a Bennett device program.
 //
-//   bennett-front input.bc -o output.bn --stack-bytes N [--region-budget N] [--taint-all] [--emit-llvm file.ll]
+//   bennett-front input.bc -o output.bn --stack-bytes N [--emit-llvm file.ll]
 //                 [--float-runtime file.bc] [--complex-runtime file.bc]
 
 #include "Abi.h"
-#include "Classify.h"
 #include "Complex.h"
 #include "Diagnostic.h"
 #include "Emit.h"
-#include "Evaluations.h"
 #include "Jumps.h"
-#include "Markers.h"
 #include "Normalise.h"
-#include "Outline.h"
 #include "HandleProgram.h"
 #include "Passes.h"
 #include "Primitives.h"
@@ -45,21 +41,11 @@ cl::opt<std::string> input(cl::Positional, cl::desc("<input bitcode or IR>"), cl
 cl::opt<std::string> output("o", cl::desc("Output device program (default: standard output)"), cl::init("-"),
                             cl::cat(category));
 cl::opt<uint64_t> regionBudget("region-budget",
-                               cl::desc("Step budget of each run of a function the marker interface applies (needed "
-                                        "only by a program that calls a marker function)"),
-                               cl::cat(category));
+                               cl::desc("Ignored: only the removed marker interface read it"), cl::cat(category));
 cl::opt<uint64_t> stackBytes("stack-bytes", cl::desc("Bytes of memory above the static data, for the stack"),
                              cl::Required, cl::cat(category));
 cl::opt<std::string> entryName("entry", cl::desc("Entry wrapped by automatic constructors/destructors"),
                                cl::init("main"), cl::cat(category));
-cl::opt<bool> taintAll("taint-all",
-                       cl::desc("Treat every value that can run coherently as if it depended on a qubit (a check: "
-                                "results must not change)"),
-                       cl::cat(category));
-cl::opt<bool> reportClassification(
-    "report-classification",
-    cl::desc("Say on standard error whether the old layer's classification runs on this module (for tests)"),
-    cl::cat(category));
 cl::opt<std::string> emitLLVM("emit-llvm", cl::desc("Also write the LLVM IR as lowered, for inspection"),
                               cl::cat(category));
 cl::opt<std::string> floatRuntime("float-runtime",
@@ -154,7 +140,6 @@ int main(int argc, char **argv) {
   bennett::LinkedMarks marks(*module);
   bennett::checkHandleProgram(*module); // the handle interface's declaration check (docs/HANDLES.md, section 4)
   bennett::checkEffectDeclarations(*module);
-  bennett::checkMarkers(*module);
   bennett::lowerStartup(*module, entryName);
   verify(*module, "after constructor/destructor startup");
   bennett::linkComplexHelpers(
@@ -168,14 +153,6 @@ int main(int argc, char **argv) {
   verify(*module, "after lowering floating-point operations");
   // Both runtimes are linked: whether the program uses the handle interface is decided on the linked module.
   marks.require(*module);
-  // Only a module of the marker interface runs the old layer's classification (HandleProgram.h).
-  bool classifies = bennett::runsQubitClassification(*module);
-  if (reportClassification) {
-    errs() << "classification: " << (classifies ? "runs" : "skipped") << "\n";
-  }
-  if (classifies) {
-    bennett::refuseQubitArgumentsLoweredAway(*module, taintAll);
-  }
   bennett::lowerMismatchedCalls(*module);
   verify(*module, "after lowering calls through another prototype");
   bennett::lowerVariadics(*module);
@@ -186,52 +163,25 @@ int main(int argc, char **argv) {
   verify(*module, "after rewriting floating-point values as integers");
   bennett::checkNoFloatingPoint(*module, "after rewriting floating-point values as integers");
   bennett::lowerParameterAttributes(*module);
-  // The instructions the language's own rules depend on are decided before the optimiser and sealed for it
-  // (Classify.h, Passes.h).
-  if (classifies) {
-    bennett::classify(*module, taintAll);
-  } else {
-    bennett::promoteLocals(*module);
-  }
-  verify(*module, "after classifying");
-  bennett::optimiseSealed(*module);
+  bennett::promoteLocals(*module);
+  verify(*module, "after promoting local variables");
+  bennett::optimise(*module);
   verify(*module, "after the optimiser");
   bennett::checkNoFloatingPoint(*module, "after the optimiser");
-  // The optimiser deletes the runtime's exception flags, which nothing reads, after it has inferred that the
-  // runtime writes them; the attributes inferred after it (Passes.h) no longer say so, or no runtime call could
-  // run coherently. Then runtime calls on constants are evaluated (a rotation's angle must be a constant).
+  // Runtime calls on constant arguments are evaluated, and what that leaves unreferenced is deleted (SoftFloat.h).
   if (softFloat && bennett::foldConstantCalls(*module)) {
     bennett::removeDeadGlobals(*module);
   }
   bennett::finishStartup(*module, entryName);
   verify(*module, "after deciding constructor/destructor startup");
   bennett::checkEffectDeclarations(*module);
-  bennett::checkMarkers(*module, /*floatsAreBits=*/true);
   bennett::lowerParameterAttributes(*module);
   bennett::scalarise(*module);
   bennett::lowerEmptyAssembly(*module);
   bennett::lowerJumps(*module);
   verify(*module, "after lowering setjmp and longjmp");
-  bennett::lowerIntrinsics(*module, /*keepBijections=*/true);
-
-  std::set<const Function *> control = bennett::controlFunctions(*module);
-  std::vector<Function *> controlled;
-  for (Function &function : *module) {
-    if (control.count(&function)) {
-      controlled.push_back(&function);
-    }
-  }
-  if (!control.empty() && regionBudget.getNumOccurrences() == 0) {
-    bennett::fail("a program that calls a marker function (docs/MARKERS.md) needs --region-budget");
-  }
-  bennett::markEvaluations(*module, control);
-  for (Function *function : controlled) {
-    bennett::outlineRegions(*function, taintAll, control);
-  }
   bennett::lowerIntrinsics(*module);
-  // Memory effects of the outlined functions, which decide what may run coherently.
-  bennett::inferAttributes(*module);
-  verify(*module, "after outlining");
+  verify(*module, "after lowering intrinsics");
   bennett::lowerRelativeLoads(*module); // after the last LLVM pass (RelativeLoads.h)
   verify(*module, "after lowering relative loads");
 
@@ -245,10 +195,8 @@ int main(int argc, char **argv) {
   }
 
   bennett::Options options;
-  options.regionBudget = regionBudget;
   options.stackBytes = stackBytes;
-  options.taintAll = taintAll;
-  bennett::ModuleWriter writer(*module, options, control);
+  bennett::ModuleWriter writer(*module, options);
   std::string text = writer.write();
 
   std::error_code code;

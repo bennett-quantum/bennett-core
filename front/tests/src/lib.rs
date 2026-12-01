@@ -98,16 +98,6 @@ pub fn lower_text(source: &Path, name: &str, clang_flags: &[&str], front_flags: 
     lower_text_with_budget(source, name, clang_flags, front_flags, REGION_BUDGET)
 }
 
-/// Like [`lower_text`], with the front's diagnostic output on successful lowering.
-pub fn lower_text_with_diagnostics(
-    source: &Path,
-    name: &str,
-    clang_flags: &[&str],
-    front_flags: &[&str],
-) -> Result<(String, String), String> {
-    lower_text_and_diagnostics(source, name, clang_flags, front_flags, REGION_BUDGET)
-}
-
 /// [`lower_text`] with a region budget of `region_budget` steps.
 pub fn lower_text_with_budget(
     source: &Path,
@@ -215,12 +205,8 @@ pub fn run_with_stats(module: &ValidModule, name: &str, args: &[u64], seed: u64)
     (executor.run(), executor.stats())
 }
 
-/// Runs `name(args)` up to, not including, its first measurement and returns the state there.
-pub fn state_before_first_measurement(module: &ValidModule, name: &str, args: &[u64]) -> Snapshot {
-    state_before_first_measurement_within(module, name, args, MAX_CONFIGURATIONS)
-}
-
-/// [`state_before_first_measurement`] for a state of up to `max_configurations` basis configurations.
+/// Runs `name(args)` up to, not including, its first measurement and returns the state there, a state of up to
+/// `max_configurations` basis configurations.
 pub fn state_before_first_measurement_within(
     module: &ValidModule,
     name: &str,
@@ -241,36 +227,6 @@ pub fn state_before_first_measurement_within(
             panic!("@{name} ended ({outcome:?}) before measuring anything");
         }
     }
-}
-
-/// The state just before and just after the first `apply` that `entry` itself executes, run from `entry`
-/// with `options`. A first run finds the step that executes the first `apply` (by the count of applied runs,
-/// without copying the state at every step); a second, identical run stops there and checks that it is
-/// an `apply` of `entry`'s own frame.
-pub fn state_around_first_apply(module: &ValidModule, entry: &str, options: Options) -> (Snapshot, Snapshot) {
-    let function = module.function_named(entry).unwrap_or_else(|| panic!("no function @{entry}"));
-    let start = || Executor::new(module, function, &[], options).unwrap_or_else(|e| panic!("@{entry}: {e}"));
-    let mut finder = start();
-    let mut steps = 0;
-    while finder.stats().region_cost.runs == 0 {
-        if let Some(outcome) = finder.step() {
-            panic!("@{entry} ended ({outcome:?}) before its first apply");
-        }
-        steps += 1;
-    }
-    let mut executor = start();
-    for _ in 1..steps {
-        assert_eq!(executor.step(), None, "@{entry}: the second run differs from the first");
-    }
-    let before = executor.snapshot();
-    let frame = before.classical.frames.last().unwrap_or_else(|| panic!("@{entry} has no frame"));
-    let at = module.function(frame.func).block(frame.block).insts.get(frame.inst);
-    assert!(
-        frame.func == function && matches!(at, Some(Inst::Apply { .. })),
-        "@{entry}: the first apply is not its own"
-    );
-    assert_eq!(executor.step(), None, "@{entry}: the apply ended the run");
-    (before, executor.snapshot())
 }
 
 /// The names of the registers `name` allocates in its entry block, in order: the columns of the quantum
@@ -316,32 +272,6 @@ pub fn registers(module: &ValidModule, name: &str) -> Vec<String> {
 /// `<variable>.fault`, and C names have no dots.
 pub fn is_fault_register(name: &str) -> bool {
     name.contains(".fault")
-}
-
-/// The state of `name(args)` just before its first measurement with the fault registers left out, after
-/// checking that they are 0 on every branch: two programs that differ only in how many `apply`s they
-/// make have the same such state. Configurations are in order.
-pub fn state_without_fault_registers(module: &ValidModule, name: &str, args: &[u64]) -> Vec<(Vec<u64>, Complex64)> {
-    let columns = registers(module, name);
-    let state = state_before_first_measurement(module, name, args).quantum;
-    let mut kept: Vec<(Vec<u64>, Complex64)> = state
-        .amplitudes
-        .iter()
-        .map(|(config, amplitude)| {
-            let mut values = Vec::new();
-            for (column, register) in columns.iter().enumerate() {
-                if is_fault_register(register) {
-                    assert_eq!(config[column], 0, "@{name}: fault register %{register} on {config:?}");
-                } else {
-                    values.push(config[column]);
-                }
-            }
-            assert!(config[columns.len()..].iter().all(|&v| v == 0), "@{name}: registers beyond the entry's");
-            (values, *amplitude)
-        })
-        .collect();
-    kept.sort_by(|a, b| a.0.cmp(&b.0));
-    kept
 }
 
 /// Whether register `name` was made by `bennett-front` (a fault register, the fresh register of an in-place

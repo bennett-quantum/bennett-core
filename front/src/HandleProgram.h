@@ -20,21 +20,12 @@ namespace bennett {
 //   one device instruction each (translateInterfaceCall);
 // - in a module whose every defined function has the mark, gives each primitive whose address the program takes a
 //   callable device function, `<name>.address`, internal, whose body is the direct call; every use other than a
-//   direct call names it, so that the device writer can mark that address as a single primitive operation. Any
-//   other module keeps the old layer's behaviour for the effect primitives (docs/MARKERS.md).
+//   direct call names it, so that the device writer can mark that address as a single primitive operation. In any
+//   other module, ordinary C compiled by clang alone, a call of an effect primitive through a pointer stays refused
+//   by name (front/tests/tests/device.rs).
 void checkHandleProgram(llvm::Module &module);
 
 // Whether the function is an address entry generated for an interface primitive.
 bool isPrimitiveAddress(const llvm::Function &function);
-
-// Whether the old layer's classification (Classify.h: refuseQubitArgumentsLoweredAway and classify) runs on `module`:
-// only when `module` uses a marker function (docs/MARKERS.md) or has a local variable with the qubit variables'
-// metadata (Taint.h). Those are the classification's only sources of a dependence on a qubit; without them it would
-// find none and classify no instruction. Every other module, ordinary C compiled by plain clang included, runs only
-// the SROA the classification starts with (Passes.h, promoteLocals) and the rest of the pipeline. The check against
-// mixing the two interfaces (checkHandleProgram) is unchanged and runs first. Measured on Grover over SQLite
-// (docs/DESIGN.md, "Translating the handle interface"): the front took 382 s with the classification and 63 s
-// without.
-bool runsQubitClassification(const llvm::Module &module);
 
 } // namespace bennett

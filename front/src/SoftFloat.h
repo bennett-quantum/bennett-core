@@ -71,10 +71,8 @@ bool lowerFloatOperations(llvm::Module &module, const std::string &runtime, Link
 void floatsToIntegers(llvm::Module &module);
 
 // Evaluates each call of a runtime function whose arguments are constants, with LLVM's Evaluator, and
-// simplifies what uses the result: LLVM's optimiser folds such a call only where it inlines the routine,
-// and a rotation's angle must be a constant. A rotation's angle computed by a function of the program
-// that only reads memory is inlined first, up to 8 levels. Nothing is evaluated in a program that sets the
-// rounding mode or reads the flags (the Evaluator would read their initial values). Returns whether anything
+// simplifies what uses the result: LLVM's optimiser folds such a call only where it inlines the routine.
+// Nothing is evaluated in a program that sets the rounding mode or reads the flags (the Evaluator would read their initial values). Returns whether anything
 // changed.
 bool foldConstantCalls(llvm::Module &module);
 

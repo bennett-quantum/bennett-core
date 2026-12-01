@@ -3,14 +3,11 @@
 #include "Claims.h"
 #include "Diagnostic.h"
 #include "HandleCalls.h"
-#include "Markers.h"
 #include "Primitives.h"
-#include "Taint.h"
 #include "UnitMark.h"
 
 #include <llvm/IR/Function.h>
 #include <llvm/IR/IRBuilder.h>
-#include <llvm/IR/InstIterator.h>
 #include <llvm/IR/InstrTypes.h>
 #include <llvm/IR/Instructions.h>
 #include <llvm/IR/Module.h>
@@ -82,8 +79,8 @@ void refuseMarkers(const Module &module) {
 }
 
 // Gives each primitive whose address the program takes a callable device function (HandleProgram.h). Only in a
-// module from bennett-cc: on the marker path a call of a device function through a pointer stays refused by name
-// (front/tests/tests/device.rs), as the old layer has it.
+// module from bennett-cc: in ordinary C compiled by clang alone a call of a device function through a pointer stays
+// refused by name (front/tests/tests/device.rs).
 void giveAddresses(Module &module) {
   for (const Primitive &primitive : allPrimitives()) {
     Function *function = module.getFunction(primitive.name);
@@ -142,20 +139,6 @@ void checkHandleProgram(Module &module) {
 
 bool isPrimitiveAddress(const Function &function) {
   return function.hasFnAttribute(primitiveAddress);
-}
-
-bool runsQubitClassification(const Module &module) {
-  for (const Function &function : module) {
-    if (!function.use_empty() && markerOf(&function)) {
-      return true;
-    }
-    for (const Instruction &inst : instructions(function)) {
-      if (isa<AllocaInst>(inst) && inst.getMetadata(qubitMetadata)) {
-        return true;
-      }
-    }
-  }
-  return false;
 }
 
 } // namespace bennett
