@@ -280,7 +280,7 @@ double. The device prints musl's normalised spelling (`0x1p-1074`), the native r
 (`0x0.0000000000001p-1022`); musl also rounds `%.3a` of `0x1.fffffp-1023` to `0x2.000p-1023` where glibc gives
 `0x1.000p-1022`. The values are equal and C leaves the first digit of a subnormal unspecified. A native build
 against musl 1.2.5 prints exactly what the device prints, so the device runs musl faithfully. The witness is
-`front/tests/tests/printf_hex_float.rs` (ignored; its normal-value companion passes).
+`rt/musl/tests/printf_hex_float.rs` (ignored; its normal-value companion passes).
 
 A second predicate, `predicates/three_of_eight.lua` (`build.py --oracle --predicate ...`), marks inputs 0, 3
 and 6 through a string-keyed table, `string.format` and a closure, so that N=4 has two of four marked and N=8

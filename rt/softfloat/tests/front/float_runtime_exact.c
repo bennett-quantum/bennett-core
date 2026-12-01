@@ -1,7 +1,7 @@
 /* The floating-point runtime's own routines (rt/softfloat/libgcc.c over Berkeley SoftFloat 3e) against what
  * the native program calls for the same operation, bit for bit: those that are more than a SoftFloat call
  * (softfloat_exact.c checks SoftFloat itself against the hardware). The runtime is the device's own,
- * `float-runtime.bc`, compiled natively with every symbol prefixed `rt_` (front/tests/tests/softfloat.rs),
+ * `float-runtime.bc`, compiled natively with every symbol prefixed `rt_` (rt/softfloat/tests/softfloat.rs),
  * so that `rt___fixdfti` is the runtime's and `__fixdfti` libgcc's.
  *
  * The native side is the C operation compiled by clang 18 for x86-64: a call of libgcc's routine (GCC 13's

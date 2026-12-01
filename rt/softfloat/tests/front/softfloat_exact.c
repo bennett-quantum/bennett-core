@@ -6,7 +6,7 @@
  *
  * Usage: softfloat_exact [random-per-op [threads [exhaustive [name-filter]]]]
  *   The defaults (a fixed-seed sample, one thread, no exhaustive pass) are the regression test run by
- *   front/tests/tests/softfloat.rs; larger arguments are the long measurement.
+ *   rt/softfloat/tests/softfloat.rs; larger arguments are the long measurement.
  *
  * Every operation is checked on the directed cross product, then on random operands from mixed
  * generators. A mismatch is classified as `value` (some result not a NaN, or not both NaN), `nan-bits`

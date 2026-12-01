@@ -16,3 +16,39 @@ rand_chacha.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "softfloat"
+path = "../../rt/softfloat/tests/softfloat.rs"
+
+[[test]]
+name = "complex"
+path = "../../rt/libgcc/tests/complex.rs"
+
+[[test]]
+name = "nan_rule_independent"
+path = "../../rt/libgcc/tests/nan_rule_independent.rs"
+
+[[test]]
+name = "entry_frame_musl"
+path = "../../rt/musl/tests/entry_frame_musl.rs"
+
+[[test]]
+name = "printf_hex_float"
+path = "../../rt/musl/tests/printf_hex_float.rs"
+
+[[test]]
+name = "syscall_efault_independent"
+path = "../../rt/musl/tests/syscall_efault_independent.rs"
+
+[[test]]
+name = "sigjmp_copy"
+path = "../../rt/musl/tests/sigjmp_copy.rs"
+
+[[test]]
+name = "fenv"
+path = "../../rt/musl/tests/fenv.rs"
+
+[[test]]
+name = "fenv_independent"
+path = "../../rt/musl/tests/fenv_independent.rs"

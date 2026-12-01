@@ -10,13 +10,11 @@
 use std::process::Command;
 
 use bennett_exec::Outcome;
-use bennett_testkit::{
-    CLANG_FLAGS, CLANG_O2_FLAGS, bitcode, c_dir, lower, lower_text, native_build_with, run, write_c,
-};
+use bennett_testkit::{CLANG_FLAGS, CLANG_O2_FLAGS, bitcode, lower, lower_text, native_build_with, root, run, write_c};
 
 /// What `complex_helpers.c` prints natively at `-O0` and at `-O2`, which must agree.
 fn native_hashes() -> Vec<u64> {
-    let source = c_dir().join("complex_helpers.c");
+    let source = root().join("rt/libgcc/tests/front").join("complex_helpers.c");
     let mut outputs = Vec::new();
     for level in ["-O0", "-O2"] {
         let flags = ["-DNATIVE", level];
@@ -39,7 +37,7 @@ fn native_hashes() -> Vec<u64> {
 #[test]
 fn complex_products_and_quotients_agree_with_libgcc_on_annex_g_cases() {
     let expected = native_hashes();
-    let source = c_dir().join("complex_helpers.c");
+    let source = root().join("rt/libgcc/tests/front").join("complex_helpers.c");
     for (flags, suffix) in [(CLANG_FLAGS, ""), (CLANG_O2_FLAGS, ".o2")] {
         let module = lower(&source, &format!("complex_helpers{suffix}"), flags, &[]);
         let context = format!("complex_helpers {flags:?}");
@@ -129,7 +127,7 @@ fn the_complex_runtime_is_replaceable_at_link_time() {
 
 /// Runs a script of `rt/libgcc/exact` and returns its standard output, failing with all of its output.
 fn libgcc_script(script: &str, args: &[&str]) -> String {
-    let path = bennett_testkit::root().join("rt/libgcc/exact").join(script);
+    let path = root().join("rt/libgcc/exact").join(script);
     let output = Command::new("python3")
         .arg("-I")
         .arg(&path)
@@ -192,7 +190,7 @@ fn the_archive_nan_choices_are_operand_orders_of_the_production_ir() {
 /// floating-point lowering (`rt/libgcc/README.md`).
 #[test]
 fn noncanonical_x87_operands_agree_with_the_hardware() {
-    let source = c_dir().join("complex_noncanonical_x87.c");
+    let source = root().join("rt/libgcc/tests/front").join("complex_noncanonical_x87.c");
     let executable = native_build_with(&source, "complex_noncanonical_x87", &["-DNATIVE"], &[]);
     let output = Command::new(&executable).output().unwrap_or_else(|e| panic!("cannot run {executable:?}: {e}"));
     assert!(output.status.success(), "native complex_noncanonical_x87 failed");
@@ -237,7 +235,7 @@ fn is_nan_bits(hex: &str) -> bool {
 fn raw_bits_agree_with_libgcc_at_the_scaling_boundaries() {
     use bennett_exec::Executor;
     use bennett_testkit::{entry, options};
-    let source = c_dir().join("complex_boundaries.c");
+    let source = root().join("rt/libgcc/tests/front").join("complex_boundaries.c");
     let executable = native_build_with(&source, "complex_boundaries", &["-DNATIVE", "-ffp-contract=off"], &[]);
     let output = Command::new(&executable).output().unwrap_or_else(|e| panic!("cannot run {executable:?}: {e}"));
     assert!(output.status.success(), "native complex_boundaries failed");

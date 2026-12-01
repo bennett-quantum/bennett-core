@@ -1,7 +1,7 @@
 //! The floating-point environment against the native program (clang 18 with glibc on x86-64): every operation
 //! under each of the four rounding modes, its result's bits and the exception flags it raised, and `<fenv.h>`
 //! itself, with musl linked on the device (`rt/musl/fenv.c`, the state in `rt/softfloat/libgcc.c`). The C
-//! programs say what they compare (`front/tests/c/fenv_ops.c`, `fenv_api.c`, `fenv_pows.c`,
+//! programs say what they compare (`rt/musl/tests/front/fenv_ops.c`, `fenv_api.c`, `fenv_pows.c`,
 //! `round_to_integer_bounds.c`). The rounding modes and
 //! ISO C's five exceptions are the guarantee; x86's denormal-operand flag, compared beside them, is outside it:
 //! best effort, its known gap (glibc's `fmal`) not compared.
@@ -57,7 +57,7 @@ fn native(source: &Path, name: &str, flags: &[&str]) -> String {
 
 /// `source` on the device at each of `levels`, with `flags`, prints what the native program prints.
 fn agrees(file: &str, name: &str, levels: &[&str], flags: &[&str]) {
-    let source = root().join("front/tests/c").join(file);
+    let source = root().join("rt/musl/tests/front").join(file);
     let expected = native(&source, name, flags);
     for level in levels {
         let mut all = vec![*level];

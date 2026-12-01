@@ -65,7 +65,7 @@ def main():
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     tag = "sigjmp_partial_record" if args.partial_record else "sigjmp_copy_matrix"
-    source = ROOT / f"front/tests/c/{tag}.c"
+    source = HERE / f"tests/front/{tag}.c"
     references = {}
     report = {}
     failed = False

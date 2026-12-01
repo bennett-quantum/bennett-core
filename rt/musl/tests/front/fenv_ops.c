@@ -1,7 +1,7 @@
 /* The floating-point environment against the native program: every operation under each of the four rounding
  * modes, its result's bits and the exception flags it raised, under `#pragma STDC FENV_ACCESS ON`. Compiled
  * natively (glibc) and for the device (musl), run, and the outputs compared line for line by
- * `front/tests/tests/fenv.rs`.
+ * `rt/musl/tests/fenv.rs`.
  *
  * Each group prints one line: its name, the number of cases and a hash of every case's result bits and flags.
  * With -DVERBOSE every case is printed instead, to find a difference. -DGROUP=n runs only group n (from 0).

@@ -1,5 +1,5 @@
 //! Berkeley SoftFloat 3e, the floating point of a device without floating-point hardware, against this
-//! machine's: `front/tests/c/softfloat_exact.c`, built natively with the vendored sources
+//! machine's: `rt/softfloat/tests/front/softfloat_exact.c`, built natively with the vendored sources
 //! (`rt/softfloat/berkeley-softfloat-3e`, specialisation 8086-SSE) and compared bit for bit with SSE
 //! (float, double) and x87 (long double) on directed operands and a fixed-seed random sample.
 //!
@@ -17,7 +17,7 @@
 //! arguments: `softfloat_exact <random-per-op> <threads> 1`.
 //!
 //! The runtime's own routines, those that are more than a call of SoftFloat (conversions to and from 128-bit
-//! integers, `fmal`, `_Float16` and `__bf16` conversions), are checked the same way against the native program's: `front/tests/c/float_runtime_exact.c`
+//! integers, `fmal`, `_Float16` and `__bf16` conversions), are checked the same way against the native program's: `rt/softfloat/tests/front/float_runtime_exact.c`
 //! with the device's runtime, `float-runtime.bc`, compiled natively and every symbol prefixed `rt_`. It takes
 //! the same arguments.
 
@@ -26,7 +26,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use bennett_testkit::{c_dir, clang, float_runtime, out_dir, root};
+use bennett_testkit::{clang, float_runtime, out_dir, root};
 
 /// The vendored release.
 fn softfloat() -> PathBuf {
@@ -113,7 +113,7 @@ fn softfloat_is_bit_exact_against_sse_and_x87_except_the_known_classes() {
         Command::new(clang())
             .args(["-O2", "-ffp-contract=off", "-fno-fast-math", "-DSOFTFLOAT_FAST_INT64", "-I"])
             .arg(softfloat().join("source/include"))
-            .arg(c_dir().join("softfloat_exact.c"))
+            .arg(root().join("rt/softfloat/tests/front").join("softfloat_exact.c"))
             .args(&objects)
             .args(["-lm", "-lpthread", "-o"])
             .arg(&program),
@@ -184,7 +184,7 @@ fn noncanonical_long_double_operands_read_as_x87_reads_them() {
     run_tool(
         Command::new(clang())
             .args(["-O2", "-ffp-contract=off", "-fno-fast-math", "-fno-builtin-fminl", "-fno-builtin-fmaxl"])
-            .arg(c_dir().join("float_noncanonical_x87.c"))
+            .arg(root().join("rt/softfloat/tests/front").join("float_noncanonical_x87.c"))
             .arg(&prefixed)
             .args(["-lm", "-o"])
             .arg(&program),
@@ -209,7 +209,7 @@ fn the_runtime_routines_beyond_softfloat_are_bit_exact_against_native() {
     run_tool(
         Command::new(clang())
             .args(["-O2", "-ffp-contract=off", "-fno-fast-math"])
-            .arg(c_dir().join("float_runtime_exact.c"))
+            .arg(root().join("rt/softfloat/tests/front").join("float_runtime_exact.c"))
             .arg(&prefixed)
             .args(["-lm", "-lpthread", "-o"])
             .arg(&program),

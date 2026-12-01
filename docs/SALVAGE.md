@@ -337,7 +337,7 @@ rest of the surface rests on the unread test files and the repo's worklog.
 
 Carry cost: the lowest of any piece in this survey *because the socket already exists* —
 `bennett-front --float-runtime file.bc` accepts any bitcode defining the libgcc names, and
-`front/tests/tests/softfloat.rs` already checks a runtime bit-for-bit. Porting means transliterating
+`rt/softfloat/tests/softfloat.rs` already checks a runtime bit-for-bit. Porting means transliterating
 the f64 arithmetic and conversion routines (~1,500 lines of the Julia, ignoring its libm, which step 1
 supplies from musl instead) into C with identical `ifelse` structure, behind `libgcc.c`-style
 wrappers, then running the existing bit-for-bit suite plus the §5.1 oracles. The benefit is not

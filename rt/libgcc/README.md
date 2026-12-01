@@ -9,7 +9,7 @@ links only helpers a program calls without defining, then lowers their floating-
 operations with the user program over SoftFloat. `--complex-runtime file.bc` replaces them.
 All six are self-contained; long-double division works without a C library.
 
-`front/tests/tests/complex.rs` compares all six helpers and ordinary C products/quotients
+`rt/libgcc/tests/complex.rs` compares all six helpers and ordinary C products/quotients
 against the default native libgcc at `-O0` and `-O2`, including Annex G special values.
 The grouped regression checks normalize NaNs according to the floating-point contract.
 `complex_boundaries.c` compares raw result bits (only NaN bits may differ) at the helpers' scaling
@@ -33,7 +33,7 @@ agreement. Exactly: both components are quiet NaNs, and each carries (sign free)
 the tuple's NaN operands, quieted, or of the format's default NaN, which an invalid operation inside the
 helper makes. An output whose quiet bit is clear is never accepted by the rule (until 2026-11-16 the
 comparison quieted outputs too, accepting a signalling output: the independent witness
-`a_signalling_output_is_not_accepted_as_another_quiet_nan_payload`, `front/tests/tests/nan_rule_independent.rs`). `compare.py` regenerates every tuple's operands as `cplx_exact.c` draws them, counts such
+`a_signalling_output_is_not_accepted_as_another_quiet_nan_payload`, `rt/libgcc/tests/nan_rule_independent.rs`). `compare.py` regenerates every tuple's operands as `cplx_exact.c` draws them, counts such
 tuples separately, and fails the runner on any other difference; `compare.py --raw` keeps every raw-bit
 difference a failure, for the diagnostics below, and `compare.py --self-test` checks the rule on 16 cases
 worked by hand (front test `the_nan_payload_rule_allows_exactly_another_nans_payload`).
@@ -64,7 +64,7 @@ libgcc passes it. Measured on 2026-11-25 with the environment carried: the norma
 Independent testing found an acceptance gap in the rule: differing signalling output NaNs are
 normalised to quiet NaNs before comparison and accepted. This violates the quiet-output condition
 above. Ignored witness `a_signalling_output_is_not_accepted_as_another_quiet_nan_payload` in
-`front/tests/tests/nan_rule_independent.rs`; route: require quiet output bits before comparing payloads.
+`rt/libgcc/tests/nan_rule_independent.rs`; route: require quiet output bits before comparing payloads.
 The independent passing test in that file constructs payload and sign choices for all three formats.
 This is a comparator defect; no helper output was found newly wrong by that probe.
 

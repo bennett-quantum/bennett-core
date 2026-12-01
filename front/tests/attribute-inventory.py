@@ -88,8 +88,10 @@ def main():
         add('musl-glue', source, [*musl_flags, '-DMAIN_ARGS=0'])
     # All checked-in C fixtures, even those whose tests are ignored. The recorded
     # commands below add actual default-harness configurations and generated C.
-    for source in sorted(p for p in (ROOT / 'front/tests/c').rglob('*') if p.suffix in ('.c', '.cpp')):
-        add('front-static', source, include)
+    fixture_dirs = [ROOT / 'front/tests/c', *sorted((ROOT / 'rt').glob('*/tests/front'))]
+    for directory in fixture_dirs:
+        for source in sorted(p for p in directory.rglob('*') if p.suffix in ('.c', '.cpp')):
+            add('front-static', source, include)
     if args.front_commands:
         seen = set()
         for line in args.front_commands.read_text().splitlines():
@@ -112,8 +114,9 @@ def main():
                 # A recorder can accumulate multiple development runs. Historical
                 # checked-in fixture revisions are not this checkout's inputs;
                 # preserve all versions only for generated test sources.
-                if sources[0].is_relative_to(ROOT / 'front/tests/c') and snapshot.read_bytes() != sources[0].read_bytes():
-                    continue
+                if any(sources[0].is_relative_to(directory) for directory in fixture_dirs):
+                    if not sources[0].is_file() or snapshot.read_bytes() != sources[0].read_bytes():
+                        continue
                 key = (str(snapshot), str(sources[0].parent), tuple(flags))
                 flags += ['-iquote', str(sources[0].parent)]
                 sources = [snapshot]

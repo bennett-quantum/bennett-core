@@ -378,7 +378,7 @@ asks for what is not carried is a named fault (the device's `unreachable`: its
 faults are a fixed table with no room for a reason): an unmasked exception (a trap), x87 precision other than
 extended, or flush-to-zero or denormals-are-zero; so is a reserved MXCSR bit, which faults natively. The members
 are pulled from the archive only when a program names one of these functions, so a program that never does
-keeps floating point that writes no memory (`front/tests/tests/fenv.rs`).
+keeps floating point that writes no memory (`rt/musl/tests/fenv.rs`).
 
 The C library's functions whose result IEEE 754 defines exactly, `sqrt`, `fma`, `rint`, `nearbyint`, `lrint`,
 `llrint`, `round`, `lround`, `llround`, `floor`, `ceil`, `trunc`, `fmin`, `fmax` and their `f` and `l` forms,
@@ -387,7 +387,7 @@ front lowers to the floating-point runtime's routine. glibc computes these as th
 instruction, or exact software), and so does the runtime; musl's software gives the same values but raised other
 flags (a spurious inexact from `lround`, `lroundl`, `llroundf` and from exact results of `fmal`, a default NaN
 for `fmaf(0, inf, NaN)`) and passed signalling NaNs through unquieted (`nearbyint`, `fma`), measured by
-`front/tests/c/fenv_ops.c` against glibc; the other functions are replaced with them for the same reason, unmeasured
+`rt/musl/tests/front/fenv_ops.c` against glibc; the other functions are replaced with them for the same reason, unmeasured
 one by one against musl's. errno is not set,
 as by musl's. `sqrtl` follows glibc's error path too: for a negative operand it raises invalid in SSE, as glibc's computes
 its NaN. `ilogbl` is `math.c`'s as well: musl's value with the flags of glibc's, which computes with x87's
@@ -529,7 +529,7 @@ against the upstream atomic-rewind fixes and libgcc runtime update.
 ### Copied jump buffers: glibc/musl comparison
 
 The maintainer's reference for a copied `sigjmp_buf` is glibc, even with musl linked
-on the device. `front/tests/c/sigjmp_copy_matrix.c` retains 576 cases per optimization
+on the device. `rt/musl/tests/front/sigjmp_copy_matrix.c` retains 576 cases per optimization
 level: eight copy paths (memcpy, struct assignment, two union paths, record-only,
 record-plus-flag, mask-only and a full copy in pieces), savemask 0/1/-7, a destination
 saved with 0/1, no re-save or re-saving the original with 0/1, jumps through either

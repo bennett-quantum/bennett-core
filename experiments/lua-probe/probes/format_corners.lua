@@ -8,7 +8,7 @@ print(f("[%.3g][%#.3g][%.0e][%#.0e][%10.3e][%-10.2e]", 1.0, 1.0, 12345.0, 3.0, -
 print(f("[%.14g][%.17g][%.20f]", math.pi, 0.1, 1 / 3))
 print(f("[%5.1f][%f][%e][%g]", -0.0, -0.0, 0.0, -0.0))
 print(f("[%f][%f][%e][%g][%.3f]", 1 / 0, -1 / 0, 1 / 0, -1 / 0, 1e300 * 1e10))
--- Subnormals under %a are spelled differently by musl and glibc (front/tests/tests/printf_hex_float.rs).
+-- Subnormals under %a are spelled differently by musl and glibc (rt/musl/tests/printf_hex_float.rs).
 print(f("[%a][%a][%a][%A][%.3a][%a]", 1.0, 0.1, -2.5, 255.5, 1 / 3, 2 ^ -1022))
 print(f("[%a][%a][%a]", 2 ^ 1023, -0.0, math.huge))
 print(f("[%5.2s][%-6s][%.0s][%s][%s]", "abcdef", "ab", "gone", true, nil))

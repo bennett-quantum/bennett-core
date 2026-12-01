@@ -72,7 +72,7 @@ fn native(source: &Path, name: &str, flags: &[&str]) -> String {
 
 /// Compares device output at each level in `levels` (with `flags`) verbatim against native output.
 fn agrees(file: &str, name: &str, levels: &[&str], flags: &[&str]) {
-    let source = root().join("front/tests/c").join(file);
+    let source = root().join("rt/musl/tests/front").join(file);
     let expected = native(&source, name, flags);
     assert!(!expected.is_empty(), "{name}: empty output");
     for level in levels {

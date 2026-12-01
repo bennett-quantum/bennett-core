@@ -9,6 +9,7 @@ Logs and traces stay in .tmp; any difference fails this check. --test-threads=1 
 """
 
 import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -85,9 +86,13 @@ def main():
     for key in ["DISPLAY", "WAYLAND_DISPLAY"]:
         env.pop(key, None)
     original = {p.name: p.read_text() for p in (source / "crates/exec/src").glob("*.rs")}
+    metadata = run(["cargo", "metadata", "--no-deps", "--format-version", "1",
+                    "--manifest-path", str(source / "Cargo.toml")], env=env, stdout=subprocess.PIPE)
+    packages = {package["name"]: package for package in json.loads(metadata.stdout)["packages"]}
     targets = []
-    for crate, package in [("crates/exec", "bennett-exec"), ("front/tests", "bennett-front-tests")]:
-        names = sorted(p.stem for p in (source / crate / "tests").glob("*.rs") if not p.stem.startswith("journal_"))
+    for package in ("bennett-exec", "bennett-front-tests"):
+        names = sorted(target["name"] for target in packages[package]["targets"]
+                       if target["kind"] == ["test"] and not target["name"].startswith("journal_"))
         targets.append((package, names))
     for mode in ["legacy", "off", "on-counts"]:
         src = source / "crates/exec/src"

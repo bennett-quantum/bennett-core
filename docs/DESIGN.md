@@ -2326,7 +2326,7 @@ heap may also leave partial state behind no longer: nothing runs after the fault
 
 For the smallest positive subnormal double, musl currently prints `0x1p-1074` with `printf("%a")`.
 glibc prints `0x0.0000000000001p-1022`. Both spellings conform to C. Matching glibc through
-musl's hexadecimal formatting path is a low-priority debt (`front/tests/tests/printf_hex_float.rs`).
+musl's hexadecimal formatting path is a low-priority debt (`rt/musl/tests/printf_hex_float.rs`).
 
 `rt/musl/test-devices.py` is separate from the fast suites. It compares determined file results with
 native from the same byte image, clock conversion/wrap and tape consumption with an independent
@@ -2348,9 +2348,9 @@ carries the payload (the extra bits of a NaN) of an operand's NaN, quieted if ne
 default NaN that an invalid operation produces. Their signs may differ. Including the default NaN
 accounts for 1,476 of 164,096 `__divdc3` test cases that would otherwise disagree.
 Measured against this machine's SSE
-and x87 (`front/tests/tests/softfloat.rs`): no other difference in any operation or conversion, NaN bits
+and x87 (`rt/softfloat/tests/softfloat.rs`): no other difference in any operation or conversion, NaN bits
 included, except for out-of-range conversions, which C leaves undefined. Under each of the four rounding modes,
-with the exception flags, the same holds (`front/tests/tests/fenv.rs`): out of range a conversion raises
+with the exception flags, the same holds (`rt/musl/tests/fenv.rs`): out of range a conversion raises
 invalid as natively, and when two or more operands of `fma` are NaNs which comes back stays unspecified. `long double` encodings no arithmetic
 produces (pseudo-denormals, unnormals, pseudo-infinities, pseudo-NaNs, written through memory) are read as x87
 reads every operand: a pseudo-denormal as the denormal of the same value, the others as invalid operands
@@ -2548,7 +2548,7 @@ old one, a stop naming the gate where the host cannot hold it, and a test hook f
 
 Floating point: the strict 16-bit refusal is drawn on the function that holds the value after clang's inlining,
 so a non-strict helper on `_Float16` or `__bf16` that clang inlines at `-O2` into a strict caller is refused
-though native code computes it (an over-refusal, no wrong result: `front/tests/tests/fenv.rs`,
+though native code computes it (an over-refusal, no wrong result: `rt/musl/tests/fenv.rs`,
 `a_non_strict_half_helper_inlined_into_a_strict_caller_is_computed`, ignored). Route: check each operation in the
 function it was written in, before the front's own inlining, from the debug location or a mark clang leaves.
 

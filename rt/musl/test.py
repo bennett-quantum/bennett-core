@@ -189,7 +189,7 @@ def partial_request(args):
 # 32 bits set, wide-args.c; argument bits a call does not define, flag-bits.c): agreeing batches, single agreeing cases, a
 # small-stack run, and named
 # out_of_bounds stops for a range that reaches the end of device memory (natively EFAULT; known debt).
-# Also in front/tests/tests/syscall_efault_independent.rs.
+# Also in rt/musl/tests/syscall_efault_independent.rs.
 EFAULT_AGREE = ["efault-time", "efault-stat", "efault-iov", "efault-signals", "efault-path", "wide-args",
                 "flag-bits"]
 EFAULT_CASES_AGREE = [

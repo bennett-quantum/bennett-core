@@ -3,7 +3,7 @@
  * values just inside, at and just outside -2^63 and 2^63 (both signs), and on infinities and NaNs. Each case
  * records the function, the mode, the operand's bits, the result's bits and the flags each unit raised (SSE's
  * MXCSR and x87's status word). Compiled natively (glibc) and for the device (musl), run, and the outputs
- * compared line for line by `front/tests/tests/fenv.rs`.
+ * compared line for line by `rt/musl/tests/fenv.rs`.
  *
  * At exponent 62 a long double has a half: 2^63 - 0.5 rounds half away from zero (lround) or to even (lrint
  * to nearest) to 2^63, outside the range, which glibc's lroundl and llroundl signal by raising invalid with

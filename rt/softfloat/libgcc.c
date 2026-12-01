@@ -123,7 +123,7 @@ static bool nan80(extFloat80_t x) {
 /* x86's denormal-operand flag: SSE and x87 arithmetic, comparisons, square roots, fused multiply-adds, minima and
  * maxima and the conversions between floating-point formats raise it for a subnormal operand (x87 also for a
  * pseudo-denormal) when no operand is a NaN, in their own unit; conversions to integers and SSE4.1's roundsd do
- * not (measured against the native program, `front/tests/c/fenv_ops.c`). */
+ * not (measured against the native program, `rt/musl/tests/front/fenv_ops.c`). */
 static int class32(float a) { /* 1 subnormal, 2 NaN, 0 otherwise */
   float32_t x = f32_of(a);
   return nan32(x) ? 2 : !(x.v & 0x7F800000) && (x.v & 0x007FFFFF);

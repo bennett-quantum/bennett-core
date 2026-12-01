@@ -287,5 +287,5 @@ The explicit new-suite run was **6 passed / 2 failed**, with exactly the two den
 **704 exact result words and 32 allocation hashes agree**, strict native runs produce 48 words per level
 before the front's named refusal, and both defect tests evaluate both levels before reporting mismatches.
 An optional broader `cargo clippy -p bennett-front-tests --all-targets -- -D warnings` fails on two pre-existing
-`unwrap()` uses in `front/tests/tests/complex.rs` (the archive/commutation experiment paths); no attribute-test
+`unwrap()` uses in `rt/libgcc/tests/complex.rs` (the archive/commutation experiment paths); no attribute-test
 lint fails, and this pass does not change those unrelated tests.

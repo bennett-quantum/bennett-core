@@ -27,7 +27,7 @@ operation and of the 32-bit integer conversions.
 | extF80: pseudo-denormals, unnormals, pseudo-infinities, pseudo-NaNs | SoftFloat's own operations differ (x87 reads or rejects them otherwise); no arithmetic produces them, only `memcpy`. The runtime reads them as x87 does ("Noncanonical long double operands") |
 | out-of-range conversions to integers (undefined in C) | SoftFloat saturates; `libgcc.c` gives what clang's x86-64 code gives instead |
 
-`front/tests/tests/softfloat.rs` repeats the directed set and a fixed random sample in about 1.5 s and checks
+`rt/softfloat/tests/softfloat.rs` repeats the directed set and a fixed random sample in about 1.5 s and checks
 that these classes are the only ones. The promise that follows (`docs/DESIGN.md`): every result that is not a
 NaN is bit for bit the native one; a NaN result is a NaN. Which NaN, when several operands are NaNs, is
 unspecified, as in LLVM (whose optimiser commutes operands) and on the hardware.
@@ -36,7 +36,7 @@ unspecified, as in LLVM (whose optimiser commutes operands) and on the hardware.
 
 Some routines of `libgcc.c` are more than a call of SoftFloat. They are checked against what the native program
 calls for the same C operation (clang 18 on x86-64 links GCC 13's libgcc and glibc), by
-`front/tests/c/float_runtime_exact.c`: the device's own `float-runtime.bc` compiled natively, every symbol
+`rt/softfloat/tests/front/float_runtime_exact.c`: the device's own `float-runtime.bc` compiled natively, every symbol
 prefixed `rt_`, so that `rt___fixdfti` is the runtime's and `__fixdfti` libgcc's. Where clang 18's back end
 cannot compile the operation (`long double` to `__bf16`), the reference is the libgcc routine a GCC build
 calls, called directly.
@@ -55,7 +55,7 @@ values, 10^7 random operands per operation and every 32-bit input of each conver
 on all 25 operations, NaN bits included; only long double encodings x87 rejects (unnormals, pseudo-denormals,
 pseudo-infinities, pseudo-NaNs, which no arithmetic produces) differ. Since the runtime reads those as x87 does
 (next section), they differ only where the native side is software reading them at face value: glibc's `fmal`
-and libgcc's truncations to `_Float16` and `__bf16`. `front/tests/tests/softfloat.rs` repeats
+and libgcc's truncations to `_Float16` and `__bf16`. `rt/softfloat/tests/softfloat.rs` repeats
 it with 2·10^4 random operands per operation, every 16-bit input and the directed triples of `fmal`, in under a
 second.
 
@@ -96,7 +96,7 @@ the invalid flag is raised, and a two-operand operation with an unsupported oper
 glibc's `fminl`/`fmaxl` are followed instruction by instruction (an unordered pair gives the other operand
 when exactly one is unordered with itself and its significand's bit 62 is set, otherwise the sum).
 
-`front/tests/c/float_noncanonical_x87.c` (run by `front/tests/tests/softfloat.rs`) puts 14 noncanonical
+`rt/softfloat/tests/front/float_noncanonical_x87.c` (run by `rt/softfloat/tests/softfloat.rs`) puts 14 noncanonical
 encodings, every class, against 14 canonical partners on both sides of each operation: arithmetic, the six
 comparisons and `unordered`, conversions to `float`, `double`, every integer width up to 128 bits, `sqrtl`,
 `floorl`, `ceill`, `truncl`, `rintl`, `nearbyintl`, `fminl`, `fmaxl`, `powi`. Every result bit agrees with
@@ -481,7 +481,7 @@ before, at the same cost: a finite `fma` 127 steps, and every program of the thr
 before the two units (measured on all 1,860 agreeing programs), but GCC `ieee/` `cdivchkld`, which calls `ilogbl`,
 now `math.c`'s with glibc's flags (+12 steps of 10,715).
 In a program that reads the flags every routine writes memory: its floating point under a qubit branch or inside
-`apply` is refused by name, as any memory-writing call there (`front/tests/tests/fenv.rs`). A routine that
+`apply` is refused by name, as any memory-writing call there (`rt/musl/tests/fenv.rs`). A routine that
 returns an aggregate (SoftFloat's `extFloat80_t`, a 128-bit integer as C returns it on x86-64) returns it as one
 integer of at most 128 bits, as the front does for every aggregate result that fits (`front/src/lowering/Abi.h`), not
 through memory (`fmal` and the 128-bit conversions were refused under qubit control at `-O2` while such results
@@ -490,7 +490,7 @@ came back through memory).
 The front evaluates runtime calls on constants after its optimiser (a rotation's angle must be a constant), with
 LLVM's Evaluator, which reads a global's initial value; it evaluates nothing in a program that sets a mode or
 reads the flags, where a read of the flags (a call with no operands) would otherwise give none
-(`front/tests/tests/fenv.rs`, found in review).
+(`rt/musl/tests/fenv.rs`, found in review).
 
 **`_Float16` and `__bf16` in a strict function** (`#pragma STDC FENV_ACCESS ON`): a strict function that holds any
 value of a 16-bit floating type (an operand, a result, a conversion, a reinterpretation or a move) is refused by
@@ -501,7 +501,7 @@ name, one rule drawn by type: there clang 18's x86-64 back end gives `_Float16`'
 non-strict helper that clang inlines at `-O2` into a strict caller is refused too, an over-refusal (`docs/DESIGN.md`,
 "Not yet").
 
-**Against the native program.** `front/tests/c/fenv_ops.c`, under `#pragma STDC FENV_ACCESS ON`, operands
+**Against the native program.** `rt/musl/tests/front/fenv_ops.c`, under `#pragma STDC FENV_ACCESS ON`, operands
 through volatile memory, every case under each of the four modes, the result's bits and both units' six
 status flags as `fegetenv` stores them (the five standard ones exact; the denormal-operand flag best effort): add, sub, mul, div, the six comparisons and each of the six quiet
 `<math.h>` comparison macros on its own, sqrt, fma (on 13^3 triples), conversions among the three formats and

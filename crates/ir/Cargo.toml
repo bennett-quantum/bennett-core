@@ -16,3 +16,7 @@ bennett-testkit = { workspace = true, features = ["ir"] }
 
 [lints]
 workspace = true
+
+[[test]]
+name = "check_scripts"
+path = "../../scripts/tests/check_scripts.rs"

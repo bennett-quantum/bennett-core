@@ -1,6 +1,6 @@
 /* Noncanonical x87 operands through the device's floating-point runtime (rt/softfloat/libgcc.c), against
  * the native program, bit for bit. The runtime is the device's `float-runtime.bc` compiled natively with
- * every symbol prefixed `rt_` (front/tests/tests/softfloat.rs), as for float_runtime_exact.c.
+ * every symbol prefixed `rt_` (rt/softfloat/tests/softfloat.rs), as for float_runtime_exact.c.
  *
  * Each operand class x87 reads its own way, several encodings each: a pseudo-denormal (exponent 0, integer
  * bit set; read as the denormal of the same value), and the unsupported encodings, an exponent other than

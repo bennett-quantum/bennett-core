@@ -1,6 +1,6 @@
 /* <fenv.h> itself against the native program: the rounding mode set, read and rejected, the flags raised,
  * tested, cleared, saved and restored, whole environments saved, held, set and updated, FLT_ROUNDS, and the
- * flags of a few operations between them. Prints one line per check; `front/tests/tests/fenv.rs` compares the
+ * flags of a few operations between them. Prints one line per check; `rt/musl/tests/fenv.rs` compares the
  * output with the native program's. */
 #include <fenv.h>
 #include <float.h>
