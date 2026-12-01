@@ -1,4 +1,4 @@
-/* query_grover.c: Grover over the witness's query (query_witness.c), written as examples/handles/grover_sqlite.c
+/* query_grover.c: Grover over the witness's query (query_witness.c), written as examples/grover_sqlite.c
  * is: the applied function binds the ID, steps the statement, reads the answer and resets it, each through the
  * statement's table of operations; the block holds the statement's address, the ID and the result. */
 #include "grover.h"

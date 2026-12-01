@@ -75,19 +75,19 @@ fn compare_prefix(text: &str, entry: &str, args: &[u64]) {
 
 #[test]
 fn examples_match_independent_dense_vectors_before_measurement() {
-    compare_prefix(include_str!("../../../examples/calls.bn"), "main", &[]);
-    compare_prefix(include_str!("../../../examples/exit.bn"), "main", &[]);
+    compare_prefix(include_str!("../../../examples/device/calls.bn"), "main", &[]);
+    compare_prefix(include_str!("../../../examples/device/exit.bn"), "main", &[]);
     for n in [0, 1, 2, 10, 100] {
-        compare_prefix(include_str!("../../../examples/sum.bn"), "main", &[n]);
+        compare_prefix(include_str!("../../../examples/device/sum.bn"), "main", &[n]);
     }
-    let thesis = include_str!("../../../examples/thesis.bn");
+    let thesis = include_str!("../../../examples/device/thesis.bn");
     compare_prefix(thesis, "entangled", &[]);
     compare_prefix(thesis, "main", &[]);
     for iterations in 0..=4 {
-        compare_prefix(include_str!("../../../examples/grover.bn"), "searched", &[iterations]);
+        compare_prefix(include_str!("../../../examples/device/grover.bn"), "searched", &[iterations]);
     }
     for n in 0..16 {
-        compare_prefix(include_str!("../../../examples/fault.bn"), "main", &[n]);
+        compare_prefix(include_str!("../../../examples/device/fault.bn"), "main", &[n]);
     }
 }
 

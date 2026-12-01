@@ -7,9 +7,9 @@ use bennett_exec::{Executor, Options, Outcome, SitePos, Undo, WordClass, WordRol
 use bennett_ir::ValidModule;
 use common::{allowing_region_faults, assert_same_state, bounded, load};
 
-const THESIS: &str = include_str!("../../../examples/thesis.bn");
-const GROVER: &str = include_str!("../../../examples/grover.bn");
-const FAULT: &str = include_str!("../../../examples/fault.bn");
+const THESIS: &str = include_str!("../../../examples/device/thesis.bn");
+const GROVER: &str = include_str!("../../../examples/device/grover.bn");
+const FAULT: &str = include_str!("../../../examples/device/fault.bn");
 
 /// A program small enough to enumerate by hand. `@f(b)` stores 40 in a cell, stores 41 instead when
 /// `b`, loads the cell and returns `@inc` of it: 41 when `b` is 0, 42 when `b` is 1. `@g(b)` runs a

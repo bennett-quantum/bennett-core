@@ -1,4 +1,4 @@
-//! The milestone programs of the handle interface on the device (`examples/handles/`: the thesis program, Grover
+//! The milestone programs of the handle interface on the device (`examples/*.c`: the thesis program, Grover
 //! over a C predicate, Shor for 15), each linked with musl by `rt/musl/link.py` through `bennett-cc` and
 //! `bennett-front` and run by the simulator, at `-O0` and `-O2`. As natively (`handles_native.rs`), a measuring build
 //! gives every budget name its own unbounded value, the device's step report (`docs/HANDLES.md`, section 7, D16)

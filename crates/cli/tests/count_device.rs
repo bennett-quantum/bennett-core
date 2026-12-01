@@ -4,7 +4,7 @@ use std::process::{Command, Output};
 
 fn count(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_bennett"))
-        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples"))
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/device"))
         .args(["run", "--device", "count"])
         .args(args)
         .output()
@@ -13,7 +13,7 @@ fn count(args: &[&str]) -> Output {
 
 #[test]
 fn counts_native_and_rewritten_gates() {
-    let output = count(&["../crates/cli/tests/fixtures/count-device.bn"]);
+    let output = count(&["../../crates/cli/tests/fixtures/count-device.bn"]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
@@ -46,11 +46,11 @@ fn count_mode_reports_ordinary_results_and_preserves_the_step_budget() {
 
 #[test]
 fn returning_a_register_does_not_expose_a_storage_handle() {
-    let fixture = "../crates/cli/tests/fixtures/count-device.bn";
+    let fixture = "../../crates/cli/tests/fixtures/count-device.bn";
     for entry in ["dirty_discard", "clean_discard"] {
         let args = [fixture, "--entry", entry];
         let simulated = Command::new(env!("CARGO_BIN_EXE_bennett"))
-            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples"))
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/device"))
             .arg("run")
             .args(args)
             .output()
@@ -65,7 +65,7 @@ fn returning_a_register_does_not_expose_a_storage_handle() {
 
 #[test]
 fn counts_print_consumed_outcomes_in_order() {
-    let fixture = "../crates/cli/tests/fixtures/count-device.bn";
+    let fixture = "../../crates/cli/tests/fixtures/count-device.bn";
     for (seed, outcomes, gates) in [("1", "10", 11), ("42", "01", 1)] {
         let output = count(&[fixture, "--entry", "adaptive", "--seed", seed]);
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
@@ -78,7 +78,7 @@ fn counts_print_consumed_outcomes_in_order() {
 
 #[test]
 fn executes_and_reports_applied_loop_circuits() {
-    let fixture = "../crates/cli/tests/fixtures/count-device.bn";
+    let fixture = "../../crates/cli/tests/fixtures/count-device.bn";
     let selected = [
         ("auto", "saved decisions (4 decisions)", "one proved loop with fixed continuation and exit charges"),
         ("step-machine", "step machine (17 ticks)", "step machine requested for a qubit-dependent jump"),
@@ -87,7 +87,7 @@ fn executes_and_reports_applied_loop_circuits() {
         let args = [fixture, "--entry", "applied_countdown", "--arg", "19", "--apply-circuit", mode];
         let counted = count(&args);
         let simulated = Command::new(env!("CARGO_BIN_EXE_bennett"))
-            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples"))
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/device"))
             .args(["run", "--device", "simulator"])
             .args(args)
             .output()
@@ -104,9 +104,9 @@ fn executes_and_reports_applied_loop_circuits() {
 
 #[test]
 fn simulator_peak_includes_apply_scratch() {
-    let fixture = "../crates/cli/tests/fixtures/count-device.bn";
+    let fixture = "../../crates/cli/tests/fixtures/count-device.bn";
     let simulated = Command::new(env!("CARGO_BIN_EXE_bennett"))
-        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples"))
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/device"))
         .args(["run", fixture, "--entry", "tiny_circuit", "--apply-circuit", "auto", "--stats"])
         .output()
         .expect("ran simulator");
@@ -117,7 +117,7 @@ fn simulator_peak_includes_apply_scratch() {
 
 #[test]
 fn counts_apply_commands_sent_by_the_controller() {
-    let fixture = "../crates/cli/tests/fixtures/count-device.bn";
+    let fixture = "../../crates/cli/tests/fixtures/count-device.bn";
     let counted = count(&[fixture, "--entry", "tiny_circuit"]);
     assert!(counted.status.success(), "{}", String::from_utf8_lossy(&counted.stderr));
     let text = String::from_utf8_lossy(&counted.stdout);

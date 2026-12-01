@@ -3,7 +3,7 @@
 use std::process::{Command, Output};
 
 fn bennett(args: &[&str]) -> Output {
-    let examples = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples");
+    let examples = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/device");
     Command::new(env!("CARGO_BIN_EXE_bennett"))
         .current_dir(examples)
         .args(args)

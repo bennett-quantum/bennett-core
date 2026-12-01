@@ -142,7 +142,7 @@ fn faults_and_device_stops_end_the_run_before_the_next_command() {
 
 #[test]
 fn a_module_with_apply_is_refused_before_any_device_commands() {
-    let module = bennett_ir::load(include_str!("../../../examples/thesis.bn")).expect("valid example");
+    let module = bennett_ir::load(include_str!("../../../examples/device/thesis.bn")).expect("valid example");
     let mut device = Recorder::default();
     let error = Executor::run_on(&module, module.function_named("main").expect("entry"), &[], None, &mut device)
         .expect_err("apply needs lowering");

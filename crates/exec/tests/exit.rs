@@ -7,7 +7,7 @@ use common::{allowing_region_faults, assert_reverses, bounded, executor, load, r
 
 #[test]
 fn nested_exit_returns_its_status_and_restores_the_full_snapshot() {
-    let module = load(include_str!("../../../examples/exit.bn"));
+    let module = load(include_str!("../../../examples/device/exit.bn"));
     let (outcome, executor) = run(&module, "main", &[], bounded());
     assert_eq!(outcome, Outcome::Returned(Some(37)));
     assert_eq!(executor.tape(), b"!");
@@ -131,7 +131,7 @@ fn an_exiting_helper_inside_a_region_faults_before_the_entry_type_is_checked() {
 
 #[test]
 fn undoing_only_the_finish_redoes_the_exit_without_repeating_effects() {
-    let module = load(include_str!("../../../examples/exit.bn"));
+    let module = load(include_str!("../../../examples/device/exit.bn"));
     let mut executor = executor(&module, "main", &[], Options { reversible: true, ..bounded() });
     assert_eq!(executor.run(), Outcome::Returned(Some(37)));
     assert_eq!(executor.step_back(), Ok(true));
@@ -148,7 +148,7 @@ fn undoing_only_the_finish_redoes_the_exit_without_repeating_effects() {
 
 #[test]
 fn exit_without_a_journal_keeps_its_outcome_when_reversal_is_refused() {
-    let module = load(include_str!("../../../examples/exit.bn"));
+    let module = load(include_str!("../../../examples/device/exit.bn"));
     let mut executor = executor(&module, "main", &[], bounded());
     assert_eq!(executor.run(), Outcome::Returned(Some(37)));
     assert_eq!(executor.step_back(), Err(ReverseError::NotReversible));

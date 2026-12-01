@@ -134,7 +134,7 @@ fn exit_is_a_typed_integer_terminator() {
     let text = "func @f() {\nentry:\n exit %missing\n}\n";
     assert!(matches!(read_error(text).2, ReadErrorKind::Undefined { kind: NameKind::Value, .. }));
     for text in [
-        include_str!("../../../examples/exit.bn"),
+        include_str!("../../../examples/device/exit.bn"),
         "func @f() {\nentry:\n exit i128 0xffffffffffffffffffffffffffffffff\n}\n",
         // Negative constants at several widths, a narrow slot, and exits on block parameters and
         // down switch arms: each writes back as the same module.

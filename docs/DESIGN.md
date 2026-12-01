@@ -347,7 +347,7 @@ amplitudes moves a draw across the boundary between two outcomes. An `apply` the
 both with status 2, and the trace is published with the stop. The simulator's default direct evaluation runs
 such an `apply`. It also stops, with a region fault (status 1, a diagnostic only a simulator can make), at an
 `apply` of the register form that faults for some argument value (an `apply` to a block never stops so), unless `--machine-meaning` or `--allow-region-faults` is
-given; the gate mode and the devices write the fault code and go on. `examples/fault.bn` with `--arg 5`
+given; the gate mode and the devices write the fault code and go on. `examples/device/fault.bn` with `--arg 5`
 returns 261 in the OpenQASM run, in the gate mode and under either option, and stops in the default.
 A `release_zero` request the simulated state does not satisfy stops the run. The simulation holds at
 most `--max-configurations` basis configurations, by default 2^20 (the state before any gate holds one);
@@ -1194,7 +1194,7 @@ function they apply (`bq_w1` in `front/include/bq.h`), is one call, not a copy o
 The analysis keeps no other memory facts: a load after a jump, a store or a call is unknown to the planner
 (a debt in "Not yet").
 Words wider than 128 bits (out fields can be) are compared bit by bit, never as integers. Shor for 15's
-`modexp` of `examples/handles/shor.c`, written as a device program (the block `{base, modulus, exponent,
+`modexp` of `examples/shor.c`, written as a device program (the block `{base, modulus, exponent,
 residue}`, the fixture's `powmod`), compiles at its measured budget of 100 steps to the register form's
 circuit: 962 one-qubit gates, 3,236 CNOTs, 1,552 Toffolis, 16 scratch wires (37 qubits with its interface).
 With one step less, an input ends at the budget, and the step machine's circuit has 74,162 Toffolis. With
@@ -1260,7 +1260,7 @@ It counts each `apply` execution that faulted for some configuration of nonzero 
 in the run statistics. By default such an `apply` of the register form stops the run (an `apply` to a block
 writes its fault codes in its fault register in every mode) with the run error `region fault`, leaving the
 state as it was before the `apply`. Either `--allow-region-faults` or `--machine-meaning` lets the run go
-on, for programs that read their fault registers on purpose (`examples/fault.bn`). Programs from `front` are
+on, for programs that read their fault registers on purpose (`examples/device/fault.bn`). Programs from `front` are
 always run with the stop in the tests. The stop is the simulator's ("The simulator's own stops and reports",
 below); the program's meaning is the fault code in the register.
 
@@ -1629,7 +1629,7 @@ The driver `bennett-cc [clang options] -o OUTPUT UNIT` (`front/src/driver/Driver
    compiled by clang, not by the driver.
 6. **Then.** The array goes (and the declarations only it used), clang optimises the same module with the same
    options (`clang <options> -x ir`, so the passes are those clang chooses for them; measured: the result is
-   plain clang's up to value names on three of `examples/handles` under six option sets), and the result is
+   plain clang's up to value names on three of `examples/*.c` under six option sets), and the result is
    checked again, for redirection by kind and shape only: each call of a primitive's declaration has its type and
    calling convention, and the declaration keeps its type, linkage and convention. Whatever the optimiser added is
    trusted. Every function the output defines carries the driver's mark, the function metadata `!bennett.cc`
@@ -1744,7 +1744,7 @@ has exactly one interface instruction per call at both levels. The conforming pr
 under every option of the baseline's table.
 
 **The milestone programs on the device** (`front/tests/tests/handles_device.rs`). The thesis program, Grover over a
-C predicate and Shor for 15 (`examples/handles/`) are linked with musl by `rt/musl/link.py`, every unit through
+C predicate and Shor for 15 (`examples/*.c`) are linked with musl by `rt/musl/link.py`, every unit through
 `bennett-cc`, and run on the simulator, at `-O0` and `-O2`, with three seeds. Each is built twice, as section 7 of
 `docs/HANDLES.md` says: a measuring build with every budget unbounded, whose step report (D16) gives the most steps
 each `apply` used, and a result build with those counts, which prints what the measuring build prints, seed by seed;
@@ -1819,7 +1819,7 @@ exponent, residue and fault registers and the scratch. Run
 `front/test.sh --test handles_shor_baseline -- --nocapture` to repeat the comparison.
 
 **Grover over SQLite on the device** (`front/tests/tests/handles_sqlite.rs`). The example
-(`examples/handles/grover_sqlite.c`) and the pinned SQLite 3.54.1 amalgamation (its SHA-256 checked) are two units
+(`examples/grover_sqlite.c`) and the pinned SQLite 3.54.1 amalgamation (its SHA-256 checked) are two units
 of one link by `rt/musl/link.py`, every unit through `bennett-cc`, with SQLite's default Unix VFS, musl's normal
 allocator and `SQLITE_THREADSAFE=0`, `SQLITE_OMIT_LOAD_EXTENSION`, at `-O0` and at clang's default `-O2` (its
 vectorisers on), the two levels one after the other. As for the milestone programs, a measuring build with the one
@@ -2364,11 +2364,11 @@ and `roundevenl` are software too; the runtime's follow their bit operations on 
 ## Text form
 
 Line-oriented and writable by hand, in the style of LLVM assembly. No hashes, no embedded JSON, no version
-negotiation. The exact syntax is whatever the single reader in `ir` accepts; `examples/` shows it.
+negotiation. The exact syntax is whatever the single reader in `ir` accepts; `examples/device/` shows it.
 
 ## Tests
 
-- `examples/*.bn`: hand-written programs with expected results, including the thesis program and an interference
+- `examples/device/*.bn`: hand-written programs with expected results, including the thesis program and an interference
   test (apply the function twice, undo the rotation, measure 0 every time).
 - **Reverse restores everything.** After forward-then-reverse the test harness compares full snapshots (memory,
   slots, stack, tape, amplitudes) that it took itself. The executor's own say-so is not the check.

@@ -526,7 +526,7 @@ It obtains it from a run that reports the steps an `apply` used:
 
 The thesis program, Grover over a C predicate and Shor for 15 run this way on the device, with budgets from its
 step report (`front/tests/tests/handles_device.rs`; `docs/DESIGN.md`, "Translating the handle interface"). The
-example programs of `examples/handles/` and the checks of `front/tests/handles/` also run this way on a native
+example programs of `examples/*.c` and the checks of `front/tests/handles/` also run this way on a native
 stand-in for the device (`front/tests/handles/standin.c`, a state-vector simulator; `front/tests/tests/handles_native.rs`
 runs it). It is a comparison aid, not the device, and the device is the reference for everything it does. It
 evaluates the applied function once per input in a forked child process, whose memory is a private copy, as on the
@@ -712,7 +712,7 @@ through `realloc`, with the checks above (the fault set's too). Two short forms 
 
 ## 9. Examples
 
-The programs in `examples/handles/` are written in this interface: the thesis program, Grover over a C predicate,
+The programs in `examples/*.c` are written in this interface: the thesis program, Grover over a C predicate,
 Shor for 15 and for 21 (`shor.c` with the number and base defined by `shor15.c` and `shor21.c`), and Grover over
 SQLite. Both Grover programs take their diffusion step, the exact inversion about the mean, from `grover.h`; it is
 written with the scope wrappers and checked under a control by `front/tests/handles/library.c`. The programs run on

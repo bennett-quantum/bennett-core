@@ -6,7 +6,7 @@ use bennett_exec::{Options, Outcome, RunError, WordClass, WordRole, classify_wit
 use bennett_ir::Fault;
 use common::{allowing_region_faults, assert_reverses, assert_same_state, bounded, executor, load, run};
 
-const EXAMPLE: &str = include_str!("../../../examples/setjmp.bn");
+const EXAMPLE: &str = include_str!("../../../examples/device/setjmp.bn");
 
 #[test]
 fn the_example_jumps_back_three_times_and_reverses() {

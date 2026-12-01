@@ -6,10 +6,10 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const COUNTS: &str = "../crates/cli/tests/fixtures/count-device.bn";
-const FIXTURE: &str = "../crates/cli/tests/fixtures/qasm-device.bn";
+const COUNTS: &str = "../../crates/cli/tests/fixtures/count-device.bn";
+const FIXTURE: &str = "../../crates/cli/tests/fixtures/qasm-device.bn";
 const BIN: &str = env!("CARGO_BIN_EXE_bennett");
-const EXAMPLES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples");
+const EXAMPLES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/device");
 const CIRCUITS: &[(&str, &[&str])] = &[
     ("grover", &["grover.bn", "--entry", "searched", "--arg", "2"]),
     ("applied", &[FIXTURE, "--entry", "applied", "--arg", "1"]),

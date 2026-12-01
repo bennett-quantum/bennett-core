@@ -1,5 +1,5 @@
 //! The programs in the handle interface (`front/include/bq.h`, `docs/HANDLES.md`) run natively against the
-//! stand-in `front/tests/handles/standin.c`: the five example programs in `examples/handles/` and the
+//! stand-in `front/tests/handles/standin.c`: the five example programs in `examples/*.c` and the
 //! checks in `front/tests/handles/`. Each is built at `-O0` and at `-O2 -fno-finite-loops`. At each level
 //! a measuring build gives every budget name its own unbounded value and reports, for each `apply`, the
 //! budget it was passed and the most steps an input used; the result build gives each name the largest

@@ -9,11 +9,11 @@ use bennett_ir::Fault;
 use common::{TOLERANCE, allowing_region_faults, assert_reverses, assert_same_state, bounded, executor, load, run};
 use num_complex::Complex64;
 
-const SUM: &str = include_str!("../../../examples/sum.bn");
-const CALLS: &str = include_str!("../../../examples/calls.bn");
-const THESIS: &str = include_str!("../../../examples/thesis.bn");
-const FAULT: &str = include_str!("../../../examples/fault.bn");
-const GROVER: &str = include_str!("../../../examples/grover.bn");
+const SUM: &str = include_str!("../../../examples/device/sum.bn");
+const CALLS: &str = include_str!("../../../examples/device/calls.bn");
+const THESIS: &str = include_str!("../../../examples/device/thesis.bn");
+const FAULT: &str = include_str!("../../../examples/device/fault.bn");
+const GROVER: &str = include_str!("../../../examples/device/grover.bn");
 
 #[test]
 fn sum_counts_and_reverses() {

@@ -1,4 +1,4 @@
-//! Shor for 15 and for 21 in the handle interface (`examples/handles/shor15.c`, `shor21.c`), compared with the
+//! Shor for 15 and for 21 in the handle interface (`examples/shor15.c`, `shor21.c`), compared with the
 //! hand-built modular exponentiation (`crates/emit/tests/support/shor/baseline.rs`): the maintainer's benchmark of
 //! textbook hand-built circuits, like for like. Each program is linked with musl at `-O0` and `-O2`; a measuring
 //! build gives `modexp` an unbounded budget and the device's step report gives the most steps it used, and the

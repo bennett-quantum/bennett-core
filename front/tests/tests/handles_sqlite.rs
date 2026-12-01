@@ -1,4 +1,4 @@
-//! Grover over SQLite on the device (`examples/handles/grover_sqlite.c`): the example and the pinned SQLite 3.54.1
+//! Grover over SQLite on the device (`examples/grover_sqlite.c`): the example and the pinned SQLite 3.54.1
 //! amalgamation, two units, linked with musl by `rt/musl/link.py` through `bennett-cc` and `bennett-front`, with the
 //! default Unix VFS and the normal allocator, run on the simulator's direct evaluation at `-O0` and at clang's default
 //! `-O2` (vectorisers on). The amalgamation takes minutes to build, so that test is in the heavy tier (ignored, with
@@ -339,7 +339,7 @@ fn grover_over_a_query_of_sqlites_shape_runs_on_the_device() {
     let query = Query {
         label: "witness",
         units: vec![handles_dir().join("query_grover.c"), handles_dir().join("query_witness.c")],
-        includes: vec![handles_dir(), root().join("examples/handles")],
+        includes: vec![handles_dir(), root().join("examples")],
         options: Vec::new(),
         matching: vec![11],
     };
@@ -366,8 +366,8 @@ fn grover_over_sqlite_runs_on_the_device() {
     let sqlite = pinned_sqlite();
     let query = Query {
         label: "sqlite",
-        units: vec![root().join("examples/handles/grover_sqlite.c"), sqlite.join("sqlite3.c")],
-        includes: vec![root().join("examples/handles"), sqlite.clone()],
+        units: vec![root().join("examples/grover_sqlite.c"), sqlite.join("sqlite3.c")],
+        includes: vec![root().join("examples"), sqlite.clone()],
         options: SQLITE_OPTIONS.iter().map(|&o| o.to_owned()).collect(),
         matching: vec![15],
     };

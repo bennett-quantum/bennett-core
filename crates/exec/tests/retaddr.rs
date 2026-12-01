@@ -7,7 +7,7 @@ use bennett_exec::{Options, Outcome};
 use bennett_ir::{ENTRY_RETURN_ADDRESS, FuncId, code_address};
 use common::{assert_reverses, assert_same_state, bounded, executor, load, run};
 
-const EXAMPLE: &str = include_str!("../../../examples/retaddr.bn");
+const EXAMPLE: &str = include_str!("../../../examples/device/retaddr.bn");
 
 #[test]
 fn the_example_holds_every_property_and_reverses() {

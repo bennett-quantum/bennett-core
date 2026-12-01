@@ -13,7 +13,7 @@ fn run(module: &ValidModule, options: Options) -> (Outcome, Executor<'_>) {
     (executor.run(), executor)
 }
 
-/// Grover over `examples/grover.bn`'s predicate, with x in a register or in memory (the low four bits of
+/// Grover over `examples/device/grover.bn`'s predicate, with x in a register or in memory (the low four bits of
 /// byte 64). The oracle is an `apply` into the kick qubit. Ordinary code, an applied function included, may
 /// not read a byte holding qubits, so where x is in memory the oracle copies it into a fresh register with
 /// one controlled X per bit (`x %c[i] ctrl [64:i]`), applies the predicate to that register, copies again to

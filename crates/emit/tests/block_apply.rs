@@ -538,7 +538,7 @@ for.end(i64 %result.0.lcssa):
     ret %result.0.lcssa
 }";
 
-/// Shor for 15's `modexp` (`examples/handles/shor.c`): the block `{base, modulus, exponent, residue}` of
+/// Shor for 15's `modexp` (`examples/shor.c`): the block `{base, modulus, exponent, residue}` of
 /// four `u64`, the exponent register (8 qubits) in, the residue register (8 qubits) out.
 const MODEXP: &str = "    %base = load i64 %b
     %b8 = add i64 %b, 8
@@ -934,7 +934,7 @@ fn an_unread_image_costs_no_memory_per_byte() {
     });
 }
 
-/// Shor for 15's `modexp` as clang -O2 compiles `examples/handles/shor.c`: `powmod` inlined, so the loop is the
+/// Shor for 15's `modexp` as clang -O2 compiles `examples/shor.c`: `powmod` inlined, so the loop is the
 /// applied function's own and its exit stores the residue into the block before the return.
 const MODEXP_INLINED: &str = "    %exponent = add i64 %b, 16
     %v = load i64 %exponent

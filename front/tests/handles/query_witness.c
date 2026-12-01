@@ -1,4 +1,4 @@
-/* query_witness.c: the shape of Grover over SQLite (examples/handles/grover_sqlite.c) without SQLite, small enough
+/* query_witness.c: the shape of Grover over SQLite (examples/grover_sqlite.c) without SQLite, small enough
  * for the default test run (front/tests/tests/handles_sqlite.rs). A table of 16 rows on the heap, a prepared
  * "statement" whose operations are reached through a table of function pointers in ordinary memory, a block that
  * holds only the statement's address, the row ID and the result, a checksum loop clang -O2 vectorises into a vector

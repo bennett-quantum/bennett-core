@@ -22,9 +22,9 @@ one applied function.
 
 ```sh
 cargo test                                   # Rust + guard witnesses, in seconds; Python 3, no LLVM
-cargo run -p bennett -- run examples/thesis.bn
-cargo run -p bennett -- run examples/calls.bn --device count
-cargo run -p bennett -- run examples/grover.bn --device qasm --qasm-output grover.qasm
+cargo run -p bennett -- run examples/device/thesis.bn
+cargo run -p bennett -- run examples/device/calls.bn --device count
+cargo run -p bennett -- run examples/device/grover.bn --device qasm --qasm-output grover.qasm
 front/test.sh                                # builds bennett-front, runs its tests (LLVM 18, clang 18, CMake)
 ```
 
@@ -98,7 +98,7 @@ startup entry (use the same `bennett run --entry name`). A C runtime that refere
 array bounds owns startup instead; the front supplies those arrays for it.
 
 The current design and language guarantees are in `docs/DESIGN.md`.
-The text form of the device program is in `docs/SYNTAX.md`; `examples/` has one program per feature.
+The text form of the device program is in `docs/SYNTAX.md`; `examples/device/` has one program per feature.
 
 The [SQLite device experiment](corpora/sqlite-on-device/README.md#larger-sql-oracles) checks
 unmodified SQLite as a SQL oracle: native truth tables, exact classical reversal, independent dense

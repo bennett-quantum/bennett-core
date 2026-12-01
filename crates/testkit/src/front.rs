@@ -58,7 +58,7 @@ pub fn handles_dir() -> PathBuf {
 
 /// The C examples for the handle interface.
 pub fn handle_examples_dir() -> PathBuf {
-    root().join("examples/handles")
+    root().join("examples")
 }
 
 /// Builds the musl bitcode archive once per integration test executable.
