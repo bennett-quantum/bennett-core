@@ -1,10 +1,10 @@
 # HANDOFF
 
-Updated on 2026-12-01 with the maintainer's decisions of that day and nothing else: the old layer is deleted
-first, then the repository is restructured in place ("Decisions in force", "Questions for the maintainer", "Next
-steps"). No code has changed since `7c98c3b4` and nothing is running.
+Updated on 2026-12-01 through `9eddf3d7`: the maintainer's decisions of that day ("Decisions in force", "Questions
+for the maintainer") and the first of them carried out, the old layer's removal ("State"). Nothing is running; the
+next step is the layout ("Next steps", 2).
 
-The state below is that of 2026-11-30 through `7c98c3b4`, after the run that settled the branches left when the maintainer stopped
+Before that, the run of 2026-11-30 settled the branches left when the maintainer stopped
 the run of 27 to 29 November at 13:41 UTC ("stop new work; land what is left"): two steps landed, the rest is
 archived. Nothing is running. The file of 2026-11-28 (through `6e608d2`) is kept whole in `docs/RECORDS.md`, part
 two, "The HANDOFF of 2026-11-28": its older decisions, the refusals and debts of the frozen layer and the landing and
@@ -41,7 +41,7 @@ through `bennett-cc`, musl through the driver, SQLite's default Unix VFS and mus
 default `-O2`. One budget per `apply` for bind, step, read and reset with every call they make: `B` = 5,718 steps at
 `-O0` and 6,432 at `-O2`; `B` passes with no fault, `B - 1` faults. At all six `apply`s of 16 inputs, ordinary memory
 is restored byte for byte and the fault register holds 0 with certainty; the final distribution equals the
-stand-in's within 10^-6 (ID 15 at 0.961319). Heavy tier, 2,101 s and 2.3 GB:
+stand-in's within 10^-6 (ID 15 at 0.961319). Heavy tier, 2,101 s and 2.3 GB (960 s on `9eddf3d7`):
 `SQLITE_DIR=<amalgamation directory> front/test.sh --test handles_sqlite -- --ignored`. A witness of the same shape
 without SQLite runs in every test pass. This is the simulator's direct evaluation. SQLite in gates is not a result:
 its step 1 was archived on 2026-11-30 (below), and the counts measured on it are an archived branch's, in
@@ -103,12 +103,16 @@ a baseline of its own before any optimiser pass, and marks every function it com
 name a handle program with an unmarked function (`7db177fd`, `24508405`). The C library and the front's runtimes go
 through `bennett-cc`.
 
-**The old layer is frozen (2026-11-20).** The marker interface (`front/include/bennett.h`, `docs/MARKERS.md`) and
-everything the front decides by asking whether a value, store or statement depends on a qubit stay untouched beside
-the new path: no rule, refusal or fix there, and the known wrong results below keep their ignored witnesses. Why:
-that property is undecidable by value and not preserved by a C compiler by text, so each review found new cases
-(`docs/HANDLES.md`, section 1). The milestone's condition for deleting it is met, and the maintainer
-decided on 2026-12-01 that it is deleted first, before the restructure ("Next steps").
+**The old layer is removed (2026-12-01).** The marker interface (`bennett.h`, `docs/MARKERS.md`) and everything
+the front decided by asking whether a value, store or statement depends on a qubit are gone from `main`: 107 files
+and about 24,000 lines deleted in six commits (`dd1e3ef5` to `9eddf3d7`), each landed on the four checks. Why it
+went: that property is undecidable by value and not preserved by a C compiler by text, so each review found new
+wrong results (`docs/HANDLES.md`, section 1). The last commit with its source is `8229a939`, the last with
+`bennett.h` and `docs/MARKERS.md` is `9e1da27d`; the whole layer is pinned at `3aee0da0` under
+`refs/archive/2026-12-01/old-layer`. A marker program is refused by name. Ordinary C compiled by plain clang no
+longer passes through any classification. Measured on the removal: no result changed in the test suites or the
+three corpora, with or without the C library; device text is byte-identical on 150 sampled programs; one step count
+changed (GCC `memset-2`, 86,936 to 87,608, see "Debts"). `front/src` is 8,817 lines.
 
 Pipeline: C through `bennett-cc` (clang 18), then `bennett-front` (C++ over LLVM 18), which writes a device program
 (`crates/ir`), which the executor (`crates/exec`) runs: a simulator of the model below, with forward and reverse
@@ -129,32 +133,23 @@ running. The counter and the OpenQASM 3 writer use the gate emitter (`crates/emi
 - An independent device-language reference covers every handle form (`ccafe8cf`); ten automatic checks
   (`docs/CHECKS.md`).
 
-### Known wrong results on `main` (all in the frozen layer)
+### Known wrong results on `main`
 
-Witnesses are ignored tests in `front/tests/tests/coherence_regressions.rs` unless named; `docs/HANDLES.md`, claim 11,
-says why the handle interface has no counterpart of each. Full text: the 2026-11-28 file in `docs/RECORDS.md`.
-
-- Merged ordinary and qubit-dependent stores at `-O2` (`a_constant_store_selected_by_a_condition_keeps_the_byte_ordinary`).
-- A folded ordinary guard makes the device enter a gate loop C skips (`a_folded_guard_keeps_*`, two witnesses).
-- A8, A9, A10, C1: copies, writes behind conditions and exchanges that read a shadow or held bytes and fault.
-- One value computed in two generated functions differs between its consumers; a delayed applied call reads a
-  caller's local after a later write (two witnesses); `x ^= f(q)` under `--taint-all` leaves 7 in a cleared word.
-- After `-O2`, a write through `restrict` or a `memcpy` from a qubit variable makes a skipped guarded read fault.
-- R12–R15, S1 (`front/tests/tests/sealed_operations.rs`): equal choices folded before classification; a program
-  function named like the front's own.
+None known. Those listed here until 2026-12-01 were all in the old layer and left with it, their ignored witnesses
+included; `docs/HANDLES.md`, claim 11, says why the handle interface has no counterpart of each.
 
 ## How to check it
 
 From the repository root, in the foreground (`CARGO_BUILD_JOBS=3` on the shared laptop):
 
-- On `7c98c3b4` with this file: `cargo test` 915 passed, 0 failed, 17 ignored; `front/test.sh` 609 passed, 0 failed,
+- On `9eddf3d7`: `cargo test` 915 passed, 0 failed, 17 ignored; `front/test.sh` 326 passed, 0 failed, 27 ignored
+  (320 fewer than before the removal: the old layer's tests);- On `7c98c3b4` with this file: `cargo test` 915 passed, 0 failed, 17 ignored; `front/test.sh` 609 passed, 0 failed,
   64 ignored; `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` and `scripts/checks.py` pass. Ignored
   tests name their reasons (heavy runs, defect witnesses, musl-linked checks after `rt/musl/build.py`).
   `front/test.sh` needs LLVM 18, clang 18 and CMake.
 - `scripts/check.sh` runs all four plus the tree guards (`docs/CHECKS.md`).
 - Heavy tier: Grover over SQLite above; `python3 rt/musl/build.py`, then `python3 rt/musl/test.py`; the corpora in
-  `experiments/c-corpus/README.md`; the 15-minute randomised run of the frozen layer,
-  `BENNETT_RANDOM_SEED=0x87196caa251d0f43 cargo test -p bennett-front-tests --test qubit_differential long_randomized_differential -- --ignored --exact --nocapture`.
+  `experiments/c-corpus/README.md`.
 - Since 2026-11-28 18:50 UTC a landed unit's commits land together and the four checks run on its last commit:
   every tip on `main` passed them, the commits below a tip were not each checked.
 
@@ -328,14 +323,7 @@ the advisor's proposal, for the maintainer to confirm after step 3. Archived wor
 branch and the fixes kept outside the tree. Each branch's findings: `docs/RECORDS.md`, "The stop of 2026-11-29" and
 "The branches settled on 2026-11-30".
 
-1. **The old layer's removal,** each commit landed when the four checks pass on it, the diff read and the heavy
-   tier run afterwards; the layer is pinned under `refs/archive/2026-12-01/old-layer`. In order: `--region-budget` made optional;
-   ordinary C no longer taken through the classification, with every changed step count of the suites and corpora
-   reported; the declaration checks of the output, exit and out-of-memory primitives moved out of the layer's files;
-   a marker program refused by name and the layer's tests and inputs deleted; the layer's source and its hooks in
-   the shared code deleted (about 8,500 lines of `front/src`); `bennett.h` and `docs/MARKERS.md`, after the
-   sections the handle design also relies on have moved. This file then names the last commit that contains the
-   layer.
+1. **The old layer's removal:** done on 2026-12-01 ("State").
 2. **The layout:** moves and build plumbing only, no change of behaviour: the front's source by part, tests beside
    what they test, one test-support crate, `experiments/` reduced to what the tests and the heavy tier read, one
    documented entry point for the checks, the landing script that runs them before `main` moves (no hosted
@@ -360,9 +348,23 @@ branch and the fixes kept outside the tree. Each branch's findings: `docs/RECORD
 
 ## Debts
 
-Each with its route. `docs/DESIGN.md`, "Not yet", has the detail and the route of every entry marked †. The frozen
-layer's debts and refusals (gate-loop divisors, exchange placement, P1, rule A, markers, held objects, applied calls
-kept as calls, code under a qubit) are in the 2026-11-28 file in `docs/RECORDS.md` and go with the layer.
+Each with its route. `docs/DESIGN.md`, "Not yet", has the detail and the route of every entry marked †. The old
+layer's debts and refusals went with it.
+
+**Left by the old layer's removal (2026-12-01).**
+- The old tests of a property worth keeping (157 by the archived match), the two shapes' comparison programs and
+  the coherent class restated with tests: `docs/DESIGN.md` now lists only the shapes the handle interface provides
+  and marks the others as owed ("Next steps", 5). The Collatz count ("Next steps", 4).
+- A 1-byte `memset` of a variable value became one store only as a side effect of the old classification; it is now
+  a one-pass loop (GCC `memset-2`, +0.8% steps, same result). Route: lower small fixed-size `memset`, `memcpy` and
+  `memmove` as plain stores in the shared lowering.
+- `rt/musl`'s relinked-arguments test lost the half that checked steps inside an `apply`. Route: a handle-form
+  version.
+- The corpus run through musl links from a library a concurrent check can rebuild under it (29 false link crashes,
+  all agreeing when run again). Route: a copy of the library per run.
+- Kept though their stated reason was the old layer, because removing them changes device programs:
+  `removeUnreadFlags`, `foldConstantCalls`, `promoteLocals`, `simplifyDeep`; and a few test-harness helpers with
+  few or no callers (`is_fault_register`, `is_front_register`, `branches`).
 
 **Emitter.**
 - † Refused inside emitted `apply`: recursion and more than 16,384 copied slots and program points, `retaddr`,
@@ -457,7 +459,8 @@ Every code step of the 27 to 29 November run had a review of record before it la
 re-check; test-only steps landed on a read of their diff. The five commits landed on 2026-11-30 each had a review
 and a re-check. Steps that landed with a finding open are named above (the
 modular exits' compile work, the reductions inside a floating-point runtime). Not independently checked: the documents-only commits,
-this one included, and `58d6e4b` in the frozen layer. The list commit by commit up to 2026-11-28 is in the 2026-11-28
+this one included. The six commits of the old layer's removal landed on the four checks without a review
+before landing, by the workflow of 2026-12-01; the advisor read them afterwards. The list commit by commit up to 2026-11-28 is in the 2026-11-28
 file in `docs/RECORDS.md`.
 
 ## Where the records are
@@ -465,8 +468,7 @@ file in `docs/RECORDS.md`.
 - `docs/RECORDS.md`: dated measurements, testing passes and fixes (part one); earlier plans, decisions and questions,
   and the whole HANDOFF of 2026-11-28 (part two).
 - `docs/HANDLES.md` (the C interface, its claims and what the device and runtime must provide), `docs/DESIGN.md` (the
-  model, decisions in code, tests, "Not yet"), `docs/SYNTAX.md` (text form), `docs/MARKERS.md` (the frozen marker
-  interface), `docs/CHECKS.md`, `docs/NorthStar.md` and `docs/northstar-review.md`, `docs/AUDITION.md`,
+  model, decisions in code, tests, "Not yet"), `docs/SYNTAX.md` (text form), `docs/CHECKS.md`, `docs/NorthStar.md` and `docs/northstar-review.md`, `docs/AUDITION.md`,
   `docs/SALVAGE.md`; the [model paper](docs/paper/README.md).
 - Experiments: `experiments/c-corpus`, `sqlite-on-device`, `northstar-ladder`, `journal-content`, `lua-probe`,
   `libc-probe`; runtimes: `rt/musl`, `rt/softfloat`, `rt/libgcc` (each with a `README.md`).
