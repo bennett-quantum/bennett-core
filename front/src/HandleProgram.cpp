@@ -130,12 +130,7 @@ bool isPrimitiveAddress(const Function &function) {
   return function.hasFnAttribute(primitiveAddress);
 }
 
-bool markedByDriver(const Module &module) { return wholeMarked(module); }
-
-bool runsQubitClassification(const Module &module, bool inputMarked) {
-  if (!inputMarked) {
-    return true;
-  }
+bool runsQubitClassification(const Module &module) {
   for (const Function &function : module) {
     if (!function.use_empty() && markerOf(&function)) {
       return true;

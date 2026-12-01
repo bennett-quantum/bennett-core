@@ -149,8 +149,6 @@ int main(int argc, char **argv) {
 
   LLVMContext context;
   std::unique_ptr<Module> module = readInput(context, argv[0]);
-  // On the input as given, before any runtime of the front's own is linked (HandleProgram.h).
-  bool inputMarked = bennett::markedByDriver(*module);
   // The input and each runtime the front links, each noted before it is changed (UnitMark.h).
   bennett::LinkedMarks marks(*module);
   bennett::checkHandleProgram(*module); // the handle interface's declaration check (docs/HANDLES.md, section 4)
@@ -168,8 +166,8 @@ int main(int argc, char **argv) {
   verify(*module, "after lowering floating-point operations");
   // Both runtimes are linked: whether the program uses the handle interface is decided on the linked module.
   marks.require(*module);
-  // A module of the handle interface skips the old layer's classification (HandleProgram.h).
-  bool classifies = bennett::runsQubitClassification(*module, inputMarked);
+  // Only a module of the marker interface runs the old layer's classification (HandleProgram.h).
+  bool classifies = bennett::runsQubitClassification(*module);
   if (reportClassification) {
     errs() << "classification: " << (classifies ? "runs" : "skipped") << "\n";
   }

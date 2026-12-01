@@ -27,19 +27,14 @@ void checkHandleProgram(llvm::Module &module);
 // Whether the function is an address entry generated for an interface primitive.
 bool isPrimitiveAddress(const llvm::Function &function);
 
-// Whether every function `module` defines carries the mark of bennett-cc (UnitMark.h, wholeMarked): a program all of
-// whose units came from bennett-cc. bennett-front reads it on the input as given, before it links any runtime of its
-// own (the floating-point and complex helpers), whose functions carry the mark too.
-bool markedByDriver(const llvm::Module &module);
-
-// Whether the old layer's classification (Classify.h: refuseQubitArgumentsLoweredAway and classify) runs on `module`.
-// It does not when the input carried the mark of bennett-cc (`inputMarked`, markedByDriver on the input before any
-// runtime was linked) and `module` uses no marker function (docs/MARKERS.md) and has no local variable with the
-// qubit variables' metadata (Taint.h): those are the classification's only sources of a dependence on a qubit, so it
-// would find none and classify no instruction. bennett-front then runs only the SROA the classification starts with
-// (Passes.h, promoteLocals) and the rest of the pipeline as for every C program. The check against mixing the two
-// interfaces (checkHandleProgram) is unchanged and runs first. Measured on Grover over SQLite (docs/DESIGN.md,
-// "Translating the handle interface"): the front took 382 s with the classification and 63 s without.
-bool runsQubitClassification(const llvm::Module &module, bool inputMarked);
+// Whether the old layer's classification (Classify.h: refuseQubitArgumentsLoweredAway and classify) runs on `module`:
+// only when `module` uses a marker function (docs/MARKERS.md) or has a local variable with the qubit variables'
+// metadata (Taint.h). Those are the classification's only sources of a dependence on a qubit; without them it would
+// find none and classify no instruction. Every other module, ordinary C compiled by plain clang included, runs only
+// the SROA the classification starts with (Passes.h, promoteLocals) and the rest of the pipeline. The check against
+// mixing the two interfaces (checkHandleProgram) is unchanged and runs first. Measured on Grover over SQLite
+// (docs/DESIGN.md, "Translating the handle interface"): the front took 382 s with the classification and 63 s
+// without.
+bool runsQubitClassification(const llvm::Module &module);
 
 } // namespace bennett

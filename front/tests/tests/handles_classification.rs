@@ -1,9 +1,8 @@
 //! Which modules the old layer's classification runs on (`front/src/HandleProgram.h`, `runsQubitClassification`):
-//! `bennett-front` skips it for a module from `bennett-cc` that uses no marker, and runs it as before for every
-//! module that uses one, from `bennett-cc` or not, and for every input without the mark, whatever runtime the front
-//! links into it. The check against mixing the two interfaces runs before that choice, so a program that mixes them
-//! is refused whatever it is linked from. `--report-classification` says which way the front went. Each case at
-//! `-O0` and `-O2`.
+//! `bennett-front` runs it for every module that uses a marker, from `bennett-cc` or not, and skips it for every
+//! other module, with or without the mark. The check against mixing the two interfaces runs before that choice, so a
+//! program that mixes them is refused whatever it is linked from. `--report-classification` says which way the front
+//! went. Each case at `-O0` and `-O2`.
 use bennett_front_tests::{CLANG_FLAGS, CLANG_O2_FLAGS, clang, float_runtime, front, out_dir, write_c};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -99,12 +98,11 @@ fn a_handle_program_from_the_driver_skips_the_classification() {
     }
 }
 
-/// The mark is read on the input as given, before the front links its runtimes: a floating-point runtime whose
-/// every function carries the mark (here the stock runtime, compiled through `bennett-cc`, linked with a unit from
-/// `bennett-cc`) does not let an input compiled by clang alone, with no marker and a `double` operation that links
-/// the runtime, skip the classification.
+/// Ordinary C compiled by clang alone, without the mark and with a `double` operation that links a floating-point
+/// runtime whose every function carries the mark (here the stock runtime, compiled through `bennett-cc`, linked with
+/// a unit from `bennett-cc`), uses no marker and skips the classification.
 #[test]
-fn a_marked_runtime_does_not_mark_the_input() {
+fn unmarked_ordinary_c_skips_the_classification() {
     let unit = write_c("classified_runtime_unit", "int classified_runtime_unit(void) { return 0; }\n");
     let marked_unit = driver_on(&unit, "classified_runtime_unit", CLANG_FLAGS);
     let runtime = out_dir().join("classified_marked_runtime.bc");
@@ -138,7 +136,7 @@ fn a_marked_runtime_does_not_mark_the_input() {
             lowered.lines().any(|line| line.starts_with("define ") && line.contains(" !bennett.cc !")),
             "{name}: a marked function of the runtime reached the module"
         );
-        assert_eq!(stderr(&result), "classification: runs\n", "{name}");
+        assert_eq!(stderr(&result), "classification: skipped\n", "{name}");
     }
 }
 
