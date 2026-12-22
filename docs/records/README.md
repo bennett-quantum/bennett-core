@@ -5,6 +5,7 @@ A record says what was run when it was run; read the commit it names before rely
 
 Add new records as new files. In the older records, references to the old HANDOFF and its sections describe those dated snapshots.
 
+- [2026-12-22 · Widths from truth tables](2026-12-22-widths.md)
 - [2026-12-22 · A floor for the width analysis](2026-12-22-width-floor.md)
 - [2026-12-22 · Saved decisions over the private block](2026-12-22-collatz.md)
 - [2026-12-22 · Vision, order of work and question 11](2026-12-22-decisions.md)

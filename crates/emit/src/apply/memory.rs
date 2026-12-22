@@ -8,7 +8,8 @@ use bennett_ir::{DataSegment, Fault, Predicate, Width};
 
 use super::bits::{Bit, Circuit, ONE, Word, ZERO, constant, definite};
 use super::identity::Identity;
-use super::{ApplyInput, Argument, arithmetic, reach};
+use super::truth::{Table, Tables};
+use super::{ApplyInput, Argument, arithmetic};
 
 pub(super) const DISPATCH_REQUIRED: &str = "private memory in the step machine";
 
@@ -168,21 +169,6 @@ impl<'a> Memory<'a> {
             pending: BTreeMap::new(),
             proof: None,
         }
-    }
-
-    /// The bits its known bytes hold.
-    pub(super) fn bits(&self) -> impl Iterator<Item = Bit> + '_ {
-        self.bytes.values().flatten().copied()
-    }
-
-    /// This memory with each bit of its known bytes replaced by the constant `value` gives it.
-    pub(super) fn assigned(&self, value: impl Fn(Bit) -> Bit) -> Self {
-        let mut memory = self.fork_for_exit();
-        for byte in memory.bytes.values_mut() {
-            *byte = byte.map(&value);
-        }
-        memory.current_bits = 0;
-        memory
     }
 
     /// Adds what the accesses of `exit` cost, a fork of this memory that followed one route to a return.
@@ -553,7 +539,7 @@ impl AddressChoices<'_> {
 }
 
 /// The wires of the register arguments, in order (a wire may repeat).
-fn register_wires(args: &[Argument]) -> impl Iterator<Item = Wire> + '_ {
+pub(super) fn register_wires(args: &[Argument]) -> impl Iterator<Item = Wire> + '_ {
     args.iter().flat_map(|arg| match arg {
         Argument::Register(wires) => wires.clone(),
         Argument::Value(_) => 0..0,
@@ -564,75 +550,34 @@ fn symbolic_bits(byte: &Byte) -> usize {
     byte.iter().filter(|bit| bit.wire().is_some()).count()
 }
 
+// Replays at most this many forward gates to prove an address.
+const PROOF_GATES: usize = 1 << 20;
+
 // Replay forward gates in parallel over every assignment of a small interface.
 // This can prove an address constant only on the inputs executing its access.
-const PROOF_BITS: usize = 8;
-const PROOF_WORDS: usize = (1 << PROOF_BITS) / u64::BITS as usize;
-type Assignments = [u64; PROOF_WORDS];
-
 #[derive(Clone)]
 struct AddressProof {
-    wires: BTreeMap<Wire, Assignments>,
-    domain: Assignments,
+    tables: Tables,
     read_gates: usize,
 }
 
 impl AddressProof {
     fn new(wires: impl IntoIterator<Item = Wire>) -> Option<Self> {
-        let mut inputs = BTreeSet::new();
-        for wire in wires {
-            inputs.insert(wire);
-            if inputs.len() > PROOF_BITS {
-                return None;
-            }
-        }
-        let mut domain = [0; PROOF_WORDS];
-        for assignment in 0..1 << inputs.len() {
-            domain[assignment / 64] |= 1 << (assignment % 64);
-        }
-        let wires = inputs
-            .into_iter()
-            .enumerate()
-            .map(|(bit, wire)| {
-                let pattern = std::array::from_fn(|pack| {
-                    let pattern = (0..64).filter(|&i| (pack * 64 + i) >> bit & 1 != 0).fold(0, |mask, i| mask | 1 << i);
-                    // Every wire mask is zero beyond the real argument assignments.
-                    pattern & domain[pack]
-                });
-                (wire, pattern)
-            })
-            .collect();
-        Some(Self { wires, domain, read_gates: 0 })
+        Some(Self { tables: Tables::new(wires)?, read_gates: 0 })
     }
 
-    fn values(&self, bit: Bit) -> Assignments {
-        // Gate replay follows the physical operands and changes to those wires.
-        match bit.wire() {
-            None if bit.literal() == Some(true) => self.domain,
-            None => [0; PROOF_WORDS],
-            Some((wire, inverted)) => {
-                let values = self.wires.get(&wire).copied().unwrap_or_default();
-                std::array::from_fn(|i| values[i] ^ if inverted { self.domain[i] } else { 0 })
-            }
-        }
-    }
-
-    fn active(&mut self, circuit: &Circuit, guard: Bit) -> Result<Option<Assignments>, AccessError> {
-        if circuit.forward_len() > reach::MAX_ATTEMPTS {
+    fn active(&mut self, circuit: &Circuit, guard: Bit) -> Result<Option<Table>, AccessError> {
+        if !circuit.fits() || circuit.forward_len() > PROOF_GATES {
             return Ok(None);
         }
         for gate in &circuit.forward_gates()[self.read_gates..] {
-            let mask = gate.controls.iter().fold(self.domain, |mask, &wire| {
-                let values = self.wires.get(&wire).copied().unwrap_or_default();
-                std::array::from_fn(|i| mask[i] & values[i])
-            });
-            for (value, toggles) in self.wires.entry(gate.target).or_default().iter_mut().zip(mask) {
-                *value ^= toggles;
-            }
+            // Gate replay follows the physical operands and changes to those wires.
+            self.tables.flip(gate.target, &gate.controls);
         }
         self.read_gates = circuit.forward_len();
-        let mask = self.values(guard);
-        if mask == [0; PROOF_WORDS] {
+        let (guard, assignments) = (self.tables.bit(guard), self.tables.assignments());
+        let mask = std::array::from_fn(|word| guard[word] & assignments[word]);
+        if mask == Table::default() {
             return Err(AccessError::Inactive);
         }
         Ok(Some(mask))
@@ -645,7 +590,7 @@ impl AddressProof {
         guard: Bit,
     ) -> Result<Option<BTreeSet<u64>>, AccessError> {
         let Some(mask) = self.active(circuit, guard)? else { return Ok(None) };
-        let values: Vec<_> = address.iter().map(|&bit| self.values(bit)).collect();
+        let values: Vec<_> = address.iter().map(|&bit| self.tables.bit(bit)).collect();
         let mut addresses = BTreeSet::new();
         for (pack, mut enabled) in mask.into_iter().enumerate() {
             while enabled != 0 {
@@ -664,10 +609,8 @@ impl AddressProof {
     fn constant_under(&mut self, circuit: &Circuit, word: &[Bit], guard: Bit) -> Result<u64, AccessError> {
         let mask = self.active(circuit, guard)?.ok_or(AccessError::Address)?;
         word.iter().enumerate().try_fold(0, |acc, (bit, &value)| {
-            let values = self.values(value);
-            let one = values.iter().zip(mask).any(|(value, enabled)| value & enabled != 0);
-            let zero = values.iter().zip(mask).any(|(value, enabled)| !value & enabled != 0);
-            if one && zero { Err(AccessError::Address) } else { Ok(acc | u64::from(one) << bit) }
+            let one = self.tables.known(value, mask).ok_or(AccessError::Address)?;
+            Ok(acc | u64::from(one) << bit)
         })
     }
 }

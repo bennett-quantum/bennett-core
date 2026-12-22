@@ -384,6 +384,48 @@ out:
     store i8 7, %o
     ret";
 
+/// Inputs 0 and 1 leave before the loop and read outside memory; the address is the same constant on every input
+/// that goes on, so a trace of those alone would not see the fault.
+const EARLY_EXIT_VARYING: &str = "    %x = load i8 %b
+    %o = add i64 %b, 1
+    %z = icmp ugt i8 %x, 1
+    br %z, loop(%x), early
+early:
+    %far = select i64 %z, 0, 1048576
+    %p = add i64 %b, %far
+    %v = load i8 %p
+    store i8 %v, %o
+    ret
+loop(i8 %n):
+    %done = icmp ult i8 %n, 2
+    br %done, out, body
+body:
+    %n1 = sub i8 %n, 1
+    br loop(%n1)
+out:
+    store i8 7, %o
+    ret";
+
+/// The countdown with a load whose address is a constant only because no pass gives `n` more than three bits.
+const NARROW_ADDRESS: &str = "    %x = load i8 %b
+    %t = add i64 %b, 2
+    br loop(%x, i8 0)
+loop(i8 %n, i8 %s):
+    %done = icmp eq i8 %n, 0
+    br %done, out, body
+body:
+    %n1 = sub i8 %n, 1
+    %high = lshr i8 %n1, 3
+    %index = zext i8 %high to i64
+    %p = add i64 %t, %index
+    %v = load i8 %p
+    %s1 = add i8 %s, %v
+    br loop(%n1, %s1)
+out:
+    %o = add i64 %b, 1
+    store i8 %s, %o
+    ret";
+
 /// The same early exit without the read outside memory, and a loop that keeps its sum in the block.
 const EARLY_EXIT: &str = "    %x = load i8 %b
     %o = add i64 %b, 1
@@ -491,7 +533,7 @@ out:
     ret";
 
 /// Loops over a block's bytes, and whether saved decisions take them when every input can finish.
-fn memory_loops() -> [(&'static str, Case<'static>, bool); 12] {
+fn memory_loops() -> [(&'static str, Case<'static>, bool); 14] {
     // Three input qubits and an output byte, two of the destination qubits in superposition.
     let sum = Case {
         registers: &[3, 8],
@@ -537,6 +579,8 @@ fn memory_loops() -> [(&'static str, Case<'static>, bool); 12] {
         ("divide", Case { body: DIVIDE, ..sum }, false),
         ("early exit", Case { body: EARLY_EXIT, ..sum }, true),
         ("early exit outside", Case { body: EARLY_EXIT_OUTSIDE, ..sum }, false),
+        ("early exit varying", Case { body: EARLY_EXIT_VARYING, ..sum }, false),
+        ("narrow address", Case { body: NARROW_ADDRESS, ..sum }, true),
         ("loop after a call", Case { body: LOOP_AFTER_CALL, helpers: TWICE, ..sum }, true),
         ("loop in a call", Case { body: LOOP_IN_CALL, helpers: TRIANGLE, ..sum }, true),
     ]
@@ -573,6 +617,20 @@ fn loops_over_the_private_block_agree_at_every_budget() {
     }
 }
 
+/// Whatever the budget cuts off, the address stays a constant: the trace of the steps left after the last affordable
+/// return keeps the results as narrow as the inputs still running need.
+#[test]
+fn an_address_constant_only_in_narrow_results_is_saved_at_every_budget() {
+    let (_, mut case, _) = memory_loops().into_iter().find(|(name, ..)| *name == "narrow address").expect("a case");
+    let longest = agree(&case, ApplyMode::Automatic, "narrow address").expect("a step count");
+    // Three steps lead to the loop, and its test takes two.
+    for budget in 5..=longest {
+        case.budget = budget;
+        let construction = emitted(&case.module(), ApplyMode::Automatic).2[0].1.construction;
+        assert!(matches!(construction, Construction::SavedDecisions { .. }), "budget {budget}: {construction}");
+    }
+}
+
 /// A loop with a pass count proved from the program keeps its control gates, in a copied call too.
 #[test]
 fn a_proved_pass_count_in_a_copied_call_keeps_control_gates() {
@@ -601,9 +659,9 @@ out:
     assert!(matches!(construction, Construction::Controlled { .. }), "{construction}");
 }
 
-/// The report counts what the exits' own stores cost. Each of the four exits stores `x ^ 1` for a two-qubit `x`:
-/// the inverted bit is copied to a fresh wire by X, CNOT, X, each again in the inverse, and the byte then holds two
-/// qubit values beside the two of the in field.
+/// The report counts what the exits' own stores cost. The four exits store `x ^ 1` for a two-qubit `x`, each for one
+/// `x`: for `x = 1` that is 0 and takes nothing. The others copy the inverted bit to a fresh wire by X, CNOT, X, each
+/// again in the inverse, and the byte then holds two qubit values beside the two of the in field.
 #[test]
 fn the_memory_report_includes_the_exits_of_a_saved_loop() {
     let body = "    %x = load i8 %b
@@ -636,8 +694,8 @@ out:
         reports.push((circuit.construction, circuit.memory));
     }));
     let expected = MemoryCounts {
-        retained_scratch_qubits: 4,
-        gates: 4 * 3 * 2,
+        retained_scratch_qubits: 3,
+        gates: 3 * 3 * 2,
         peak_nonconstant_bits: 4,
         ..MemoryCounts::default()
     };

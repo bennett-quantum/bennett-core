@@ -209,10 +209,6 @@ impl<'a> Program<'a> {
         })
     }
 
-    pub(super) fn root(&self) -> &Frame<'a> {
-        &self.copies[0].frame
-    }
-
     pub(super) fn has_calls(&self) -> bool {
         !self.copies[0].sites.is_empty()
     }
@@ -282,7 +278,7 @@ impl<'a> Program<'a> {
     }
 
     pub(super) fn step(&self, circuit: &mut Circuit, slots: &[Word], point: Point) -> Result<Step<'a>, ApplyError> {
-        self.step_narrow(circuit, slots, point, &[])
+        self.step_narrow(circuit, slots, point, None)
     }
 
     pub(super) fn step_in(
@@ -351,11 +347,11 @@ impl<'a> Program<'a> {
         slots: &[Word],
         point: Point,
         memory: &mut Memory<'_>,
-        widths: &[Option<usize>],
+        width: Option<usize>,
     ) -> Result<Step<'a>, ApplyError> {
         let Some(Inst::Load { address, .. } | Inst::Store { address, .. }) = self.block(point).insts.get(point.index)
         else {
-            return self.step_narrow(circuit, slots, point, widths);
+            return self.step_narrow(circuit, slots, point, width);
         };
         let copy = &self.copies[point.copy];
         if definite(&copy.frame.operand(&slots[copy.slots.clone()], address)).is_some() {
@@ -373,9 +369,9 @@ impl<'a> Program<'a> {
         circuit: &mut Circuit,
         slots: &[Word],
         point: Point,
-        widths: &[Option<usize>],
+        width: Option<usize>,
     ) -> Result<Step<'a>, ApplyError> {
-        self.step_with(circuit, slots, point, widths, std::convert::identity)
+        self.step_with(circuit, slots, point, width, std::convert::identity)
     }
 
     pub(super) fn step_with(
@@ -383,7 +379,7 @@ impl<'a> Program<'a> {
         circuit: &mut Circuit,
         slots: &[Word],
         point: Point,
-        widths: &[Option<usize>],
+        width: Option<usize>,
         resolve: impl Fn(Word) -> Word,
     ) -> Result<Step<'a>, ApplyError> {
         let copy = &self.copies[point.copy];
@@ -420,8 +416,7 @@ impl<'a> Program<'a> {
             return Ok(Step::Transfer(resume, writes));
         }
 
-        let widths = if widths.is_empty() { widths } else { &widths[copy.slots.clone()] };
-        let step = copy.frame.step(circuit, read, point, widths)?;
+        let step = copy.frame.step(circuit, read, point, width)?;
         Ok(match step {
             Step::Write(next, dst, word) => Step::Write(next, copy.slot(dst), word),
             Step::CheckedTransfer(next, writes, succeeded, faults) => Step::CheckedTransfer(

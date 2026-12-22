@@ -181,10 +181,9 @@ impl<'a> Frame<'a> {
         circuit: &mut Circuit,
         read: impl Fn(&Operand) -> Word,
         point: Point,
-        widths: &[Option<usize>],
+        width: Option<usize>,
     ) -> Result<Step<'a>, ApplyError> {
         let block = self.module.function(self.callee).block(point.block);
-        let result_width = |dst: Slot, declared| widths.get(dst.index()).copied().flatten().unwrap_or(declared);
         if let Some(inst) = block.insts.get(point.index) {
             let (dst, result) = match inst {
                 Inst::Binary {
@@ -210,14 +209,15 @@ impl<'a> Frame<'a> {
                     let mut left = read(lhs);
                     let mut right = read(rhs);
                     let declared = left.len();
+                    let width = width.unwrap_or(declared);
                     // Low bits of these operations never depend on higher input bits.
                     if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::And | BinOp::Or | BinOp::Xor) {
-                        let width = result_width(*dst, declared);
                         left.truncate(width);
                         right.truncate(width);
                     }
                     let mut result =
                         arithmetic::binary(circuit, *op, &left, &right).expect("checked operands before lowering");
+                    result.truncate(width);
                     result.resize(declared, ZERO);
                     (*dst, result)
                 }
@@ -233,7 +233,7 @@ impl<'a> Frame<'a> {
                     let mut result: Word = left
                         .into_iter()
                         .zip(read(if_false))
-                        .take(result_width(*dst, declared))
+                        .take(width.unwrap_or(declared))
                         .map(|(a, b)| circuit.select(condition, a, b))
                         .collect();
                     result.resize(declared, ZERO);

@@ -9,6 +9,7 @@ use super::ApplyError;
 
 pub(super) use super::identity::Bit;
 use super::identity::{Generation, Identity};
+use super::truth::Tables;
 
 pub(super) const ZERO: Bit = Bit::Constant(false);
 pub(super) const ONE: Bit = Bit::Constant(true);
@@ -38,6 +39,10 @@ pub(super) struct Circuit {
     enabled: Bit,
     control_scratch: Option<Wire>,
     generation: Generation,
+    // The wires' values for every assignment of the inputs, from `evaluate` on.
+    tables: Option<Tables>,
+    // A trial evaluates its gates and records none.
+    trial: bool,
 }
 
 pub(super) struct Checkpoint {
@@ -57,6 +62,8 @@ impl Circuit {
             enabled: ONE,
             control_scratch: None,
             generation: Generation::next(),
+            tables: None,
+            trial: false,
         }
     }
 
@@ -74,7 +81,53 @@ impl Circuit {
     }
 
     fn flip(&mut self, target: Wire, controls: Vec<Wire>) {
-        self.gates.push(GateOp { kind: X, target, controls });
+        // A failed allocation gives a placeholder wire, which has no table.
+        if self.fits()
+            && let Some(tables) = &mut self.tables
+        {
+            tables.flip(target, &controls);
+        }
+        if !self.trial {
+            self.gates.push(GateOp { kind: X, target, controls });
+        }
+    }
+
+    /// Evaluates the gates so far, and from now on each new one, for every assignment of `inputs`. Does
+    /// nothing if there are too many of them.
+    pub(super) fn evaluate(&mut self, inputs: impl IntoIterator<Item = Wire>) {
+        self.tables = Tables::new(inputs);
+        if let Some(tables) = &mut self.tables {
+            for gate in &self.gates {
+                tables.flip(gate.target, &gate.controls);
+            }
+        }
+    }
+
+    pub(super) fn stop_evaluating(&mut self) {
+        if let Some(tables) = self.tables.take() {
+            debug_assert!(!self.fits() || tables.are_after(&self.gates));
+        }
+    }
+
+    /// `bit`, or its value if that is known to be the same for every input with `running` set.
+    pub(super) fn known(&self, bit: Bit, running: Bit) -> Bit {
+        let value = self.tables.as_ref().and_then(|tables| tables.known(bit, tables.bit(running)));
+        value.map_or(bit, Bit::Constant)
+    }
+
+    /// The bits that hold the word `emit` gives for every input with `running` set, if the gates are being
+    /// evaluated. Nothing is emitted.
+    pub(super) fn width(&mut self, running: Bit, emit: impl FnOnce(&mut Self) -> Word) -> Option<usize> {
+        self.tables.as_ref()?;
+        let checkpoint = self.checkpoint();
+        self.trial = true;
+        let word = emit(self);
+        self.trial = false;
+        let width = self.fits().then(|| {
+            word.iter().rposition(|&bit| !self.known(bit, running).is_zero()).map_or(0, |highest| highest + 1)
+        });
+        self.rewind(checkpoint);
+        width
     }
 
     pub(super) fn checkpoint(&self) -> Checkpoint {
@@ -92,6 +145,8 @@ impl Circuit {
             enabled: self.enabled,
             control_scratch: checkpoint.control_scratch,
             generation: Generation::next(),
+            tables: None,
+            trial: false,
         }
     }
 
@@ -106,6 +161,7 @@ impl Circuit {
         self.next = checkpoint.next;
         self.peak = checkpoint.peak;
         self.gates.truncate(checkpoint.gates);
+        self.release();
         self.control_scratch = checkpoint.control_scratch;
         self.generation = Generation::next();
     }
@@ -308,9 +364,17 @@ impl Circuit {
             self.gates.push(self.gates[index].clone());
         }
         self.next = Some(temporary);
+        self.release();
         self.control_scratch = control_scratch;
         self.generation = result_generation;
         result
+    }
+
+    // The free wires hold 0 again.
+    fn release(&mut self) {
+        if let (Some(tables), Some(next)) = (&mut self.tables, self.next) {
+            tables.release(next);
+        }
     }
 
     pub(super) fn fits(&self) -> bool {

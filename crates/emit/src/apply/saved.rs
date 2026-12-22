@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use bennett_ir::{BinOp, Fault, Inst, Operand, Target, Terminator};
 
-use super::bits::{Bit, Circuit, ONE, Word};
+use super::bits::{Bit, Circuit, ONE, Word, ZERO};
 use super::calls::Program;
 use super::memory::Memory;
 use super::symbolic::{Point, Step};
@@ -54,22 +54,24 @@ impl<'a> Loop<'a> {
         memory: &mut Memory<'_>,
         slots: &mut [Word],
         mut remaining: u64,
-        widths: &[Option<usize>],
     ) -> Result<(Copies, u64), ApplyError> {
         let mut active = ONE;
         let mut copies = Copies::default();
         let mut decisions = 0;
 
         if let Some(entry) = &self.entry {
-            let exit = entry.exit(program, slots);
+            let exit = circuit.known(entry.exit(program, slots), ONE);
             active = exit.not();
             let after_entry =
                 remaining.checked_sub(entry.continuing.charge).filter(|&left| left >= self.body.exiting.charge);
-            if remaining < entry.exiting.charge || after_entry.is_none() {
-                self.exhausts(entry, circuit, (program, memory), slots, remaining, widths)?;
-            }
+            let stuck = match after_entry {
+                _ if remaining < entry.exiting.charge => ONE,
+                None => active,
+                Some(_) => ZERO,
+            };
+            self.exhausts(entry, circuit, (program, memory), slots, stuck, remaining)?;
             if remaining >= entry.exiting.charge {
-                entry.record(circuit, (program, memory), slots, exit, widths, &mut copies)?;
+                entry.record(circuit, (program, memory), slots, exit, &mut copies)?;
             } else {
                 copies.faulted.push((exit, Fault::Budget));
             }
@@ -77,14 +79,14 @@ impl<'a> Loop<'a> {
                 copies.faulted.push((active, Fault::Budget));
                 return Ok((copies, decisions));
             };
-            entry.continuing.follow(circuit, (program, memory), slots, entry.point, widths, u64::MAX)?;
+            entry.continuing.follow(circuit, (program, memory), slots, entry.point, active, u64::MAX)?;
             remaining = after_entry;
         }
 
         while remaining >= self.body.exiting.charge && !active.is_zero() {
-            let exit = self.body.exit(program, slots);
+            let exit = circuit.known(self.body.exit(program, slots), active);
             let returning = circuit.and(active, exit);
-            self.body.record(circuit, (program, memory), slots, returning, widths, &mut copies)?;
+            self.body.record(circuit, (program, memory), slots, returning, &mut copies)?;
             active = circuit.and(active, exit.not());
             decisions += 1;
             let Some(after_continue) = remaining.checked_sub(self.body.continuing.charge) else {
@@ -95,38 +97,36 @@ impl<'a> Loop<'a> {
             }
             // Unselected inputs can run this total computation speculatively.
             // Only enabled inputs can contribute to a return or fault.
-            self.body.continuing.follow(circuit, (program, memory), slots, self.body.point, widths, u64::MAX)?;
+            self.body.continuing.follow(circuit, (program, memory), slots, self.body.point, active, u64::MAX)?;
             remaining = after_continue;
         }
         // No more returns fit, so active inputs can only exhaust the budget.
-        if !active.is_zero() {
-            self.exhausts(&self.body, circuit, (program, memory), slots, remaining, widths)?;
-        }
+        self.exhausts(&self.body, circuit, (program, memory), slots, active, remaining)?;
         copies.faulted.push((active, Fault::Budget));
         Ok((copies, decisions))
     }
 
-    /// Proves that an input at `test` which cannot return within `remaining` steps stops at the budget and not
-    /// at an access: every access within those steps, whichever way each test goes, is at a constant address
-    /// that cannot fault. The gates of the trace are dropped.
+    /// Proves that the inputs with `stuck` set, which are at `test` and cannot return within `remaining` steps,
+    /// stop at the budget and not at an access: every access within those steps, whichever way each test goes,
+    /// is at a constant address that cannot fault. The gates of the trace are dropped.
     fn exhausts<'t>(
         &'t self,
         mut test: &'t Test<'a>,
         circuit: &mut Circuit,
         (program, memory): (&Program<'a>, &Memory<'_>),
         slots: &[Word],
+        stuck: Bit,
         mut remaining: u64,
-        widths: &[Option<usize>],
     ) -> Result<(), ApplyError> {
-        if !program.has_memory() {
+        if stuck.is_zero() || !program.has_memory() {
             return Ok(());
         }
         let checkpoint = circuit.checkpoint();
         let (mut slots, mut memory) = (slots.to_vec(), memory.fork_for_exit());
         while remaining > 0 {
             let mut exit = (slots.clone(), memory.fork_for_exit());
-            test.exiting.follow(circuit, (program, &mut exit.1), &mut exit.0, test.point, widths, remaining)?;
-            test.continuing.follow(circuit, (program, &mut memory), &mut slots, test.point, widths, remaining)?;
+            test.exiting.follow(circuit, (program, &mut exit.1), &mut exit.0, test.point, stuck, remaining)?;
+            test.continuing.follow(circuit, (program, &mut memory), &mut slots, test.point, stuck, remaining)?;
             remaining = remaining.saturating_sub(test.continuing.charge);
             test = &self.body;
         }
@@ -166,14 +166,13 @@ impl<'a> Test<'a> {
         (program, memory): (&Program<'a>, &mut Memory<'_>),
         slots: &[Word],
         returning: Bit,
-        widths: &[Option<usize>],
         copies: &mut Copies,
     ) -> Result<(), ApplyError> {
         if !returning.is_zero() {
             let mut exit = memory.fork_for_exit();
             let word = self
                 .exiting
-                .follow(circuit, (program, &mut exit), &mut slots.to_vec(), self.point, widths, u64::MAX)?
+                .follow(circuit, (program, &mut exit), &mut slots.to_vec(), self.point, returning, u64::MAX)?
                 .expect("proved an exit to the applied return");
             copies.returned.push((returning, program.returned(word, &exit)));
             memory.count_exit(&exit);
@@ -219,19 +218,27 @@ impl<'a> Path<'a> {
         Some(Self { start, charge, next_test })
     }
 
-    // Takes at most `steps` steps of the path, the conditional jump included.
+    // Takes at most `steps` steps of the path, the conditional jump included. A result is as wide as the inputs
+    // with `running` set need: the others have returned and never use it.
     fn follow(
         &self,
         circuit: &mut Circuit,
         (program, memory): (&Program<'a>, &mut Memory<'_>),
         slots: &mut [Word],
         test: Point,
-        widths: &[Option<usize>],
+        running: Bit,
         steps: u64,
     ) -> Result<Option<Word>, ApplyError> {
         let mut point = program.jump(slots, test, self.start);
         for _ in 1..steps.min(self.charge) {
-            point = match program.step_for_all(circuit, slots, point, memory, widths)? {
+            let mut width = None;
+            if let Some(Inst::Binary { .. } | Inst::Select { .. }) = program.block(point).insts.get(point.index) {
+                width = circuit.width(running, |circuit| match program.step_narrow(circuit, slots, point, None) {
+                    Ok(Step::Write(_, _, word)) => word,
+                    _ => unreachable!("proved a total operation"),
+                });
+            }
+            point = match program.step_for_all(circuit, slots, point, memory, width)? {
                 Step::Write(next, dst, word) => {
                     slots[dst.index()] = word;
                     next
@@ -291,5 +298,70 @@ fn total(inst: &Inst) -> bool {
         | Inst::ApplyBlock { .. }
         | Inst::Measure { .. }
         | Inst::Apply { .. } => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bennett_exec::{Executor, Options, Outcome};
+    use bennett_ir::load;
+
+    use super::super::{ApplyInput, Construction, compile_apply};
+
+    /// Every input but 255 returns 0 in the first pass; 255 returns 128 in the second.
+    #[test]
+    fn one_late_input_keeps_the_high_bit_of_its_result() {
+        let module = load(
+            r#"
+memory 1024
+func @main() -> i8 {
+entry:
+    %x = qalloc 8
+    %out = qalloc 8
+    %fault = qalloc 5
+    x %x[0]
+    x %x[1]
+    x %x[2]
+    x %x[3]
+    x %x[4]
+    x %x[5]
+    x %x[6]
+    x %x[7]
+    apply @f(%x) -> %out, %fault budget 9
+    %value = measure %out
+    ret %value
+}
+func @f(i8 %x) -> i8 {
+entry:
+    %value = call @leaf(%x)
+    ret %value
+}
+func @leaf(i8 %x) -> i8 {
+entry:
+    %rare = icmp eq i8 %x, 255
+    br test(%rare)
+test(i1 %again):
+    br %again, wait, finish
+wait:
+    br test(i1 0)
+finish:
+    %answer = select i8 %rare, 128, 0
+    ret %answer
+}
+"#,
+        )
+        .expect("valid program");
+        let main = module.function_named("main").expect("entry");
+        let mut direct = Executor::new(&module, main, &[], Options::default()).expect("direct run");
+        let expected = direct.run();
+        assert_eq!(expected, Outcome::Returned(Some(128)));
+
+        let mut emitted = Executor::new(&module, main, &[], Options::default()).expect("gate run");
+        let mut compile = |input: ApplyInput<'_>| {
+            let compiled = compile_apply(input)?;
+            assert!(matches!(compiled.construction, Construction::SavedDecisions { .. }));
+            Ok(compiled.block)
+        };
+        assert_eq!(emitted.run_emitted(&mut compile), expected);
     }
 }

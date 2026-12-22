@@ -458,13 +458,21 @@ gates emitted for the loop are dropped and the step machine takes it. A program 
 the `apply` goes to the step machine directly. With memory and copied calls, control gates are tried first where
 they are tried at all, so that no program that had them gets a dearer circuit.
 
-For saved decisions, the compiler can enumerate all definite values of at most eight distinct
-input qubits (arguments, or the *in* fields of a block) and trace the instructions under the whole
-function's budget. This gives an upper bound on the unsigned value written to each result slot. For low-bit arithmetic and
-selections the compiler omits gates for bits proved zero, while keeping the declared word width
-for later instructions. When every input stops, the schedule ends at the last reached return or
-fault attempt. The analysis has a work limit. Above eight argument qubits, or if the trace would
-exceed that limit, the compiler uses the original widths and the full remaining budget.
+**Widths.** With at most eight distinct input qubits (arguments, or the *in* fields of a block) the compiler evaluates a saved loop on every
+input while it emits it. It keeps a truth table for each wire: the wire's value for each assignment of the inputs. Each
+arithmetic operation and selection is first tried at its declared width, evaluating its gates and recording none. The
+result's bits that are 0 for every input still running are then known, and the operation is emitted at the width that is
+left, keeping the declared word width for later instructions. An input that has returned may find a wrong value there; nothing it
+gave uses it. A loop test with one outcome for every running input needs no saved decision, and the loop ends when
+no input is running.
+
+There is no limit on steps. The work is counted in bits written, a gate at its record (`GateOp`, 48 bytes, and 8 for
+each control). A table is written once for each gate tried and once for each gate emitted, and neither kind is more than the
+gates of the loop at its declared widths, which the circuit without the analysis would hold twice, forward and inverse. So
+the analysis writes no more than the emission it replaces if a table is no longer than a record: at most 384
+assignments, which is eight qubits. With more input qubits the loop is emitted at its declared widths. The steps
+traced after the last affordable return hold no gates of the circuit and are outside this count.
+[The derivation](../records/2026-12-22-width-floor.md) and [what was measured](../records/2026-12-22-widths.md) are recorded.
 
 A pass count proved from the program may be used at any nesting depth. For example, a
 logical right shift of a `w`-bit loop variable by one on each pass makes it zero after at most
@@ -484,8 +492,8 @@ Depth counts layers of gates on disjoint qubits.
 | Construction | One-qubit gates | Two-qubit gates | Toffolis | Peak qubits | Depth |
 |---|---:|---:|---:|---:|---:|
 | Step machine (1,145 ticks after 3 definite steps) | 8,410 | 53,269 | 65,688 | 26,888 | 44,745 |
-| Saved decisions (128 decisions after 3 definite steps) | 7,136 | 28,513 | 19,258 | 14,330 | 3,729 |
-| C Collatz, saved decisions (127 loop decisions at `B = 1,150`) | 14,152 | 36,875 | 20,252 | 15,327 | 7,001 |
+| Saved decisions (128 decisions after 3 definite steps) | 5,748 | 24,222 | 16,146 | 12,178 | 3,781 |
+| C Collatz, saved decisions (127 loop decisions at `B = 1,151`) | 11,332 | 29,889 | 16,106 | 12,335 | 6,582 |
 
 Run `cargo test -p bennett-emit --test apply collatz_eight_bit_budget_sweep_and_counts -- --ignored --exact --nocapture`
 to repeat the sweep and counts.
@@ -498,14 +506,8 @@ the tripled value plus one before selecting the odd or even result, so that inte
 needs at most 16 bits. The emitted circuit uses saved decisions and keeps one budget across
 the wrapper and helper.
 
-The C row was measured on the marker interface's form of the program (`emitted_collatz.rs`, against the executor
-on all 256 inputs at 250 distinct budgets, including immediately before, at, and after every return cutoff; a
-budget one full pass beyond the last return produced the same gate list). That form and its test were removed with
-the marker interface on 2026-12-01; the handle form below is the one that runs now.
-
-The same function in the handle interface (`front/tests/handles/collatz.c`: `bq_apply` of a private block whose
-in field is the 8-bit value and whose out field is the step count) gets saved decisions too, with the C row's
-counts at both levels: the longest return takes 1,153 steps at `-O0` and 1,151 at `-O2`, and a budget one pass
+The C row is the function in the handle interface (`front/tests/handles/collatz.c`: `bq_apply` of a private block whose
+in field is the 8-bit value and whose out field is the step count), with the same counts at both levels: the longest return takes 1,153 steps at `-O0` and 1,151 at `-O2`, and a budget one pass
 beyond it gives the same gate list. The block costs nothing: its one load comes before the loop, and each exit
 stores a count that is constant in its pass. Before 2026-12-22 it got the step machine, at 150,974 and 145,304
 Toffolis and peaks of 62,193 and 60,879 qubits. The circuits agree with the device's direct evaluation of the

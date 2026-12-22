@@ -43,7 +43,7 @@ const TOLERANCE: f64 = 1e-12;
 /// Per level: the longest return in steps, and the circuit's one-qubit, two-qubit and Toffoli gates, peak qubits
 /// (with the 21 interface qubits) and depth at that budget (measured).
 const LONGEST: [(&str, u64, [u128; 5]); 2] =
-    [("O0", 1_153, [14_152, 36_875, 20_252, 15_327, 7_001]), ("O2", 1_151, [14_152, 36_875, 20_252, 15_327, 7_001])];
+    [("O0", 1_153, [11_332, 29_889, 16_106, 12_335, 6_582]), ("O2", 1_151, [11_332, 29_889, 16_106, 12_335, 6_582])];
 
 /// Compiles `collatz.c` through `bennett-cc` and `bennett-front` at one level.
 fn compile(level: &str, flags: &[&str]) -> ValidModule {

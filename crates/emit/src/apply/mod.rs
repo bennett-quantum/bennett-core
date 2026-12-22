@@ -20,7 +20,6 @@ mod modular_values;
 mod modular_work;
 mod products;
 mod ranges;
-mod reach;
 mod returns;
 mod saved;
 mod selectors;
@@ -28,6 +27,7 @@ mod shifts;
 mod stack;
 mod switches;
 mod symbolic;
+mod truth;
 mod wires;
 
 use std::fmt;
@@ -197,14 +197,6 @@ pub fn compile_apply(input: ApplyInput<'_>) -> Result<CompiledApply, ApplyError>
 
 /// Compile an applied function with the requested choice of control constructions.
 pub fn compile_apply_with(input: ApplyInput<'_>, mode: ApplyMode) -> Result<CompiledApply, ApplyError> {
-    compile_with_analysis_limit(input, mode, reach::MAX_ATTEMPTS)
-}
-
-fn compile_with_analysis_limit(
-    input: ApplyInput<'_>,
-    mode: ApplyMode,
-    analysis_limit: usize,
-) -> Result<CompiledApply, ApplyError> {
     check_interface(&input)?;
     let wires = Layout::new(&input);
     let args = wires.arguments(input.args);
@@ -215,7 +207,7 @@ fn compile_with_analysis_limit(
         scratch_start: wires.scratch_start(),
         ..input
     };
-    compile_local(input, &wires, mode, analysis_limit, None, &EntryBytes::default())
+    compile_local(input, &wires, mode, None, &EntryBytes::default())
 }
 
 /// Compile an `apply` to a block (`docs/HANDLES.md`, section 6), trying the same constructions as
@@ -269,7 +261,7 @@ pub fn compile_block_apply_with(input: BlockApplyInput<'_>, mode: ApplyMode) -> 
         memory: Some(input.memory),
         scratch_start: wires.scratch_start(),
     };
-    compile_local(local, &wires, mode, reach::MAX_ATTEMPTS, Some(parts), &entry)
+    compile_local(local, &wires, mode, Some(parts), &entry)
 }
 
 /// Compile an applied call whose wires are already local to `wires`; `entry` is what the applied function's
@@ -278,7 +270,6 @@ fn compile_local(
     input: ApplyInput<'_>,
     wires: &Layout,
     mode: ApplyMode,
-    analysis_limit: usize,
     block: Option<BlockParts>,
     entry: &EntryBytes<'_>,
 ) -> Result<CompiledApply, ApplyError> {
@@ -299,7 +290,6 @@ fn compile_local(
         program.extract_at_return(extraction);
         block_inputs = inputs;
     }
-    let entry_memory = memory.fork_for_exit();
     let values_checkpoint = circuit.checkpoint();
     let values_entry = if try_modular && input.entry_fault.is_none() && input.budget > 2 {
         modular_values::Entry::capture(&input, &program, &slots, &memory, &block_inputs, &mut modular_work)
@@ -469,20 +459,20 @@ fn compile_local(
                                     reason
                                 };
                                 if let Some(plan) = saved {
-                                    let bounds =
-                                        reach::analyze(&program, &input, &entry_memory, slots.len(), analysis_limit)
-                                            .unwrap_or_default();
-                                    let remaining = bounds.last_attempt.map_or(remaining, |last| last - spent);
                                     let checkpoint = circuit.checkpoint();
                                     let mut loop_memory = memory.clone();
-                                    match plan.run(
+                                    circuit.evaluate(
+                                        memory::register_wires(input.args).chain(block_inputs.iter().copied()),
+                                    );
+                                    let run = plan.run(
                                         &mut circuit,
                                         &program,
                                         &mut loop_memory,
                                         &mut slots.clone(),
                                         remaining,
-                                        &bounds.widths,
-                                    ) {
+                                    );
+                                    circuit.stop_evaluating();
+                                    match run {
                                         Ok((copies, decisions)) => {
                                             memory = loop_memory;
                                             break Ok((
