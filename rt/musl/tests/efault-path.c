@@ -17,6 +17,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 
 static char *partial_edge(int argc, char **argv)
@@ -64,6 +65,21 @@ static void every_call(const char *c, const char *p)
     errno = 0; r = syscall(SYS_rename, p, "efault_path.file"); report(c, "rename-old", r, errno);
     errno = 0; r = syscall(SYS_rename, "efault_path.file", p); report(c, "rename-new", r, errno);
     errno = 0; r = access("efault_path.file", F_OK); report(c, "file-still-there", r, errno);
+}
+
+/* The error of a rename that names a non-directory with a trailing slash on either side and whose new name is an
+ * ancestor of the old one. Since Linux 6.19 the ancestor is refused first (ENOTEMPTY, __start_renaming); before,
+ * do_renameat2 refused the slash first (ENOTDIR). The device follows the newer order on every host, so natively an
+ * older kernel's ENOTDIR is reported as ENOTEMPTY. The device's own answer is never changed. */
+static int ancestor_before_slash(int err)
+{
+#ifdef NATIVE
+    struct utsname host;
+    int major, minor;
+    if (uname(&host) || sscanf(host.release, "%d.%d", &major, &minor) != 2) _exit(97);
+    if (err == ENOTDIR && (major < 6 || (major == 6 && minor < 19))) return ENOTEMPTY;
+#endif
+    return err;
 }
 
 /* The names rename-ancestor makes, deepest first (ra.dir/sub as it stands, or moved into ra.dir/subx by a run that
@@ -224,8 +240,8 @@ int main(int argc, char **argv)
         int f = open("ra.dir/file", O_CREAT | O_RDWR, 0644), g = open("ra.dir/sub/file", O_CREAT | O_RDWR, 0644);
         if (f < 0 || g < 0 || close(f) || close(g)) return 95;
         errno = 0; r = syscall(SYS_rename, "ra.dir/file", "ra.dir"); report(c, "file-to-parent", r, errno);
-        errno = 0; r = syscall(SYS_rename, "ra.dir/file/", "ra.dir"); report(c, "file-slash-to-parent", r, errno);
-        errno = 0; r = syscall(SYS_rename, "ra.dir/file", "ra.dir/"); report(c, "file-to-parent-slash", r, errno);
+        errno = 0; r = syscall(SYS_rename, "ra.dir/file/", "ra.dir"); report(c, "file-slash-to-parent", r, ancestor_before_slash(errno));
+        errno = 0; r = syscall(SYS_rename, "ra.dir/file", "ra.dir/"); report(c, "file-to-parent-slash", r, ancestor_before_slash(errno));
         errno = 0; r = syscall(SYS_rename, "ra.dir/sub/file", "ra.dir"); report(c, "file-to-grandparent", r, errno);
         errno = 0; r = syscall(SYS_rename, "ra.dir/sub/file", "ra.dir/sub"); report(c, "file-in-sub-to-sub", r, errno);
         errno = 0; r = syscall(SYS_rename, "ra.dir/sub/file", "ra.dir/sub/../sub"); report(c, "file-to-parent-dotdot", r, errno);
