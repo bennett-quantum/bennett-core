@@ -29,8 +29,10 @@ On `3399d320`, `cargo test` had 915 passed, 0 failed and 17 ignored. `front/test
 In the order the maintainer confirmed on 2026-12-22; its first step, Collatz, [is done](docs/records/2026-12-22-collatz.md), and its [width analysis](docs/records/2026-12-22-widths.md) has a derived limit.
 See [the stop](docs/records/2026-11-29-stop.md) and [the branches settled](docs/records/2026-11-30-settled-branches.md) for archived branch findings.
 
-1. **SQLite in gates, step 1:** the audit's fixes with a proof-credit rule that keeps every call `main` compiles;
-   then the scaling rows (16, 64, 512) on the reviewed step, and the [emitter note's later steps](docs/design/emitter.md#block-apply).
+1. **SQLite in gates.** The copy limit is gone and the query of Grover over 16 rows [compiles to
+   gates](docs/records/2026-12-22-sqlite-in-gates.md): 7,394,094 Toffolis per oracle call. Next: check that circuit on all
+   its inputs against direct evaluation, then the rows for 64 and 512 with a derived lower bound; then the
+   [emitter note's later steps](docs/design/emitter.md#block-apply).
 2. **The introductory documents,** written as a manual and not as a reference: a new `README.md`; `docs/MODEL.md`,
    the model from zero in two pages and the one place it is stated; `docs/ARCHITECTURE.md`, the path of a program
    from C to gates; `docs/GLOSSARY.md`; and the thirteen [disagreeing passages](docs/records/2026-12-01-contradictions.md)

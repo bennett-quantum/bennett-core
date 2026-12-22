@@ -19,10 +19,9 @@ layer's debts and refusals went with it.
   few or no callers (`is_fault_register`, `is_front_register`, `branches`).
 
 **Emitter.**
-- † Refused inside emitted `apply`: recursion and more than 16,384 copied slots and program points, `retaddr`,
-  `setjmp`/`longjmp`, a varying address with no proved bound, an impossible recursive target from joined address
-  bits. An address proof replays at most 2^20 gates; the modular value proof enumerates at
-  most eight exponent qubits; the call planner knows the block's bytes only in the entry block. These limits are
+- † Refused inside emitted `apply`: recursion that some input reaches, `retaddr`, `setjmp`/`longjmp`, a varying
+  address with no proved bound. An address proof replays at most eight argument qubits; the modular value proof
+  enumerates at most eight exponent qubits. These limits are
   bare and the rule forbids them ([the maintainer's decision](DECISIONS.md)); the replacements written for them were archived
   ([Next steps](../HANDOFF.md#next-steps), 1 and 7).
 - Saved decisions take one loop whose body has no choice in it and whose addresses are constants in each pass. Any other
@@ -140,13 +139,20 @@ The handle interface's front end ([The declaration check](design/front.md#the-de
 
 ### Gate emitter
 
-- **The call planner knows the image's bytes only in the applied function's entry block**, before its first
-  jump, store or call. A function pointer loaded from the image after an unconditional jump, or after a store to
-  another byte, is unknown to the planner, which then plans every function of its type and refuses the `apply`
-  by name if one of them cannot be copied (witness: `a_pointer_loaded_after_a_jump_is_refused_by_name` in
-  `crates/emit/tests/block_apply.rs`, with a recursive function of the pointer's type beside it, "recursive call
-  frames"; the simulator gives 7). Route: memory facts in the constant analysis along control flow, the image's
-  known bytes carried across edges, met at joins and removed by any store or call that may change them.
+- **A small apply with calls can cost more than the plan of every call gave** ([two ways to copy
+  calls](design/emitter.md#two-ways-to-copy-calls)). When copying on reach finishes before the planner, only the calls
+  some input enters are planned. Of 360,000 circuits from 36,000 random programs, 16 (5 programs) have more Toffolis
+  than before, at worst 52 for 24 with 30 scratch qubits for 12, and 1,417 (745 programs) have fewer Toffolis and more
+  scratch. No circuit the emitter's tests compile is dearer. Cause: a call no input enters is taken never to return,
+  so another result is proved equal to argument bits and read from their wires, where its slot still holds literals.
+  Witness: `facts_about_entered_calls_alone_can_cost_toffolis` in `crates/emit/tests/copies_on_reach.rs` (16 Toffolis
+  for 10). Route: choose for each operand bit between the slot and the argument by what the gate that reads it costs.
+  Always keeping a literal was tried and makes other circuits dearer. Proofs over the calls no input enters give the
+  old circuits back, but they can write up to 3,536 times the allowance (18 times at the median).
+- **With nine or more argument qubits, a call that copying on reach refuses is planned without an allowance.** Nothing
+  is replayed there, so the refusal does not show that an input reaches it. A very large call tree can then exhaust
+  the host's memory before it is refused. Not seen in a program. Route: replay more qubits, or let the two ways
+  continue from what the refused one found.
 - **The modular value proof enumerates up to eight independent exponent qubits.** Wider inputs, or
   recurrences that cannot be followed with exact value transfers and fixed-address memory operations,
   use the existing lowering. Route: reuse common facts along edges without enumerating the entire
@@ -154,8 +160,8 @@ The handle interface's front end ([The declaration check](design/front.md#the-de
 
 | Refused inside emitted `apply` | Construction needed |
 |---|---|
-| A reachable direct or indirect call candidate that recurses or raises the copy total above 16,384 slots and program points | Shared call frames and return positions |
-| An indirect call whose joined address bits admit an impossible recursive target, for example addresses 1 and 2 held in a loop parameter | Track sets of possible addresses at joins if a measured program needs the precision |
+| A call that recurses for some input | Shared call frames and return positions |
+| With nine or more argument qubits, a recursive call that the known bits do not rule out | Replay over more qubits |
 | `retaddr` | Pass the suspended callers' return sites in one field of the apply input and derive the applied function's return sites from its copied calls |
 | Varying-address `load` or `store` without a proved bound within a declared memory region | Prove the range or declare its full span |
 | `setjmp`, `longjmp` | Private memory and non-local control transfer |
