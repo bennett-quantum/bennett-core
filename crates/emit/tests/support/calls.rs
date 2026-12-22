@@ -209,7 +209,9 @@ even:
             if budget >= 19 {
                 match mode {
                     ApplyMode::Automatic => assert_eq!(construction, Construction::Controlled { proved_passes: 0 }),
-                    ApplyMode::StepMachine => assert!(matches!(construction, Construction::StepMachine { .. })),
+                    ApplyMode::StepMachine | ApplyMode::OnReach => {
+                        assert!(matches!(construction, Construction::StepMachine { .. }))
+                    }
                 }
             }
         }
@@ -748,7 +750,7 @@ entry:
 }
 
 #[test]
-fn two_literal_loop_addresses_can_require_an_unreachable_recursive_copy() {
+fn two_literal_loop_addresses_do_not_need_an_unreachable_recursive_copy() {
     let module = control_example(
         r#"
 memory 512
@@ -786,29 +788,14 @@ done:
     for (basis, _) in direct.snapshot().quantum.amplitudes {
         assert_eq!(basis, [basis[0], basis[0] & 1, 4 ^ 9, 16]);
     }
-    let recursive = module.function_named("never").expect("recursive function");
-    for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
-        let mut emit = Executor::new(&module, entry, &[budget], options).expect("emitted run");
-        let result = emit.run_emitted(&mut |input: ApplyInput<'_>| Ok(compile_apply_with(input, mode)?.block));
-        assert!(
-            matches!(
-                result,
-                Outcome::Stopped(RunError::Apply(ApplyError::Unsupported {
-                    callee,
-                    operation: "call",
-                    route: "recursive call frames",
-                    ..
-                })) if callee == recursive
-            ),
-            "{mode:?}: {result:?}",
-        );
+    // The planner joins the two addresses and sees the recursive function. No input enters it.
+    for mode in [ApplyMode::Automatic, ApplyMode::StepMachine, ApplyMode::OnReach] {
+        compare_controls(&module, budget, mode, |_| (9, 0));
     }
 }
 
 #[test]
-fn indirect_targets_respect_the_call_copy_work_limit() {
-    // The caller costs one parameter slot, the call, and the return. Each
-    // candidate costs just its return, so this site can copy 16,381 targets.
+fn an_indirect_site_can_have_any_number_of_targets() {
     let mut source = String::from(
         r#"
 memory 512
@@ -819,7 +806,7 @@ entry:
 }
 "#,
     );
-    for target in 0..16_381 {
+    for target in 0..16_384 {
         writeln!(
             source,
             "func @target{target}() {{
@@ -829,38 +816,10 @@ entry:
         )
         .expect("write target");
     }
-    for exceeds_limit in [false, true] {
-        if exceeds_limit {
-            source.push_str(
-                "func @extra() {
-entry:
-    ret
-}
-",
-            );
-        }
-        let module = load(&source).expect("valid indirect call with many targets");
-        let input = apply_input(&module, &[Argument::Register(0..64)], 64, 0);
-        for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
-            let result = compile_apply_with(input.clone(), mode);
-            if exceeds_limit {
-                assert!(
-                    matches!(
-                        result,
-                        Err(ApplyError::Unsupported {
-                            callee,
-                            block: bennett_ir::BlockId(0),
-                            index: 0,
-                            operation: "call_indirect",
-                            route: "a smaller copy expansion (limit: 16384 slots and program points)",
-                        }) if callee == input.callee
-                    ),
-                    "{mode:?}: {result:?}"
-                );
-            } else {
-                assert_eq!(result.expect("copies fit the limit").construction, Construction::Definite);
-            }
-        }
+    let module = load(&source).expect("valid indirect call with many targets");
+    let input = apply_input(&module, &[Argument::Register(0..64)], 64, 0);
+    for mode in [ApplyMode::Automatic, ApplyMode::StepMachine, ApplyMode::OnReach] {
+        assert_eq!(compile_apply_with(input.clone(), mode).expect("compiles").construction, Construction::Definite);
     }
 }
 
@@ -910,42 +869,18 @@ entry:
 
 #[test]
 fn call_refusals_precede_every_gate_of_the_apply() {
-    let mut tree = String::new();
-    let levels = 14;
-    for level in 0..levels {
-        writeln!(tree, "func @level{level}() {{\nentry:").expect("write string");
-        if level + 1 != levels {
-            let next = level + 1;
-            writeln!(tree, "    call @level{next}()\n    call @level{next}()").expect("write string");
-        }
-        tree.push_str("    ret\n}\n");
-    }
-    for (body, extra, operation, route) in [
-        ("%r = call @f(%x)", "", "call", "recursive call frames"),
-        (
-            "%addr = faddr @f\n    %r = call_indirect fn(i1) -> i8 %addr(%x)",
-            "",
-            "call_indirect",
-            "recursive call frames",
-        ),
-        (
-            "%addr = zext i1 %x to i64\n    %r = call_indirect fn(i1) -> i8 %addr(%x)",
-            "",
-            "call_indirect",
-            "recursive call frames",
-        ),
-        (
-            "call @level0()\n    %r = add i8 1, 2",
-            &tree,
-            "call",
-            "a smaller copy expansion (limit: 16384 slots and program points)",
-        ),
+    for (body, operation) in [
+        ("%r = call @f(%x)", "call"),
+        ("%addr = faddr @f\n    %r = call_indirect fn(i1) -> i8 %addr(%x)", "call_indirect"),
+        ("%addr = zext i1 %x to i64\n    %r = call_indirect fn(i1) -> i8 %addr(%x)", "call_indirect"),
     ] {
-        let source = format!("memory 4096\nfunc @f(i1 %x) -> i8 {{\nentry:\n    {body}\n    ret %r\n}}\n{extra}");
+        let source = format!("memory 4096\nfunc @f(i1 %x) -> i8 {{\nentry:\n    {body}\n    ret %r\n}}\n");
         let module = control_example(&source, 1, "");
         let entry = module.function_named("main").expect("main");
         for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
-            for budget in [0, 40] {
+            // With no steps no call is reached, and every input gets the budget's fault code.
+            compare_controls(&module, 0, mode, |_| (0, Fault::Budget.code()));
+            for budget in [2, 40] {
                 let mut device = CountingDevice::default();
                 let mut compile = |input: ApplyInput<'_>| Ok(compile_apply_with(input, mode)?.block);
                 let run = Executor::run_on_with_apply(&module, entry, &[budget], None, &mut device, &mut compile)
@@ -953,7 +888,7 @@ fn call_refusals_precede_every_gate_of_the_apply() {
                 assert!(
                     matches!(run.outcome, Outcome::Stopped(RunError::Apply(ApplyError::Unsupported {
                         operation: actual_operation, route: actual_route, ..
-                    })) if actual_operation == operation && actual_route == route),
+                    })) if actual_operation == operation && actual_route == "recursive call frames"),
                     "{body}, {mode:?}, B={budget}: {:?}",
                     run.outcome
                 );

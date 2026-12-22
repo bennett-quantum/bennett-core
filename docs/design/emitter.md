@@ -321,7 +321,7 @@ values use ordinary selection. Any unproved store address disables folding for a
 declared bytes, including those in a disjoint declared region.
 
 Earlier versions are available to reverse the call. The compiler can prove an
-address definite on its dispatch guard by replaying forward gates over at most eight distinct argument qubits and at most $2^{20}$ gates.
+address definite on its dispatch guard by replaying the forward gates over at most eight distinct argument qubits.
 
 **Constant values and remainder bounds.** The emitter proves a literal zero, a zero shifted
 by a qubit-dependent amount, and `(x*x) XOR x` on one bit. A remainder by a known
@@ -361,8 +361,7 @@ otherwise gives `bad_stack_restore`. A failed instruction keeps its first fault 
 a successor. These stack operations use the same tick as the rest of the applied function.
 
 **Copied calls.** Each sequence of call sites has its own copy of the callee's slots and
-program points. Before building gates, the compiler counts one unit for each slot, instruction
-and terminator in the entry and each copy, including those in bypassed blocks. The same site
+program points. The copies are made in one of [two ways](#two-ways-to-copy-calls). The same site
 can run repeatedly using its copy. A successful call charges one step, reserves eight bytes per
 slot below the caller, zeros the new frame and assigns the
 arguments. A return charges one step, writes the result to the caller and continues
@@ -378,8 +377,8 @@ The planner creates copies only for sites the entry analysis can reach. An indir
 with one proved definite address uses the same copy construction. For a qubit-dependent address,
 the planner copies each function whose signature matches and whose address agrees with the proved
 constant bits and shared qubit values. It selects candidates while the local instruction analysis
-still has those relationships and retains any candidates discovered on later visits. The emitter refuses
-reachable recursion and copy expansions above the limit before issuing gates. A copied frame keeps the
+still has those relationships and retains any candidates discovered on later visits. The planner refuses
+recursion it finds reachable. A copied frame keeps the
 caller's proved literal bits and equalities between argument bits across all visits to the call site.
 Every call's return analysis and emitted copy use the same argument facts at the call site, including
 calls whose results are discarded. The analysis keeps literals and argument-bit identities that agree
@@ -387,7 +386,7 @@ across the reachable normal returns of the possible targets. A target proved to 
 contributes no normal continuation or return word. The analysis translates shared identities to the
 caller's argument bits for operand evaluation. The call executes and charges its normal steps, including
 any fault before a return. Proofs are cached by function and normalized argument facts. Active recursive
-queries and queries that exceed the proof-work allowance contribute an unknown return word.
+queries contribute an unknown return word.
 
 When the first qubit-dependent jump is in a frame
 entered by the definite prefix, the control construction can follow calls and returns under
@@ -876,8 +875,8 @@ in the address proofs as argument registers do. A load in the applied function's
 or call (the block not entered again) reads the memory at entry, so the call planner's constants take the
 image's bytes outside the in fields: a function pointer in the image, as the library's scalar forms pass the
 function they apply (`bq_w1` in `front/include/bq.h`), is one call, not a copy of every function of its type.
-The analysis keeps no other memory facts: a load after a jump, a store or a call is unknown to the planner
-(a debt in [design detail](../DEBTS.md#design-detail)).
+The analysis keeps no other memory facts: a load after a jump, a store or a call is unknown to the planner. A
+function pointer loaded there is resolved when the calls are copied on reach.
 Words wider than 128 bits (out fields can be) are compared bit by bit, never as integers. Shor for 15's
 `modexp` of `examples/shor.c`, written as a device program (the block `{base, modulus, exponent,
 residue}`, the fixture's `powmod`), compiles at its measured budget of 100 steps to the register form's
@@ -904,8 +903,8 @@ to select instruction dispatch whenever control depends on qubits. These modes i
 machine's fault semantics, writing fault codes into the program's register. The reference
 simulator run is `bennett run --machine-meaning` with its default direct evaluation.
 
-Before consulting the budget, the emitter checks every instruction and terminator in every
-planned function copy, including those in bypassed blocks. Planning follows each path until an
+The planner checks every instruction and terminator in every function copy it plans, including those in bypassed
+blocks. Copying on reach checks a block when it is first reached. Planning follows each path until an
 unconditional instruction fault or a call with no possible returning target. The emitter summarizes
 possible returns with unconstrained function arguments. It schedules direct callees before their
 callers and propagates newly found returns to dependent summaries. A copied frame retains the control
@@ -928,7 +927,6 @@ bit facts permit. It waits for operands whose facts are pending. Reachability ca
 more facts arrive, including on later loop visits. Dispatch starts with the possible switch edges
 and indirect targets recorded by the analysis. It reads the selector or address for the current
 visit and combines each match with the incoming dispatch bit.
-Refusals for given arguments apply at every budget, including zero.
 
 The controller resolves the targets and arguments first, keeping dangling and aliased
 handles as enclosing faults. It checks entry frame space, then builds and validates the
@@ -948,3 +946,49 @@ state as it was before the `apply`. Either `--allow-region-faults` or `--machine
 on, for programs that read their fault registers on purpose (`examples/device/fault.bn`). Programs from `front` are
 always run with the stop in the tests. The stop is the simulator's ("The simulator's own stops and reports",
 below); the program's meaning is the fault code in the register.
+
+### Two ways to copy calls
+
+A function can have far more call paths than its inputs take, and a proof can fail to rule them out. SQLite is the
+case that matters: planning every path of one query does not end in any useful time, though a run enters few of
+them. So an applied function that calls others is compiled in two ways, and the first to finish within the same
+allowance decides what happens next.
+
+- **The planner** makes one copy for each call path its proofs leave possible, before any gate. If it finishes, its
+  circuit is the one emitted.
+- **Copying on reach** builds the step machine from the applied function alone and copies a function when a
+  dispatch bit first arrives at a call of it. It proves no constants. With at most eight argument qubits it replays
+  the gates over every input, so it drops a branch, a switch edge, a call target or a program point that no input
+  takes. With more it follows every edge the known bits allow. An instruction the emitter does not have, or a
+  recursive call, is refused only when it is reached.
+
+**The allowance** counts bits written: each gate at the size of its record, each word of a slot or of a proof at the
+size of its bits' records, each entry of a replay table. It starts at the size of the module's instructions. Loading
+the module has already written that much, so a smaller first attempt could not make the whole compilation
+noticeably cheaper. It doubles when both ways have overrun it. If the cheaper way needs $W$ bits, attempts grow by a
+factor $f$ and both ways run at each size, the last allowance is below $fW$ and the total is below
+$2f^2W/(f-1)$. This is least at $f=2$, where it is $8W$. (If the first allowance is enough, the total is at most
+twice that allowance.) So no program is refused for its size, and no number is chosen.
+
+**The plan of the entered calls.** Copying on reach often finishes first on a small apply, with a circuit that lacks
+what constants give: saved decisions, control gates, folded words. It also shows which calls some input enters. The
+planner then plans those alone. A call no input enters keeps its place: it counts as a target of its site and
+contributes no return to the proofs. Where a construction would pass such a call (control gates lower both sides of a
+branch), its copy is added and the plan made again. These further plans share one more allowance. When it is used up,
+the call refuses the construction instead.
+
+The cheaper of the two circuits is emitted: fewer Toffolis, then less scratch. The plan is abandoned as soon as it is
+dearer. Where the planner alone would have compiled the apply, one could prefer the plan on a mixed result, since it
+is nearer to the planner's circuit. The emitter cannot tell when that is so without a chosen limit, and uses the one
+order everywhere.
+
+This is not always the circuit of the full plan. A call no input enters is taken never to return, which gives the
+other calls sharper facts, and an operand proved equal to an argument is read from the argument's wires even where
+its slot still holds a literal. That can cost gates ([the measurement](../records/2026-12-22-sqlite-in-gates.md),
+[the debt](../DEBTS.md#gate-emitter)). On Grover over 16 SQLite rows the second plan takes about 14 s for each apply
+and only confirms that copying on reach is cheaper.
+
+**Refusals.** If the planner refuses, copying on reach runs without an allowance, and only if it refuses too is the
+planner's error returned. If copying on reach refuses with at most eight argument qubits, some input reaches what was
+refused, and that is final. With more, the planner runs without an allowance
+([a debt](../DEBTS.md#gate-emitter)). An applied function that calls nothing is planned without one.

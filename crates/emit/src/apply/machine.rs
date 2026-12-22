@@ -4,24 +4,28 @@ use std::collections::{BTreeMap, btree_map::Entry};
 
 use bennett_ir::{Fault, Predicate, Slot, Target};
 
+use super::Copies;
+use super::allowance::Stop;
 use super::arithmetic;
 use super::bits::{Bit, Circuit, Word, constant};
 use super::calls::Program;
 use super::memory::Memory;
 use super::symbolic::{Point, Step};
-use super::{ApplyError, Copies};
 
 type Dispatch = BTreeMap<Point, Bit>;
 type Writes = BTreeMap<Slot, Vec<(Bit, Word)>>;
 
 pub(super) fn run(
     circuit: &mut Circuit,
-    program: &Program<'_>,
-    slots: &mut [Word],
+    program: &mut Program<'_>,
+    slots: &mut Vec<Word>,
     memory: &mut Memory<'_>,
     start: (Point, Bit),
     remaining: u64,
-) -> Result<(Copies, u64), ApplyError> {
+) -> Result<(Copies, u64), Stop> {
+    let prune = program.copies_on_reach();
+    let mut counted = circuit.forward_len();
+    let mut toffolis = 0;
     let mut copies = Copies::default();
     let mut dispatch = Dispatch::new();
     activate(circuit, &mut dispatch, start.0, start.1);
@@ -31,9 +35,18 @@ pub(super) fn run(
             break;
         }
 
+        // Each gate is there twice, forward and inverse.
+        toffolis += 2 * circuit.forward_gates()[counted..].iter().filter(|gate| gate.controls.len() == 2).count();
+        counted = circuit.forward_len();
+        program.check_rival(toffolis, circuit.peak_scratch().map_or(usize::MAX, |scratch| scratch as usize))?;
+
         let mut next = Dispatch::new();
         let mut writes = Writes::new();
         for (point, enabled) in dispatch {
+            if prune && memory.possible(circuit, &[], enabled).is_some_and(|values| values.is_empty()) {
+                continue;
+            }
+            program.arrive(circuit, slots, point, memory, enabled)?;
             match program.step_in(circuit, slots, point, memory, enabled)? {
                 Step::Write(successor, dst, word) => {
                     writes.entry(dst).or_default().push((enabled, word));
@@ -43,12 +56,30 @@ pub(super) fn run(
                     jump(circuit, program, slots, &mut next, &mut writes, (point, target), enabled);
                 }
                 Step::Branch(condition, yes, no) => {
+                    if prune
+                        && let Some(values) = memory.possible(circuit, &[condition], enabled)
+                        && let (Some(value), 1) = (values.first(), values.len())
+                    {
+                        let target = if *value == 1 { yes } else { no };
+                        jump(circuit, program, slots, &mut next, &mut writes, (point, target), enabled);
+                        continue;
+                    }
                     let take_yes = circuit.and(enabled, condition);
                     let take_no = circuit.and(enabled, condition.not());
                     jump(circuit, program, slots, &mut next, &mut writes, (point, yes), take_yes);
                     jump(circuit, program, slots, &mut next, &mut writes, (point, no), take_no);
                 }
-                Step::Switch(selector, edges) => {
+                Step::Switch(selector, mut edges) => {
+                    if prune && let Some(values) = memory.possible(circuit, &selector, enabled) {
+                        edges.cases.retain(|case| values.contains(&case.value));
+                        if edges.cases.len() == values.len() {
+                            edges.default = None;
+                        }
+                        if let ([case], None) = (edges.cases.as_slice(), edges.default) {
+                            jump(circuit, program, slots, &mut next, &mut writes, (point, &case.target), enabled);
+                            continue;
+                        }
+                    }
                     let mut unmatched = enabled;
                     for case in edges.cases {
                         let pattern = constant(case.value, selector.len());
@@ -66,10 +97,16 @@ pub(super) fn run(
                 }
                 Step::Indirect(call) => {
                     let mut unmatched = enabled;
+                    // Every input takes the only target left when the others have no copy.
+                    let only = call.targets.len() == 1 && !call.invalid_possible;
                     for (address, index) in call.targets {
-                        let pattern = constant(u128::from(address), call.address.len());
-                        let equal = arithmetic::compare(circuit, Predicate::Eq, &call.address, &pattern);
-                        let take = circuit.and(enabled, equal);
+                        let take = if only {
+                            enabled
+                        } else {
+                            let pattern = constant(u128::from(address), call.address.len());
+                            let equal = arithmetic::compare(circuit, Predicate::Eq, &call.address, &pattern);
+                            circuit.and(enabled, equal)
+                        };
                         if call.invalid_possible {
                             unmatched = circuit.xor(unmatched, take);
                         }

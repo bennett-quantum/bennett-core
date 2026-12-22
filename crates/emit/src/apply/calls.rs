@@ -1,22 +1,20 @@
 //! Plan one copy per static call path before allocating any circuit wires.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
+use std::rc::Rc;
 
 use bennett_exec::frame_bytes;
 use bennett_ir::{Block, BlockId, Fault, FuncId, Function, Inst, Operand, Slot, Target, Terminator, Type};
 
+use super::allowance::{self, Allowance, Stop};
 use super::bits::{Bit, Circuit, ONE, Word, ZERO, constant, definite};
-use super::definite::{CallProofs, CallSite, EntryBytes};
+use super::definite::{CallProofs, EntryBytes, indirect_targets};
 use super::memory::{AccessError, DISPATCH_REQUIRED, Memory};
 use super::selectors::Selector;
 use super::stack::{self, StackSlots};
 use super::symbolic::{Frame, IndirectCall, Point, Step};
 use super::{ApplyError, ApplyInput, Argument};
-
-// Count a unit for each copied slot and each instruction or terminator, including
-// cells in cold code. This limits expansion from call paths independently of B.
-const COPY_WORK_LIMIT: usize = 16 * 1024;
 
 struct Copy<'a> {
     frame: Frame<'a>,
@@ -25,17 +23,45 @@ struct Copy<'a> {
     stack: Option<StackSlots>,
     caller: Option<(Point, Option<Slot>)>,
     sites: BTreeMap<(BlockId, usize), Site<'a>>,
+    /// The copies made on reach, by call site and function.
+    children: Children,
+    /// The entered copy this one was planned for.
+    node: Option<usize>,
 }
 
 enum Site<'a> {
-    Call(Result<usize, Fault>, &'a [Operand]),
+    Call(Child, &'a [Operand]),
     BadAddress,
-    Indirect {
-        target: &'a Operand,
+    Indirect { target: &'a Operand, args: &'a [Operand], targets: Vec<(u64, Child)>, invalid_possible: bool },
+}
+
+/// What a call leads to. A call left out stays in the plan, so that leaving its copy out opens no construction
+/// that the full plan refuses: it still counts as a target, and control gates ask for its copy.
+#[derive(Clone, Copy)]
+enum Child {
+    Planned(Result<usize, Fault>),
+    /// The plan is for entered calls, and no input enters this one.
+    LeftOut(FuncId),
+}
+
+impl<'a> Site<'a> {
+    fn new(
+        targets: Vec<(u64, Child)>,
         args: &'a [Operand],
-        targets: Vec<(u64, Result<usize, Fault>)>,
+        target: Option<&'a Operand>,
         invalid_possible: bool,
-    },
+    ) -> Self {
+        match (targets.as_slice(), invalid_possible) {
+            ([], _) => Self::BadAddress,
+            ([(_, child)], false) => Self::Call(*child, args),
+            ([_, _, ..], _) | ([_], true) => Self::Indirect {
+                target: target.expect("an indirect call can have several addresses"),
+                args,
+                targets,
+                invalid_possible,
+            },
+        }
+    }
 }
 
 pub(super) struct CallEntry {
@@ -46,7 +72,13 @@ pub(super) struct CallEntry {
 
 pub(super) struct Program<'a> {
     copies: Vec<Copy<'a>>,
-    work: usize,
+    allowance: Rc<Allowance>,
+    /// Present if copies are made where execution reaches them.
+    reach: Option<Reach>,
+    /// The cost of a finished circuit for the same apply (`CompiledApply::cost`).
+    rival: Option<[usize; 2]>,
+    /// Whether a construction that needs a call left out may ask for it.
+    asks: bool,
     has_memory: bool,
     stack_floor: u64,
     /// For an apply to a block, its *out* fields `(address, bits)`: what a return of the applied function gives.
@@ -55,13 +87,58 @@ pub(super) struct Program<'a> {
     pub(super) return_analysis_work: usize,
 }
 
+/// What copying on reach keeps between steps.
+#[derive(Default)]
+struct Reach {
+    checked: BTreeSet<(FuncId, BlockId)>,
+    charged_gates: usize,
+}
+
+/// The calls that some input enters, from a finished run that copied on reach: for each copy, the copy that each
+/// call site and function lead to. The applied function is copy 0.
+pub(super) struct Entered(Vec<Children>);
+
+type Children = BTreeMap<(BlockId, usize, FuncId), usize>;
+
+impl Entered {
+    pub(super) fn child(&self, copy: usize, (block, index): (BlockId, usize), callee: FuncId) -> Option<usize> {
+        self.0[copy].get(&(block, index, callee)).copied()
+    }
+
+    /// Adds the calls that `program`, a plan for these copies, left out at `point`.
+    pub(super) fn add(&mut self, program: &Program<'_>, point: Point) {
+        let copy = &program.copies[point.copy];
+        let node = copy.node.expect("only a plan for entered copies leaves calls out");
+        let children = match copy.sites.get(&(point.block, point.index)) {
+            Some(Site::Call(child, _)) => vec![*child],
+            Some(Site::Indirect { targets, .. }) => targets.iter().map(|&(_, child)| child).collect(),
+            Some(Site::BadAddress) | None => Vec::new(),
+        };
+        for child in children {
+            if let Child::LeftOut(callee) = child {
+                let added = self.0.len();
+                self.0.push(Children::new());
+                self.0[node].insert((point.block, point.index, callee), added);
+            }
+        }
+    }
+}
+
 impl<'a> Program<'a> {
-    /// Plans the copies; `entry` is what the applied function's memory holds at entry, for its constants.
-    pub(super) fn check(input: &ApplyInput<'a>, entry: &EntryBytes<'_>) -> Result<(Self, Vec<Word>), ApplyError> {
-        let source = input.module.function(input.callee);
+    /// Plans every copy, or with `entered` those alone; `entry` is what the applied function's memory holds at
+    /// entry, for its constants.
+    pub(super) fn check(
+        input: &ApplyInput<'a>,
+        entry: &EntryBytes<'_>,
+        allowance: Allowance,
+        entered: Option<&Entered>,
+    ) -> Result<(Self, Vec<Word>), Stop> {
         let args = arguments(input);
-        let mut proofs = CallProofs::new(input.module, COPY_WORK_LIMIT);
-        let root = Frame::check(input.module, input.callee, args.iter().cloned().map(Some), &mut proofs, entry)?;
+        let allowance = Rc::new(allowance);
+        let mut proofs = CallProofs::new(input.module, Rc::clone(&allowance), entered);
+        let node = entered.map(|_| 0);
+        let known = args.iter().cloned().map(Some);
+        let root = Frame::check(input.module, input.callee, known, &mut proofs, entry, node)?;
         let mut slots = root.initial(args);
         let mut program = Self {
             copies: vec![Copy {
@@ -71,8 +148,13 @@ impl<'a> Program<'a> {
                 stack: None,
                 caller: None,
                 sites: BTreeMap::new(),
+                children: BTreeMap::new(),
+                node,
             }],
-            work: work(source),
+            allowance,
+            reach: None,
+            rival: None,
+            asks: false,
             has_memory: false,
             stack_floor: input.module.static_end(),
             extraction: None,
@@ -83,6 +165,7 @@ impl<'a> Program<'a> {
         let mut has_stack = false;
         let mut index = 0;
         while index < program.copies.len() {
+            program.allowance.check()?;
             let func = program.copies[index].frame.callee;
             let source = input.module.function(func);
             program.has_memory |= source
@@ -100,33 +183,40 @@ impl<'a> Program<'a> {
                 let mut targets = Vec::new();
                 for &callee in &call.candidates {
                     let child = if let Some(entry) = input.module.function(callee).primitive_entry() {
-                        Err(entry.region_fault())
+                        Child::Planned(Err(entry.region_fault()))
                     } else {
-                        Ok(program.child(&mut proofs, point, callee, &call, operation, &mut slots)?)
+                        let node = match entered.zip(program.copies[index].node) {
+                            None => None,
+                            Some((entered, node)) => match entered.child(node, (block, instruction), callee) {
+                                None => {
+                                    targets.push((callee.address(), Child::LeftOut(callee)));
+                                    continue;
+                                }
+                                child => child,
+                            },
+                        };
+                        program.refuse_recursion(point, callee, operation)?;
+                        // Use the same facts as the caller's return query. They hold across
+                        // visits to the site and can include identities local to its block.
+                        let arguments = call.argument_facts.iter().cloned();
+                        let frame =
+                            Frame::check(input.module, callee, arguments, &mut proofs, &EntryBytes::default(), node)?;
+                        program.allowance.check()?;
+                        let copy = program.child(point, frame, call.dst, &mut slots);
+                        program.copies[copy].node = node;
+                        Child::Planned(Ok(copy))
                     };
                     targets.push((callee.address(), child));
                 }
-                let site = match (targets.as_slice(), call.invalid_possible) {
-                    ([], _) => Site::BadAddress,
-                    ([(_, child)], false) => Site::Call(*child, call.args),
-                    ([_, _, ..], _) | ([_], true) => Site::Indirect {
-                        target: call.target.expect("an indirect call can have several addresses"),
-                        args: call.args,
-                        targets,
-                        invalid_possible: call.invalid_possible,
-                    },
-                };
+                let site = Site::new(targets, call.args, call.target, call.invalid_possible);
                 program.copies[index].sites.insert((block, instruction), site);
             }
             index += 1;
         }
+        program.allowance.check()?;
         if has_stack {
             program.has_memory = true;
-            let entry = if input.entry_fault.is_some() {
-                0
-            } else {
-                program.stack_floor.checked_add(input.stack_available).ok_or(ApplyError::Interface)?
-            };
+            let entry = stack_entry(input)?;
             for (index, copy) in program.copies.iter_mut().enumerate() {
                 copy.stack = Some(StackSlots::append(&mut slots, if index == 0 { entry } else { 0 }));
             }
@@ -138,41 +228,151 @@ impl<'a> Program<'a> {
         Ok((program, slots))
     }
 
-    fn child(
+    /// Starts with the applied function alone. `arrive` copies the others where execution reaches them, with
+    /// no constants proved for any of them.
+    pub(super) fn on_reach(input: &ApplyInput<'a>, allowance: Allowance) -> Result<(Self, Vec<Word>), Stop> {
+        let root = Frame::for_analysis(input.module, input.callee);
+        let mut slots = root.initial(arguments(input));
+        let root_slots = 0..slots.len();
+        let stack = StackSlots::append(&mut slots, stack_entry(input)?);
+        let program = Self {
+            copies: vec![Copy {
+                frame: root,
+                slots: root_slots,
+                available_stack: input.entry_fault.is_none().then_some(input.stack_available),
+                stack: Some(stack),
+                caller: None,
+                sites: BTreeMap::new(),
+                children: BTreeMap::new(),
+                node: None,
+            }],
+            allowance: Rc::new(allowance),
+            reach: Some(Reach::default()),
+            rival: None,
+            asks: false,
+            has_memory: true,
+            stack_floor: input.module.static_end(),
+            extraction: None,
+            #[cfg(test)]
+            return_analysis_work: 0,
+        };
+        Ok((program, slots))
+    }
+
+    pub(super) fn entered(self) -> Entered {
+        Entered(self.copies.into_iter().map(|copy| copy.children).collect())
+    }
+
+    /// Stops the step machine once its circuit is dearer than one of this cost (`CompiledApply::cost`). With `asks`, a
+    /// construction that needs a call left out stops too.
+    pub(super) fn compete(&mut self, rival: [usize; 2], asks: bool) {
+        self.rival = Some(rival);
+        self.asks = asks;
+    }
+
+    pub(super) fn written(&self) -> u64 {
+        self.allowance.written()
+    }
+
+    pub(super) fn asks(&self) -> bool {
+        self.asks
+    }
+
+    pub(super) fn check_rival(&self, toffolis: usize, scratch: usize) -> Result<(), Stop> {
+        match self.rival {
+            Some(rival) if [toffolis, scratch] > rival => Err(Stop::Spent),
+            Some(_) | None => Ok(()),
+        }
+    }
+
+    pub(super) fn copies_on_reach(&self) -> bool {
+        self.reach.is_some()
+    }
+
+    /// Prepares the step at `point` for the inputs with `guard` set: when copying on reach, checks a block on its
+    /// first visit and gives a call site a copy of each function those inputs can enter.
+    pub(super) fn arrive(
         &mut self,
-        proofs: &mut CallProofs<'a>,
-        at: Point,
-        callee: FuncId,
-        site: &CallSite<'a>,
-        operation: &'static str,
+        circuit: &Circuit,
         slots: &mut Vec<Word>,
-    ) -> Result<usize, ApplyError> {
-        let parent = &self.copies[at.copy];
-        let module = parent.frame.module;
-        let function = module.function(callee);
-        let error = |route| parent.frame.error(at, operation, route);
+        point: Point,
+        memory: &mut Memory<'_>,
+        guard: Bit,
+    ) -> Result<(), Stop> {
+        let Some(reach) = &mut self.reach else { return Ok(()) };
+        // The circuit holds each gate twice, forward and inverse. The replay writes a table for each.
+        let gates = &circuit.forward_gates()[reach.charged_gates..];
+        self.allowance.charge(gates.iter().map(|gate| 2 * allowance::gate(gate) + memory.replay_bits()).sum());
+        self.allowance.charge(allowance::record::<(Point, Bit)>(1));
+        self.allowance.check()?;
+        reach.charged_gates = circuit.forward_len();
+        let frame = &self.copies[point.copy].frame;
+        if reach.checked.insert((frame.callee, point.block)) {
+            frame.check_block(point.block)?;
+        }
+        let module = frame.module;
+        let (operation, args, target, dst, candidates, invalid_possible) =
+            match self.block(point).insts.get(point.index) {
+                Some(Inst::Call { callee, args, dst }) => ("call", args, None, *dst, BTreeSet::from([*callee]), false),
+                Some(Inst::CallIndirect { signature, target, args, dst }) => {
+                    let address = self.read(slots, point, target);
+                    let (candidates, invalid) = match memory.possible(circuit, &address, guard) {
+                        None => indirect_targets(module, signature, &address),
+                        Some(values) => {
+                            let named = values.iter().filter_map(|&value| {
+                                let callee = module.function_at(u64::try_from(value).ok()?)?;
+                                module.function(callee).has_signature(signature).then_some(callee)
+                            });
+                            let candidates: BTreeSet<_> = named.collect();
+                            let invalid = candidates.len() < values.len();
+                            (candidates, invalid)
+                        }
+                    };
+                    ("call_indirect", args, Some(target), *dst, candidates, invalid)
+                }
+                Some(_) | None => return Ok(()),
+            };
+        let mut targets = Vec::new();
+        for callee in candidates {
+            let child = if let Some(entry) = module.function(callee).primitive_entry() {
+                Err(entry.region_fault())
+            } else if let Some(&copy) = self.copies[point.copy].children.get(&(point.block, point.index, callee)) {
+                Ok(copy)
+            } else {
+                self.refuse_recursion(point, callee, operation)?;
+                let copy = self.child(point, Frame::for_analysis(module, callee), dst, slots);
+                self.copies[copy].stack = Some(StackSlots::append(slots, 0));
+                self.copies[point.copy].children.insert((point.block, point.index, callee), copy);
+                Ok(copy)
+            };
+            targets.push((callee.address(), Child::Planned(child)));
+        }
+        let site = Site::new(targets, args, target, invalid_possible);
+        self.copies[point.copy].sites.insert((point.block, point.index), site);
+        Ok(())
+    }
+
+    fn refuse_recursion(&self, at: Point, callee: FuncId, operation: &'static str) -> Result<(), ApplyError> {
         let mut ancestor = Some(at);
         while let Some(point) = ancestor {
             let copy = &self.copies[point.copy];
             if copy.frame.callee == callee {
-                return Err(error("recursive call frames"));
+                return Err(self.copies[at.copy].frame.error(at, operation, "recursive call frames"));
             }
             ancestor = copy.caller.map(|(resume, _)| resume);
         }
-        self.work = self.work.saturating_add(work(function));
-        if self.work > COPY_WORK_LIMIT {
-            return Err(error("a smaller copy expansion (limit: 16384 slots and program points)"));
-        }
+        Ok(())
+    }
 
-        // Use the same facts as the caller's return query. They hold across
-        // visits to the site and can include identities local to its block.
-        let arguments = site.argument_facts.iter().cloned();
-        let frame = Frame::check(module, callee, arguments, proofs, &EntryBytes::default())?;
-        let available_stack =
-            parent.available_stack.and_then(|bytes| bytes.checked_sub(frame_bytes(function.slot_count())?));
-        let caller = Some((at.next(), site.dst.map(|slot| parent.slot(slot))));
+    /// Adds the copy that a call at `at` enters with `frame`.
+    fn child(&mut self, at: Point, frame: Frame<'a>, dst: Option<Slot>, slots: &mut Vec<Word>) -> usize {
+        let parent = &self.copies[at.copy];
+        let count = frame.module.function(frame.callee).slot_count();
+        let available_stack = parent.available_stack.and_then(|bytes| bytes.checked_sub(frame_bytes(count)?));
+        let caller = Some((at.next(), dst.map(|slot| parent.slot(slot))));
         let start = slots.len();
         slots.extend(frame.initial([]));
+        self.allowance.charge_words(slots[start..].iter().map(Vec::len).sum());
         let index = self.copies.len();
         self.copies.push(Copy {
             frame,
@@ -181,8 +381,10 @@ impl<'a> Program<'a> {
             stack: None,
             caller,
             sites: BTreeMap::new(),
+            children: BTreeMap::new(),
+            node: None,
         });
-        Ok(index)
+        index
     }
 
     /// Makes a return of the applied function give the *out* fields `(address, bits)` of an apply to a block,
@@ -222,15 +424,17 @@ impl<'a> Program<'a> {
     }
 
     pub(super) fn stores_have_definite_addresses(&self) -> bool {
-        self.frames().all(|frame| {
-            frame
-                .module
-                .function(frame.callee)
-                .blocks
-                .iter()
-                .flat_map(|block| &block.insts)
-                .all(|inst| if let Inst::Store { address, .. } = inst { frame.is_definite(address) } else { true })
-        })
+        // Copies still to come can store anywhere.
+        !self.copies_on_reach()
+            && self.frames().all(|frame| {
+                frame
+                    .module
+                    .function(frame.callee)
+                    .blocks
+                    .iter()
+                    .flat_map(|block| &block.insts)
+                    .all(|inst| if let Inst::Store { address, .. } = inst { frame.is_definite(address) } else { true })
+            })
     }
 
     pub(super) fn frames(&self) -> impl Iterator<Item = &Frame<'a>> {
@@ -258,7 +462,9 @@ impl<'a> Program<'a> {
     }
 
     pub(super) fn resolved_child(&self, point: Point) -> Option<Point> {
-        let Site::Call(Ok(index), _) = self.copies[point.copy].sites.get(&(point.block, point.index))? else {
+        let Site::Call(Child::Planned(Ok(index)), _) =
+            self.copies[point.copy].sites.get(&(point.block, point.index))?
+        else {
             return None;
         };
         self.copies[*index].available_stack?;
@@ -386,8 +592,12 @@ impl<'a> Program<'a> {
         let local = &slots[copy.slots.clone()];
         let read = |operand: &Operand| resolve(copy.frame.operand(local, operand));
         if let Some(site) = copy.sites.get(&(point.block, point.index)) {
+            let call = |circuit: &mut Circuit, child: Child, args| match child {
+                Child::Planned(target) => call_step(self.enter(circuit, slots, point, target, args)),
+                Child::LeftOut(_) => Step::Inactive,
+            };
             return Ok(match site {
-                Site::Call(index, args) => call_step(self.enter(circuit, slots, point, *index, args)),
+                Site::Call(child, args) => call(circuit, *child, args),
                 Site::BadAddress => Step::Fault(Fault::BadIndirect),
                 Site::Indirect { target, args, targets, invalid_possible } => {
                     let address = read(target);
@@ -395,12 +605,16 @@ impl<'a> Program<'a> {
                     let targets: Vec<_> =
                         targets.iter().filter(|&&(value, _)| facts.allows(u128::from(value))).copied().collect();
                     let invalid_possible = *invalid_possible && !facts.covered_by(targets.len());
-                    if targets.is_empty() {
-                        Step::Fault(Fault::BadIndirect)
-                    } else if targets.len() == 1 && !invalid_possible {
-                        call_step(self.enter(circuit, slots, point, targets[0].1, args))
-                    } else {
-                        Step::Indirect(IndirectCall { address, args, targets, invalid_possible })
+                    match (targets.as_slice(), invalid_possible) {
+                        ([], _) => Step::Fault(Fault::BadIndirect),
+                        ([(_, child)], false) => call(circuit, *child, args),
+                        _ => {
+                            let targets = targets.into_iter().filter_map(|(value, child)| match child {
+                                Child::Planned(target) => Some((value, target)),
+                                Child::LeftOut(_) => None,
+                            });
+                            Step::Indirect(IndirectCall { address, args, targets: targets.collect(), invalid_possible })
+                        }
                     }
                 }
             });
@@ -455,6 +669,8 @@ impl<'a> Program<'a> {
             .into_iter()
             .enumerate()
             .map(|(slot, word)| (child.slot(Slot(slot as u32)), word))
+            // A slot that holds 0 for every input stays as it is.
+            .filter(|(slot, word)| !(is_zero(word) && is_zero(&slots[slot.index()])))
             .collect();
         let next = Point { copy: index, ..Point::entry(BlockId(0)) };
         let mut failed = ZERO;
@@ -512,15 +728,19 @@ pub(super) fn arguments(input: &ApplyInput<'_>) -> Vec<Word> {
         .collect()
 }
 
+fn is_zero(word: &[Bit]) -> bool {
+    word.iter().all(|bit| bit.is_zero())
+}
+
+fn stack_entry(input: &ApplyInput<'_>) -> Result<u64, ApplyError> {
+    if input.entry_fault.is_some() {
+        return Ok(0);
+    }
+    input.module.static_end().checked_add(input.stack_available).ok_or(ApplyError::Interface)
+}
+
 impl Copy<'_> {
     fn slot(&self, local: Slot) -> Slot {
         Slot((self.slots.start + local.index()) as u32)
     }
-}
-
-pub(super) fn work(function: &Function) -> usize {
-    function
-        .blocks
-        .iter()
-        .fold(function.slot_count(), |total, block| total.saturating_add(block.insts.len()).saturating_add(1))
 }

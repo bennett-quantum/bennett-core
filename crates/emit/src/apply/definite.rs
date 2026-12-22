@@ -150,7 +150,11 @@ fn record_call<'a, 'sites>(
     site
 }
 
-fn indirect_targets(module: &ValidModule, signature: &Signature, address: &[Bit]) -> (BTreeSet<FuncId>, bool) {
+pub(super) fn indirect_targets(
+    module: &ValidModule,
+    signature: &Signature,
+    address: &[Bit],
+) -> (BTreeSet<FuncId>, bool) {
     if let Some(address) = definite(address) {
         let callee =
             module.function_at(address as u64).filter(|&callee| module.function(callee).has_signature(signature));
@@ -267,6 +271,8 @@ pub(super) struct Constants<'a> {
     switches: Vec<Edges<'a>>,
     pub(super) calls: Calls<'a>,
     may_return: bool,
+    /// Bits of the words the analysis wrote.
+    written: usize,
 }
 
 impl<'a> Constants<'a> {
@@ -298,8 +304,9 @@ impl<'a> Constants<'a> {
         word
     }
 
-    pub(super) fn switch_edges(&self, block: BlockId) -> &Edges<'a> {
-        &self.switches[block.index()]
+    /// The edges proved possible, if the frame was analysed.
+    pub(super) fn switch_edges(&self, block: BlockId) -> Option<&Edges<'a>> {
+        self.switches.get(block.index())
     }
 
     /// The constants of `frame` with its `inputs`; `entry` is what its memory holds at entry (the applied
@@ -307,8 +314,9 @@ impl<'a> Constants<'a> {
     pub(super) fn for_emission(
         frame: &Frame<'a>,
         inputs: impl Iterator<Item = Option<Word>>,
-        proofs: &mut CallProofs<'a>,
+        proofs: &mut CallProofs<'a, '_>,
         entry: &EntryBytes<'_>,
+        node: Option<usize>,
     ) -> Self {
         let function = frame.module.function(frame.callee);
         let (inputs, _) = normalize_arguments(frame, inputs);
@@ -332,8 +340,12 @@ impl<'a> Constants<'a> {
         });
         // Emit a proved stopping copy with the same argument facts that
         // let its caller omit the continuation.
-        let mut plan = if needs_analysis || proofs.stops_with_arguments(frame.callee, &inputs) {
-            Self::solve(frame, &inputs, entry, |target, args| proofs.call(frame.module, target, args))
+        let mut plan = if needs_analysis || proofs.stops_with_arguments(frame.callee, &inputs, node) {
+            let plan = Self::solve(frame, &inputs, entry, |at, target, args| {
+                proofs.call(frame.module, (node, at), target, args)
+            });
+            proofs.allowance.charge_words(plan.written);
+            plan
         } else {
             Self::with_arguments(frame, &inputs)
         };
@@ -347,6 +359,10 @@ impl<'a> Constants<'a> {
             }
         }
         plan
+    }
+
+    pub(super) fn written(&self) -> usize {
+        self.written
     }
 
     pub(super) fn into_stopping_proof(mut self) -> Option<Vec<Option<Word>>> {
@@ -364,7 +380,7 @@ impl<'a> Constants<'a> {
     pub(super) fn analyze(
         frame: &Frame<'a>,
         inputs: impl Iterator<Item = Option<Word>>,
-        call_result: impl FnMut(FuncId, &[Option<Word>]) -> CallResult,
+        call_result: impl FnMut((BlockId, usize), FuncId, &[Option<Word>]) -> CallResult,
     ) -> Self {
         let (inputs, _) = normalize_arguments(frame, inputs);
         Self::solve(frame, &inputs, &EntryBytes::default(), call_result)
@@ -392,7 +408,7 @@ impl<'a> Constants<'a> {
         frame: &Frame<'a>,
         inputs: &[Vec<Identity>],
         entry: &EntryBytes<'_>,
-        mut call_result: impl FnMut(FuncId, &[Option<Word>]) -> CallResult,
+        mut call_result: impl FnMut((BlockId, usize), FuncId, &[Option<Word>]) -> CallResult,
     ) -> Self {
         let function = frame.module.function(frame.callee);
         // A load in the entry block before any store or call reads the memory at entry, unless a jump can
@@ -418,6 +434,7 @@ impl<'a> Constants<'a> {
         let mut calls = Calls::new();
         let mut may_return = false;
         let mut returned = None;
+        let mut written = slots.iter().flatten().map(Vec::len).sum();
         reachable[0] = true;
         loop {
             let mut changed = false;
@@ -472,9 +489,11 @@ impl<'a> Constants<'a> {
                     };
                     if let Some(mut call) = call {
                         call.argument_facts = call.args.iter().map(|arg| read(&local, arg)).collect();
-                        let site = record_call(&mut calls, (BlockId(index as u32), at), call);
+                        let at = (BlockId(index as u32), at);
+                        let site = record_call(&mut calls, at, call);
+                        let result = |target, args: &[_]| call_result(at, target, args);
                         let Some(word) =
-                            fold_call(site.dst, &site.candidates, &site.argument_facts, &mut call_result, unknown_word)
+                            fold_call(site.dst, &site.candidates, &site.argument_facts, result, unknown_word)
                         else {
                             term = None;
                             break;
@@ -547,6 +566,8 @@ impl<'a> Constants<'a> {
                     term.visit_targets(transfer);
                 }
                 for (slot, mut word) in local.into_iter().chain(incoming) {
+                    // Once where it was computed and once in the frame.
+                    written += 2 * word.len();
                     let old = &mut slots[slot.index()];
                     for (index, bit) in word.iter_mut().enumerate() {
                         let unknown = unknown_bit(slot, index);
@@ -567,7 +588,7 @@ impl<'a> Constants<'a> {
                 }
             }
             if !changed {
-                return Self { slots, argument_bits, returned, switches, calls, may_return };
+                return Self { slots, argument_bits, returned, switches, calls, may_return, written };
             }
         }
     }

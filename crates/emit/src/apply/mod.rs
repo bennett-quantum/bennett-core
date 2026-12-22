@@ -1,5 +1,6 @@
 //! Compile an ordinary applied function to a reversible compute, copy and undo circuit.
 
+mod allowance;
 mod arithmetic;
 mod bits;
 mod block;
@@ -33,14 +34,16 @@ mod wires;
 use std::fmt;
 use std::ops::Range;
 
-use bennett_exec::{Device, GateBlock, RunError, Wire};
-use bennett_ir::{BlockId, Fault, Qubits, Type, Width};
+use bennett_exec::{BlockOp, Device, GateBlock, RunError, Wire};
+use bennett_ir::{BlockId, Fault, Inst, Qubits, Type, Width};
 
+use self::allowance::{Allowance, Stop};
 use self::bits::{Bit, Circuit, ONE, Word, constant};
 use self::calls::Program;
 use self::definite::EntryBytes;
 use self::memory::{Byte, DISPATCH_REQUIRED, Memory};
 use self::symbolic::{Point, Status, Step};
+use self::truth::Tables;
 use self::wires::Layout;
 
 pub use bennett_exec::{ApplyError, ApplyInput, ApplyMemory, Argument, BlockApplyInput, BlockField};
@@ -95,6 +98,9 @@ pub enum ApplyMode {
     Automatic,
     /// Use the step machine at the first qubit-dependent jump, even for a proved loop.
     StepMachine,
+    /// Use the step machine, and copy a called function only where execution reaches the call, with no
+    /// constants proved for it. The other modes fall back to this when planning every copy costs more.
+    OnReach,
 }
 
 /// Gates and the instruction charges of the construction.
@@ -113,6 +119,15 @@ pub struct CompiledApply {
 }
 
 impl CompiledApply {
+    /// Toffolis, then scratch qubits: the order in which circuits are compared.
+    fn cost(&self) -> [usize; 2] {
+        self.block.ops().iter().fold([0, 0], |[toffolis, scratch], op| match op {
+            BlockOp::Gate(gate) => [toffolis + usize::from(gate.controls.len() == 2), scratch],
+            BlockOp::Allocate(wires) => [toffolis, scratch + (wires.end - wires.start) as usize],
+            BlockOp::ReleaseZero(_) => [toffolis, scratch],
+        })
+    }
+
     /// Issue the entire circuit using the device commands directly.
     pub fn send(&self, device: &mut dyn Device) -> Result<(), RunError> {
         for op in self.block.ops() {
@@ -178,6 +193,7 @@ impl Copies {
 }
 
 /// What only an apply to a block adds to an applied call, in local wires.
+#[derive(Clone)]
 struct BlockParts {
     /// The *in* fields' bytes with their qubits, at their addresses.
     seed: Vec<(u64, Byte)>,
@@ -273,8 +289,86 @@ fn compile_local(
     block: Option<BlockParts>,
     entry: &EntryBytes<'_>,
 ) -> Result<CompiledApply, ApplyError> {
+    let planned = |limit| {
+        let (mut program, slots) = Program::check(&input, entry, Allowance::new(limit), None)?;
+        emit(input.clone(), wires, mode, block.clone(), &mut program, slots)
+    };
+    let on_reach = |limit| {
+        let (mut program, slots) = Program::on_reach(&input, Allowance::new(limit))?;
+        let compiled = emit(input.clone(), wires, ApplyMode::OnReach, block.clone(), &mut program, slots)?;
+        if mode == ApplyMode::OnReach {
+            return Ok(compiled);
+        }
+        // Now that the calls some input enters are known, those alone can be planned. A construction can ask for
+        // further calls; the plans made for that share one more allowance.
+        let reached = compiled.cost();
+        let mut entered = program.entered();
+        let mut left = limit.unwrap_or(0);
+        let replanned = loop {
+            let plan = Program::check(&input, entry, Allowance::new(None), Some(&entered));
+            let (mut program, slots) = match plan {
+                Ok(plan) => plan,
+                Err(stop) => break Err(stop),
+            };
+            program.compete(reached, left > 0);
+            match emit(input.clone(), wires, mode, block.clone(), &mut program, slots) {
+                Err(Stop::LeftOut(point)) => {
+                    entered.add(&program, point);
+                    left = left.saturating_sub(program.written());
+                }
+                result => break result,
+            }
+        };
+        match replanned {
+            Ok(planned) if planned.cost() <= reached => Ok(planned),
+            Ok(_) | Err(_) => Ok(compiled),
+        }
+    };
+    let unlimited = |stop| match stop {
+        Stop::Refused(error) => error,
+        Stop::Spent | Stop::LeftOut(_) => unreachable!("there was no limit, and every call was planned"),
+    };
+    if mode == ApplyMode::OnReach {
+        return on_reach(None).map_err(unlimited);
+    }
+    let calls = |inst: &Inst| matches!(inst, Inst::Call { .. } | Inst::CallIndirect { .. });
+    if !input.module.function(input.callee).blocks.iter().flat_map(|block| &block.insts).any(calls) {
+        return planned(None).map_err(unlimited);
+    }
+    // Loading the module has already written this much. Doubling keeps the two routes within eight times what the
+    // cheaper one needs, the least any factor gives (`docs/design/emitter.md`, "Two ways to copy calls").
+    let mut limit = allowance::loaded(input.module);
+    let replayed = match &block {
+        Some(block) => Tables::new(block.inputs.iter().copied()),
+        None => Tables::new(memory::register_wires(input.args)),
+    }
+    .is_some();
+    loop {
+        match planned(Some(limit)) {
+            Err(Stop::Spent) => {}
+            Err(Stop::Refused(error @ ApplyError::Unsupported { .. })) => return on_reach(None).map_err(|_| error),
+            result => return result.map_err(unlimited),
+        }
+        match on_reach(Some(limit)) {
+            Err(Stop::Spent) => limit = limit.saturating_mul(2),
+            // With a replay some input needs what was refused, and a plan would need it too.
+            Err(Stop::Refused(error)) if replayed => return Err(error),
+            Err(Stop::Refused(_)) => return planned(None).map_err(unlimited),
+            Err(stop @ Stop::LeftOut(_)) => return Err(unlimited(stop)),
+            Ok(compiled) => return Ok(compiled),
+        }
+    }
+}
+
+fn emit(
+    input: ApplyInput<'_>,
+    wires: &Layout,
+    mode: ApplyMode,
+    block: Option<BlockParts>,
+    program: &mut Program<'_>,
+    mut slots: Vec<Word>,
+) -> Result<CompiledApply, Stop> {
     let controls = block.as_ref().map_or_else(Vec::new, |block| block.controls.clone());
-    let (mut program, mut slots) = Program::check(&input, entry)?;
     let mut modular_work = modular_work::Work::default();
     let try_modular = mode == ApplyMode::Automatic
         && !program.has_dynamic_stack()
@@ -292,7 +386,7 @@ fn compile_local(
     }
     let values_checkpoint = circuit.checkpoint();
     let values_entry = if try_modular && input.entry_fault.is_none() && input.budget > 2 {
-        modular_values::Entry::capture(&input, &program, &slots, &memory, &block_inputs, &mut modular_work)
+        modular_values::Entry::capture(&input, program, &slots, &memory, &block_inputs, &mut modular_work)
     } else {
         None
     };
@@ -324,10 +418,11 @@ fn compile_local(
             Status::Running(_) if spent == input.budget => status = Status::Faulted(Fault::Budget),
             Status::Running(point) => {
                 let entry = if try_modular && candidate.is_none() && input.budget - spent > 2 {
-                    modular_loop::Candidate::remember(&program, &slots, point, spent, &circuit, &mut modular_work)
+                    modular_loop::Candidate::remember(program, &slots, point, spent, &circuit, &mut modular_work)
                 } else {
                     None
                 };
+                program.arrive(&circuit, &mut slots, point, &mut memory, ONE)?;
                 let step = program.step_in(&mut circuit, &slots, point, &mut memory, ONE)?;
                 memory.commit(&mut circuit);
                 if let Some(entry) = entry {
@@ -352,14 +447,8 @@ fn compile_local(
                             slots[slot.index()] = word;
                         }
                         let remaining = input.budget - spent - 1;
-                        let (mut copies, ticks) = machine::run(
-                            &mut circuit,
-                            &program,
-                            &mut slots,
-                            &mut memory,
-                            (next, succeeded),
-                            remaining,
-                        )?;
+                        let (mut copies, ticks) =
+                            machine::run(&mut circuit, program, &mut slots, &mut memory, (next, succeeded), remaining)?;
                         copies.faulted.extend(faults);
                         break Ok((
                             copies,
@@ -380,14 +469,14 @@ fn compile_local(
                         };
                         let remaining = input.budget - spent;
                         let (copies, ticks) =
-                            machine::run(&mut circuit, &program, &mut slots, &mut memory, (point, ONE), remaining)?;
+                            machine::run(&mut circuit, program, &mut slots, &mut memory, (point, ONE), remaining)?;
                         break Ok((copies, Construction::StepMachine { ticks }, refusal.reason()));
                     }
                     Step::Branch(..) => {
                         let remaining = input.budget - spent;
                         if let Some(candidate) = candidate.take()
                             && let Some((plan, checkpoint)) =
-                                candidate.prove(&input, &program, &memory, &mut modular_work)
+                                candidate.prove(&input, program, &memory, &mut modular_work)
                         {
                             if plan.skipped_empty_exit {
                                 alternative = Some((plan, checkpoint, memory.counts()));
@@ -413,7 +502,7 @@ fn compile_local(
                                 // With memory, control gates come first where they are tried at all.
                                 let save_first = has_calls && (!program.has_memory() || point.copy == 0);
                                 let mut saved =
-                                    if save_first && can_save { saved::Loop::prove(&program, point) } else { None };
+                                    if save_first && can_save { saved::Loop::prove(program, point) } else { None };
                                 let reason = if saved.is_some() {
                                     "one proved loop with fixed continuation and exit charges"
                                 } else if has_calls && point.copy == 0 {
@@ -422,39 +511,34 @@ fn compile_local(
                                     "copied calls use the shared step machine"
                                 } else {
                                     let checkpoint = circuit.checkpoint();
-                                    let reason = match controls::run(
-                                        &mut circuit,
-                                        &program,
-                                        &memory,
-                                        &slots,
-                                        point,
-                                        remaining,
-                                    ) {
-                                        Ok((copies, proved_passes)) => {
-                                            break Ok((
-                                                copies,
-                                                Construction::Controlled { proved_passes },
-                                                "qubit-dependent choices use controls within the shared budget",
-                                            ));
-                                        }
-                                        Err(controls::Failure::Control(refusal)) => {
-                                            if can_save && refusal == controls::Refusal::UnprovedLoop {
-                                                saved = saved::Loop::prove(&program, point);
+                                    let reason =
+                                        match controls::run(&mut circuit, program, &memory, &slots, point, remaining) {
+                                            Ok((copies, proved_passes)) => {
+                                                break Ok((
+                                                    copies,
+                                                    Construction::Controlled { proved_passes },
+                                                    "qubit-dependent choices use controls within the shared budget",
+                                                ));
                                             }
-                                            refusal.reason()
-                                        }
-                                        // Recheck the access against the exact shared clock.
-                                        Err(controls::Failure::Lowering(ApplyError::Unsupported {
-                                            route: DISPATCH_REQUIRED,
-                                            ..
-                                        })) => {
-                                            if can_save {
-                                                saved = saved::Loop::prove(&program, point);
+                                            Err(controls::Failure::Control(refusal)) => {
+                                                if can_save && refusal == controls::Refusal::UnprovedLoop {
+                                                    saved = saved::Loop::prove(program, point);
+                                                }
+                                                refusal.reason()
                                             }
-                                            DISPATCH_REQUIRED
-                                        }
-                                        Err(controls::Failure::Lowering(error)) => break Err(error),
-                                    };
+                                            // Recheck the access against the exact shared clock.
+                                            Err(controls::Failure::Lowering(ApplyError::Unsupported {
+                                                route: DISPATCH_REQUIRED,
+                                                ..
+                                            })) => {
+                                                if can_save {
+                                                    saved = saved::Loop::prove(program, point);
+                                                }
+                                                DISPATCH_REQUIRED
+                                            }
+                                            Err(controls::Failure::Lowering(error)) => break Err(error.into()),
+                                            Err(controls::Failure::LeftOut(point)) => break Err(Stop::LeftOut(point)),
+                                        };
                                     circuit.rewind(checkpoint);
                                     reason
                                 };
@@ -466,7 +550,7 @@ fn compile_local(
                                     );
                                     let run = plan.run(
                                         &mut circuit,
-                                        &program,
+                                        program,
                                         &mut loop_memory,
                                         &mut slots.clone(),
                                         remaining,
@@ -485,14 +569,15 @@ fn compile_local(
                                         Err(ApplyError::Unsupported { route: DISPATCH_REQUIRED, .. }) => {
                                             circuit.rewind(checkpoint);
                                         }
-                                        Err(error) => break Err(error),
+                                        Err(error) => break Err(error.into()),
                                     }
                                 }
                                 reason
                             }
                             ApplyMode::StepMachine => "step machine requested for a qubit-dependent jump",
+                            ApplyMode::OnReach => "calls copied where execution reaches them",
                         };
-                        break machine::run(&mut circuit, &program, &mut slots, &mut memory, (point, ONE), remaining)
+                        break machine::run(&mut circuit, program, &mut slots, &mut memory, (point, ONE), remaining)
                             .map(|(copies, ticks)| (copies, Construction::StepMachine { ticks }, reason));
                     }
                     Step::Return(word) => Status::Returned(program.returned(word, &memory)),
@@ -511,7 +596,7 @@ fn compile_local(
         let forward = circuit.forward_len();
         copies.write(&mut circuit, input.out.clone(), input.fault.clone(), &controls);
         if !wires.fits(&circuit) {
-            return Err(ApplyError::WireSpace);
+            return Err(ApplyError::WireSpace.into());
         }
         Ok((forward, construction, reason, memory.counts()))
     });
@@ -544,7 +629,7 @@ fn compile_local(
         }
     }
     if try_values
-        && let Some(plan) = values_entry.and_then(|entry| entry.prove(&input, &program, &mut modular_work))
+        && let Some(plan) = values_entry.and_then(|entry| entry.prove(&input, program, &mut modular_work))
         && modular_work.charge(plan.gate_bound(controls.len())).is_some()
     {
         let mut proposed = circuit.suffix(&values_checkpoint);

@@ -6,6 +6,7 @@ use std::fmt;
 use bennett_exec::{ApplyMemory, Wire};
 use bennett_ir::{DataSegment, Fault, Predicate, Width};
 
+use super::allowance::record;
 use super::bits::{Bit, Circuit, ONE, Word, ZERO, constant, definite};
 use super::identity::Identity;
 use super::truth::{Table, Tables};
@@ -113,7 +114,7 @@ impl<'a> Memory<'a> {
             current_bits: 0,
             shared_version: 0,
             pending: BTreeMap::new(),
-            proof: input.memory.and_then(|_| AddressProof::new(register_wires(input.args))),
+            proof: AddressProof::new(register_wires(input.args)),
         }
     }
 
@@ -127,7 +128,7 @@ impl<'a> Memory<'a> {
             }
         }
         self.counts.peak_nonconstant_bits = self.counts.peak_nonconstant_bits.max(self.current_bits);
-        self.proof = self.base.and_then(|_| AddressProof::new(inputs));
+        self.proof = AddressProof::new(inputs);
     }
 
     /// The current bits of each field `(address, bits)`, in order: the fields' values as the private memory
@@ -144,6 +145,19 @@ impl<'a> Memory<'a> {
             }
         }
         word
+    }
+
+    /// The values `word` has on the inputs with `guard` set, if the gates can be replayed on every input.
+    pub(super) fn possible(&mut self, circuit: &Circuit, word: &[Bit], guard: Bit) -> Option<BTreeSet<u128>> {
+        match self.proof.as_mut()?.values_under(circuit, word, guard) {
+            Ok(values) => values,
+            Err(_) => Some(BTreeSet::new()),
+        }
+    }
+
+    /// The bits the replay writes for each gate.
+    pub(super) fn replay_bits(&self) -> u64 {
+        self.proof.as_ref().map_or(0, |_| record::<Table>(1))
     }
 
     pub(super) fn counts(&self) -> MemoryCounts {
@@ -332,8 +346,9 @@ impl<'a> Memory<'a> {
         last: u64,
     ) -> Result<(Vec<u64>, bool), AccessError> {
         if let Some(proof) = &mut self.proof
-            && let Some(addresses) = proof.addresses_under(circuit, address, guard)?
+            && let Some(values) = proof.values_under(circuit, address, guard)?
         {
+            let addresses: Vec<_> = values.into_iter().map(|value| value as u64).collect();
             let outside = addresses.last().is_some_and(|&address| address > last);
             return Ok((addresses.into_iter().take_while(|&address| address <= last).collect(), outside));
         }
@@ -550,9 +565,6 @@ fn symbolic_bits(byte: &Byte) -> usize {
     byte.iter().filter(|bit| bit.wire().is_some()).count()
 }
 
-// Replays at most this many forward gates to prove an address.
-const PROOF_GATES: usize = 1 << 20;
-
 // Replay forward gates in parallel over every assignment of a small interface.
 // This can prove an address constant only on the inputs executing its access.
 #[derive(Clone)]
@@ -567,7 +579,7 @@ impl AddressProof {
     }
 
     fn active(&mut self, circuit: &Circuit, guard: Bit) -> Result<Option<Table>, AccessError> {
-        if !circuit.fits() || circuit.forward_len() > PROOF_GATES {
+        if !circuit.fits() {
             return Ok(None);
         }
         for gate in &circuit.forward_gates()[self.read_gates..] {
@@ -583,27 +595,27 @@ impl AddressProof {
         Ok(Some(mask))
     }
 
-    fn addresses_under(
+    fn values_under(
         &mut self,
         circuit: &Circuit,
-        address: &[Bit],
+        word: &[Bit],
         guard: Bit,
-    ) -> Result<Option<BTreeSet<u64>>, AccessError> {
+    ) -> Result<Option<BTreeSet<u128>>, AccessError> {
         let Some(mask) = self.active(circuit, guard)? else { return Ok(None) };
-        let values: Vec<_> = address.iter().map(|&bit| self.tables.bit(bit)).collect();
-        let mut addresses = BTreeSet::new();
+        let tables: Vec<_> = word.iter().map(|&bit| self.tables.bit(bit)).collect();
+        let mut values = BTreeSet::new();
         for (pack, mut enabled) in mask.into_iter().enumerate() {
             while enabled != 0 {
                 let assignment = 1u64 << enabled.trailing_zeros();
-                let addr = values
+                let value = tables
                     .iter()
                     .enumerate()
-                    .fold(0, |address, (bit, value)| address | u64::from(value[pack] & assignment != 0) << bit);
-                addresses.insert(addr);
+                    .fold(0, |value, (bit, table)| value | u128::from(table[pack] & assignment != 0) << bit);
+                values.insert(value);
                 enabled &= !assignment;
             }
         }
-        Ok(Some(addresses))
+        Ok(Some(values))
     }
 
     fn constant_under(&mut self, circuit: &Circuit, word: &[Bit], guard: Bit) -> Result<u64, AccessError> {

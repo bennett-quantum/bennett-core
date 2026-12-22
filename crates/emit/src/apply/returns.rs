@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use bennett_ir::{FuncId, Inst, ValidModule};
 
+use super::allowance::Allowance;
 use super::bits::Word;
 use super::symbolic::{Frame, before_instruction_fault};
 
@@ -26,16 +27,18 @@ struct Summary {
 pub(super) struct Returns<'a> {
     module: &'a ValidModule,
     summaries: Vec<Summary>,
+    allowance: Rc<Allowance>,
     #[cfg(test)]
     pub(super) work: usize,
 }
 
 impl<'a> Returns<'a> {
-    pub(super) fn new(module: &'a ValidModule) -> Self {
+    pub(super) fn new(module: &'a ValidModule, allowance: Rc<Allowance>) -> Self {
         let summaries = module.functions.iter().map(|_| Summary::default()).collect();
         Self {
             module,
             summaries,
+            allowance,
             #[cfg(test)]
             work: 0,
         }
@@ -61,12 +64,16 @@ impl<'a> Returns<'a> {
         let mut pending = Vec::new();
         self.schedule(callee, &mut pending);
         while let Some(function) = pending.pop() {
+            // The planner stops as soon as it sees that the allowance is spent.
+            if self.allowance.spent() {
+                return;
+            }
             let index = function.index();
             if matches!(self.summaries[index].result, ReturnStatus::MayReturn) {
                 continue;
             }
             let mut dependencies = BTreeSet::new();
-            let proof = Frame::return_analysis(self.module, function, |target| {
+            let (proof, written) = Frame::return_analysis(self.module, function, |target| {
                 #[cfg(test)]
                 {
                     self.work += 1;
@@ -77,6 +84,7 @@ impl<'a> Returns<'a> {
                 }
                 can_return
             });
+            self.allowance.charge_words(written);
             let summary = &mut self.summaries[index];
             if let Some(proof) = proof {
                 summary.result = ReturnStatus::Stops(proof.into());
@@ -125,6 +133,7 @@ mod tests {
 
     use bennett_ir::load;
 
+    use super::super::allowance::Allowance;
     use super::super::calls::Program;
     use super::super::{ApplyInput, Argument};
 
@@ -154,7 +163,8 @@ mod tests {
             memory: None,
             scratch_start: 14,
         };
-        let (program, _) = Program::check(&input, &Default::default()).expect("plan the sequence");
+        let (program, _) =
+            Program::check(&input, &Default::default(), Allowance::new(None), None).expect("plan the sequence");
         assert_eq!(program.frames().count(), CALLS + 2);
         assert_eq!(program.return_analysis_work, CALLS);
     }

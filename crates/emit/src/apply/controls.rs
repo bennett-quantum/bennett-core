@@ -17,6 +17,8 @@ mod facts;
 pub(super) enum Failure {
     Control(Refusal),
     Lowering(ApplyError),
+    /// The routes pass this call, which the plan left out.
+    LeftOut(Point),
 }
 
 impl From<ApplyError> for Failure {
@@ -33,6 +35,7 @@ pub(super) enum Refusal {
     UnequalCharges,
     MultiwayDispatch,
     IndirectDispatch,
+    CallLeftOut,
 }
 
 impl Refusal {
@@ -43,6 +46,7 @@ impl Refusal {
             Self::RepeatedContinuation => "conditional routes would emit shared code more than once",
             Self::MultiwayDispatch => "qubit-dependent switch uses multiway dispatch",
             Self::IndirectDispatch => "qubit-dependent indirect call uses multiway dispatch",
+            Self::CallLeftOut => "a conditional call that no input enters is not planned",
             Self::UnequalCharges => "unequal route lengths can exhaust the budget after a join",
         }
     }
@@ -190,7 +194,8 @@ impl Controls<'_, '_, '_> {
                     }
                     route.point = next;
                 }
-                Step::Inactive => unreachable!("this lowering does not access memory"),
+                Step::Inactive if self.program.asks() => return Err(Failure::LeftOut(point)),
+                Step::Inactive => return Err(Failure::Control(Refusal::CallLeftOut)),
                 Step::Switch(..) => return Err(Failure::Control(Refusal::MultiwayDispatch)),
                 Step::Indirect(..) => return Err(Failure::Control(Refusal::IndirectDispatch)),
                 Step::Branch(condition, yes, no) => {

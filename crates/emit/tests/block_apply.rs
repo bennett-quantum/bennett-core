@@ -1259,10 +1259,10 @@ func @recursive(i64 %a) -> i64 {\nentry:\n    %n = call @recursive(%a)\n    ret 
 }
 
 /// A function pointer loaded after a jump is not one the planner knows (the entry-block rule covers loads before
-/// any jump, store or call): with a recursive function of the pointer's type beside it, the apply is refused by
-/// name, not compiled wrongly. A debt in `docs/DEBTS.md`, "Gate emitter".
+/// any jump, store or call). With a recursive function of the pointer's type beside it, the calls are copied
+/// where execution reaches them.
 #[test]
-fn a_pointer_loaded_after_a_jump_is_refused_by_name() {
+fn a_pointer_loaded_after_a_jump_calls_its_function() {
     let identity = load(
         &Case {
             registers: &[8],
@@ -1291,7 +1291,7 @@ func @recursive(i64 %a) -> i64 {\nentry:\n    %n = call @recursive(%a)\n    ret 
     %byte = trunc i64 %v to i8
     store i8 %byte, %o
     ret";
-    for (prefix, planned) in [("", true), ("    br read\nread:\n", false)] {
+    for prefix in ["", "    br read\nread:\n"] {
         let body = format!("{prefix}{load_and_call}");
         let case = Case {
             registers: &[8],
@@ -1309,12 +1309,8 @@ func @recursive(i64 %a) -> i64 {\nentry:\n    %n = call @recursive(%a)\n    ret 
         assert_eq!(before.quantum.amplitudes[0].0[0], 7, "{prefix:?}");
         for mode in MODES {
             let (actual, after, _) = emitted(&module, mode);
-            if planned {
-                assert_eq!(actual, expected, "{mode:?}");
-                assert_eq!(after.quantum.amplitudes, before.quantum.amplitudes, "{mode:?}");
-            } else {
-                assert!(format!("{actual:?}").contains("recursive call frames"), "{mode:?}: {actual:?}");
-            }
+            assert_eq!(actual, expected, "{prefix:?}, {mode:?}");
+            assert_eq!(after.quantum.amplitudes, before.quantum.amplitudes, "{prefix:?}, {mode:?}");
         }
     }
 }
@@ -1577,7 +1573,9 @@ entry:
             let construction = compiled[0].1.construction;
             match mode {
                 ApplyMode::Automatic => assert_eq!(construction, automatic),
-                ApplyMode::StepMachine => assert!(matches!(construction, Construction::StepMachine { .. })),
+                ApplyMode::StepMachine | ApplyMode::OnReach => {
+                    assert!(matches!(construction, Construction::StepMachine { .. }))
+                }
             }
         }
     }

@@ -1438,11 +1438,11 @@ done:
 }
 
 #[test]
-#[ignore = "heavy: 2^20 gate replay cutoff"]
-fn address_replay_includes_the_gate_limit_and_stops_above_it() {
-    const LIMIT: u64 = 1 << 20;
+#[ignore = "heavy: more than 2^20 gates"]
+fn address_replay_follows_more_than_a_million_gates() {
+    const GATES: u64 = 1 << 20;
     const XORS_PER_PASS: u64 = 64;
-    const PASSES: u64 = LIMIT / (16 * XORS_PER_PASS);
+    const PASSES: u64 = GATES / (16 * XORS_PER_PASS);
     const PADDING_END: u64 = 8 + (XORS_PER_PASS + 3) * PASSES;
     let padding = (0..XORS_PER_PASS).map(|i| format!("    %padding{i} = xor i8 %pad, %rotated\n")).collect::<String>();
     let module = load(&format!(
@@ -1502,24 +1502,14 @@ done:
 
     // Each XOR uses two CNOTs per bit. The budget fault at the end of the
     // padding adds its XOR, and the reverse path repeats the padding.
-    let padded = compile(0, PADDING_END).expect("emit the padding at the replay limit");
-    assert_eq!(padded.block.ops().len() as u64, 2 * LIMIT + 2 + u64::from(Fault::Budget.code().count_ones()));
+    let padded = compile(0, PADDING_END).expect("emit the padding");
+    assert_eq!(padded.block.ops().len() as u64, 2 * GATES + 2 + u64::from(Fault::Budget.code().count_ones()));
 
-    // The extra AND adds one gate. Only replay can exclude undeclared byte 32.
-    let budget = PADDING_END + 16;
-    assert!(
-        matches!(
-            compile(1, budget),
-            Err(ApplyError::Unsupported {
-                operation: "load",
-                route: "a proved address bound within a declared memory region",
-                ..
-            })
-        ),
-        "address proof must fall back above the gate limit"
-    );
-    let at_limit = compile(0, budget).expect("the guard proves address 33 at the gate limit");
-    assert_eq!(at_limit.memory.varying_loads, 0);
+    // Only the replay can exclude undeclared byte 32.
+    for extra in [0, 1] {
+        let compiled = compile(extra, PADDING_END + 16).expect("the guard proves address 33");
+        assert_eq!(compiled.memory.varying_loads, 0);
+    }
 }
 
 #[test]

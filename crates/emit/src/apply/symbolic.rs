@@ -132,48 +132,52 @@ impl<'a> Frame<'a> {
         module: &'a ValidModule,
         callee: FuncId,
         mut can_return: impl FnMut(FuncId) -> bool,
-    ) -> Option<Vec<Option<Word>>> {
+    ) -> (Option<Vec<Option<Word>>>, usize) {
         let frame = Self::for_analysis(module, callee);
         let inputs = module.function(callee).params.iter().map(|_| None);
-        Constants::analyze(&frame, inputs, |target, _| {
+        let constants = Constants::analyze(&frame, inputs, |_, target, _| {
             if can_return(target) { CallResult::Returns(Vec::new()) } else { CallResult::Stops }
-        })
-        .into_stopping_proof()
+        });
+        let written = constants.written();
+        (constants.into_stopping_proof(), written)
     }
 
     pub(super) fn check(
         module: &'a ValidModule,
         callee: FuncId,
         input: impl Iterator<Item = Option<Word>>,
-        proofs: &mut CallProofs<'a>,
+        proofs: &mut CallProofs<'a, '_>,
         entry: &EntryBytes<'_>,
+        node: Option<usize>,
     ) -> Result<Self, ApplyError> {
         let mut frame = Self::for_analysis(module, callee);
         frame.check_instructions()?;
-        frame.constants = Constants::for_emission(&frame, input, proofs, entry);
+        frame.constants = Constants::for_emission(&frame, input, proofs, entry, node);
         Ok(frame)
     }
 
     fn check_instructions(&self) -> Result<(), ApplyError> {
-        for (index, block) in self.module.function(self.callee).blocks.iter().enumerate() {
-            let block_id = BlockId(index as u32);
-            for (index, inst) in block.insts.iter().enumerate() {
-                if let Some((operation, route)) = unsupported(inst) {
-                    return Err(self.error(Point { block: block_id, index, copy: 0 }, operation, route));
-                }
+        (0..self.module.function(self.callee).blocks.len())
+            .try_for_each(|index| self.check_block(BlockId(index as u32)))
+    }
+
+    pub(super) fn check_block(&self, id: BlockId) -> Result<(), ApplyError> {
+        let block = self.module.function(self.callee).block(id);
+        for (index, inst) in block.insts.iter().enumerate() {
+            if let Some((operation, route)) = unsupported(inst) {
+                return Err(self.error(Point { block: id, index, copy: 0 }, operation, route));
             }
-            let (operation, route) = match &block.term {
-                Terminator::Jump(_)
-                | Terminator::Branch { .. }
-                | Terminator::Switch { .. }
-                | Terminator::Return(_)
-                | Terminator::Exit(_)
-                | Terminator::Fault(_) => continue,
-                Terminator::Longjmp { .. } => ("longjmp", "non-local control and memory"),
-            };
-            return Err(self.error(Point { block: block_id, index: block.insts.len(), copy: 0 }, operation, route));
         }
-        Ok(())
+        let (operation, route) = match &block.term {
+            Terminator::Jump(_)
+            | Terminator::Branch { .. }
+            | Terminator::Switch { .. }
+            | Terminator::Return(_)
+            | Terminator::Exit(_)
+            | Terminator::Fault(_) => return Ok(()),
+            Terminator::Longjmp { .. } => ("longjmp", "non-local control and memory"),
+        };
+        Err(self.error(Point { block: id, index: block.insts.len(), copy: 0 }, operation, route))
     }
 
     pub(super) fn step(
@@ -279,9 +283,10 @@ impl<'a> Frame<'a> {
                     None => Step::Branch(bit, if_true, if_false),
                 }
             }
-            Terminator::Switch { value, .. } => {
+            Terminator::Switch { value, cases, default, .. } => {
                 let selector = read(value);
-                let mut edges = self.constants.switch_edges(point.block).clone();
+                let proved = self.constants.switch_edges(point.block).cloned();
+                let mut edges = proved.unwrap_or_else(|| Edges::new(cases, default));
                 edges.retain_possible(&selector);
                 if let ([], Some(default)) = (edges.cases.as_slice(), edges.default) {
                     Step::Jump(default)

@@ -386,7 +386,7 @@ fn saved_decisions_preserve_first_returns_at_exact_collatz_cutoffs() {
                     compiled.construction,
                     Construction::SavedDecisions { decisions: budget.checked_sub(5).map_or(0, |rest| rest / 9 + 1) },
                 ),
-                ApplyMode::StepMachine => {
+                ApplyMode::StepMachine | ApplyMode::OnReach => {
                     assert_eq!(compiled.construction, Construction::StepMachine { ticks: budget - 3 })
                 }
             }
@@ -428,7 +428,7 @@ fn collatz_eight_bit_budget_sweep_and_counts() {
                     [counts.one_qubit, counts.two_qubit, counts.toffoli, counts.peak_qubits as u128, counts.depth];
                 let recorded = match mode {
                     ApplyMode::Automatic => [5_748, 24_222, 16_146, 12_178, 3_781],
-                    ApplyMode::StepMachine => [8_410, 53_269, 65_688, 26_888, 44_745],
+                    ApplyMode::StepMachine | ApplyMode::OnReach => [8_410, 53_269, 65_688, 26_888, 44_745],
                 };
                 assert_eq!(measured, recorded);
                 assert_eq!(counts.zero_released_qubits, counts.peak_qubits as u128 - 21);
@@ -490,7 +490,7 @@ fn collatz_circuits_match_machine_meaning_after_each_apply() {
                     ApplyMode::Automatic => {
                         Construction::SavedDecisions { decisions: budget.checked_sub(5).map_or(0, |rest| rest / 9 + 1) }
                     }
-                    ApplyMode::StepMachine => Construction::StepMachine { ticks: budget - 3 },
+                    ApplyMode::StepMachine | ApplyMode::OnReach => Construction::StepMachine { ticks: budget - 3 },
                 };
                 assert_eq!(selections, [expected, expected]);
                 emitted.reverse().expect("the two applied gate operations can be undone");
