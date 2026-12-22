@@ -26,7 +26,7 @@ On `3399d320`, `cargo test` had 915 passed, 0 failed and 17 ignored. `front/test
 
 ## Next steps
 
-In the order the maintainer confirmed on 2026-12-22; its first step, Collatz, [is done](docs/records/2026-12-22-collatz.md).
+In the order the maintainer confirmed on 2026-12-22; its first step, Collatz, [is done](docs/records/2026-12-22-collatz.md), and its [width analysis](docs/records/2026-12-22-widths.md) has a derived limit.
 See [the stop](docs/records/2026-11-29-stop.md) and [the branches settled](docs/records/2026-11-30-settled-branches.md) for archived branch findings.
 
 1. **SQLite in gates, step 1:** the audit's fixes with a proof-credit rule that keeps every call `main` compiles;
@@ -44,17 +44,8 @@ See [the stop](docs/records/2026-11-29-stop.md) and [the branches settled](docs/
 7. **The limits:** the constants table with its scanner gaps closed (S1–S7); outside the emitter, M1, B13, B16, the
    stand-in's `strtok_r` and the column bound (they passed review), then the memory allowance (B12) checked inside a
    gate too, without refusing a program `main` runs; the test tolerances, none wider than its derivation; the
-   emitter's caps (B3 to B11) after [question 11](docs/records/2026-12-01-decisions.md#question-11), no row worse than `main`.
+   emitter's caps (B3 to B11) by [question 11's unit](docs/records/2026-12-22-decisions.md#question-11), no row worse than `main`.
 8. **[Front and runtime debts](docs/DEBTS.md)**, in their order.
-
-## Open question
-
-**The limit of the saved-decision width analysis (question 11).** The maintainer's answer on 2026-12-22: no magic numbers, a
-derived lower bound as the target. [The derivation](docs/records/2026-12-22-width-floor.md) gives a target of 15,274 Toffolis for Collatz (20,252 today) and
-a rule without a step limit: evaluate each pass on all inputs at once, which writes no more bits than the emission it
-replaces. A prototype reaches 16,286 and is never dearer than today on what was measured. Not built. Left to the
-maintainer: whether bits written, with a gate charged at its record, is the unit; and whether the emitter may use a
-table circuit when an exact analysis has finished (148 Toffolis for this Collatz, but only for few input qubits).
 
 ## Where to look
 

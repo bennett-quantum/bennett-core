@@ -21,7 +21,7 @@ layer's debts and refusals went with it.
 **Emitter.**
 - † Refused inside emitted `apply`: recursion and more than 16,384 copied slots and program points, `retaddr`,
   `setjmp`/`longjmp`, a varying address with no proved bound, an impossible recursive target from joined address
-  bits. Saved decisions trace at most eight input qubits and 2^20 attempts; the modular value proof enumerates at
+  bits. An address proof replays at most 2^20 gates; the modular value proof enumerates at
   most eight exponent qubits; the call planner knows the block's bytes only in the entry block. These limits are
   bare and the rule forbids them ([the maintainer's decision](DECISIONS.md)); the replacements written for them were archived
   ([Next steps](../HANDOFF.md#next-steps), 1 and 7).
