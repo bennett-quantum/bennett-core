@@ -49,13 +49,12 @@ See [the stop](docs/records/2026-11-29-stop.md) and [the branches settled](docs/
 
 ## Open question
 
-**For the maintainer, now that the Collatz step is built and measured** ([record](docs/records/2026-12-22-collatz.md#for-question-11)): the
-saved-decision width analysis costs more than the emission it would replace in most measured cases (11 to 58 times on
-Collatz over the private block, at most 0.12 s; 23.5 at nine input qubits), and on Collatz it takes the count from
-45,390 Toffolis to 20,252. So its cap (B6) and the work allowance (B8) cannot be replaced by "a proof spends at most the
-replaced emission" without making rows worse. Keep a stated allowance for that one analysis (a definition the maintainer
-accepts), emit both and keep the cheaper (about twice the time), or charge per input against a bound on the
-saving (none written yet)?
+**The limit of the saved-decision width analysis (question 11).** The maintainer's answer on 2026-12-22: no magic numbers, a
+derived lower bound as the target. [The derivation](docs/records/2026-12-22-width-floor.md) gives a target of 15,274 Toffolis for Collatz (20,252 today) and
+a rule without a step limit: evaluate each pass on all inputs at once, which writes no more bits than the emission it
+replaces. A prototype reaches 16,286 and is never dearer than today on what was measured. Not built. Left to the
+maintainer: whether bits written, with a gate charged at its record, is the unit; and whether the emitter may use a
+table circuit when an exact analysis has finished (148 Toffolis for this Collatz, but only for few input qubits).
 
 ## Where to look
 
