@@ -1,8 +1,8 @@
 # bennett-core
 
-One workspace for the Bennett toolchain: ordinary programs, a few external calls for the quantum operations (the
-handle interface), and a toolchain that decides what runs classically, reversibly or coherently. Each piece of
-plumbing exists once, behind a module boundary.
+One workspace for the Bennett toolchain. An ordinary function, with its loops, memory and library calls, becomes a
+quantum operation on the qubits the program names ([what Bennett is for](docs/VISION.md)); the quantum operations are
+a few external calls, the handle interface. Each piece of plumbing exists once, behind a module boundary.
 
 The device program is the quantum circuit model driven by ordinary code: ordinary code issues `qalloc`, gates,
 `measure` and `qfree` (the partial trace), and `apply` runs an ordinary function for each definite value of its

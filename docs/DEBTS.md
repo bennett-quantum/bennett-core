@@ -6,7 +6,7 @@ layer's debts and refusals went with it.
 **Left by the old layer's removal (2026-12-01).**
 - The old tests of a property worth keeping (157 by the archived match), the two shapes' comparison programs and
   the coherent class restated with tests: [What is promised about coherence](design/model.md#what-is-promised-about-coherence) now lists only the shapes the handle interface provides
-  and marks the others as owed ([Next steps](../HANDOFF.md#next-steps), 2). The Collatz count ([Next steps](../HANDOFF.md#next-steps), 1).
+  and marks the others as owed ([Next steps](../HANDOFF.md#next-steps), 4). The Collatz count ([Next steps](../HANDOFF.md#next-steps), 1).
 - A 1-byte `memset` of a variable value became one store only as a side effect of the old classification; it is now
   a one-pass loop (GCC `memset-2`, +0.8% steps, same result). Route: lower small fixed-size `memset`, `memcpy` and
   `memmove` as plain stores in the shared lowering.
@@ -24,7 +24,7 @@ layer's debts and refusals went with it.
   bits. Saved decisions trace at most eight argument qubits and 2^20 attempts; the modular value proof enumerates at
   most eight exponent qubits; the call planner knows the block's bytes only in the entry block. These limits are
   bare and the rule forbids them ([the maintainer's decision](DECISIONS.md)); the replacements written for them were archived
-  ([Next steps](../HANDOFF.md#next-steps), 6 and 7).
+  ([Next steps](../HANDOFF.md#next-steps), 2 and 8).
 - Collatz in handle form takes the step machine, not saved decisions, since the emitter tries saved decisions only
   for an applied function without memory: 150,974 Toffolis against 20,252. Route: saved decisions over the
   private block, as the prototypes do ([question 11](records/2026-12-01-decisions.md#question-11)).
@@ -52,7 +52,7 @@ layer's debts and refusals went with it.
 - A whole-register measurement or a register-form `apply` operand over 128 qubits is refused (route: slice
   measurement, or a copy into a narrower register). † `out_of_handles` is tested by the device only.
 - The simulator's live-qubit total is capped at 2^32 − 1 by its 32-bit counters, below what the device admits
-  (route: 64-bit counts, written on the archived `o19-limtools` and passed review there; [Next steps](../HANDOFF.md#next-steps), 6).
+  (route: 64-bit counts, written on the archived `o19-limtools` and passed review there; [Next steps](../HANDOFF.md#next-steps), 8).
 
 **Front (handle path) and driver.**
 - † The mark says where a function was compiled, not that nobody forged it in hand-written IR. † Refused by name: a

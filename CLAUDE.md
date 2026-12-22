@@ -1,6 +1,6 @@
 # bennett-core
 
-Read `HANDOFF.md`, `README.md`, then `docs/design/`. Earlier vision: `docs/history/NorthStar.md`. Dated records: `docs/records/README.md`.
+Read `docs/VISION.md`, `HANDOFF.md`, `README.md`, then `docs/design/`. Earlier vision: `docs/history/NorthStar.md`. Dated records: `docs/records/README.md`.
 
 This workspace is the project's current focus. The sibling `bennett-*` repositories are a read-only archive.
 

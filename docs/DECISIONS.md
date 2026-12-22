@@ -2,6 +2,8 @@
 
 Newest first. The dated records preserve the full decisions and the history of earlier choices.
 
+- **2026-12-22 · Maintainer** — Take [the vision](VISION.md) as it stands: any ordinary function can be a quantum operation. [Full text](records/2026-12-22-decisions.md#the-vision)
+- **2026-12-22 · Maintainer** — Close the Collatz cost first, then measure SQLite in gates against the number of rows, then the rest in its earlier order. [Full text](records/2026-12-22-decisions.md#the-order-of-work)
 - **2026-12-01 · Maintainer** — Land small revertable commits as soon as the four checks pass, read the diff after landing, and fix forward or revert a red main. [Full text](records/2026-12-01-decisions.md#decisions-in-force)
 - **2026-12-01 · Maintainer** — Remove the old layer first, then lay out the code and documents, carrying forward what the removal owes. [Full text](records/2026-12-01-decisions.md#decisions-in-force)
 - **2026-12-01 · Maintainer** — Confirm the advisor’s decisions except the removal order. [Full text](records/2026-12-01-decisions.md#question-1)
