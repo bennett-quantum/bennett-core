@@ -5,8 +5,9 @@ use std::collections::BTreeSet;
 use bennett_ir::BlockId;
 
 use super::ApplyInput;
-use super::bits::{Bit, Circuit, Word, definite};
+use super::bits::{Bit, Circuit, ONE, Word, definite};
 use super::calls::{Program, arguments};
+use super::memory::Memory;
 use super::ranges;
 use super::symbolic::{Point, Step};
 
@@ -22,10 +23,23 @@ pub(super) struct Bounds {
     pub(super) last_attempt: Option<u64>,
 }
 
-pub(super) fn analyze(program: &Program<'_>, input: &ApplyInput<'_>, count: usize, limit: usize) -> Option<Bounds> {
+/// Traces every input from the entry, where the private memory is `entry`.
+pub(super) fn analyze(
+    program: &Program<'_>,
+    input: &ApplyInput<'_>,
+    entry: &Memory<'_>,
+    count: usize,
+    limit: usize,
+) -> Option<Bounds> {
     let args = arguments(input);
     // Enumerate the physical input qubits, including any overlapping argument slices.
-    let wires = args.iter().flatten().filter_map(|bit| bit.wire().map(|(wire, _)| wire)).collect::<BTreeSet<_>>();
+    let wires = args
+        .iter()
+        .flatten()
+        .copied()
+        .chain(entry.bits())
+        .filter_map(|bit| bit.wire().map(|(wire, _)| wire))
+        .collect::<BTreeSet<_>>();
     if wires.len() > MAX_INPUT_BITS {
         return None;
     }
@@ -35,24 +49,24 @@ pub(super) fn analyze(program: &Program<'_>, input: &ApplyInput<'_>, count: usiz
     let mut attempts = limit;
     let mut last_attempt = Some(0u64);
     for assignment in 0..1 << wires.len() {
-        let args = args.iter().map(|word| {
-            word.iter()
-                .map(|bit| match bit.wire() {
-                    None => *bit,
-                    Some((wire, inverted)) => {
-                        let index = wires.binary_search(&wire).expect("input wire");
-                        Bit::Constant((assignment & (1 << index) != 0) ^ inverted)
-                    }
-                })
-                .collect::<Word>()
-        });
+        let value = |bit: Bit| match bit.wire() {
+            None => bit,
+            Some((wire, inverted)) => {
+                let index = wires.binary_search(&wire).expect("input wire");
+                Bit::Constant((assignment & (1 << index) != 0) ^ inverted)
+            }
+        };
+        let args = args.iter().map(|word| word.iter().map(|&bit| value(bit)).collect::<Word>());
         let mut slots = program.root().initial(args);
+        let mut memory = entry.assigned(value);
         slots.resize_with(count, Vec::new);
         let mut point = Point::entry(BlockId(0));
         let mut stopped = None;
         for spent in 0..input.budget {
             attempts = attempts.checked_sub(1)?;
-            point = match program.step(&mut circuit, &slots, point).ok()? {
+            let step = program.step_in(&mut circuit, &slots, point, &mut memory, ONE).ok()?;
+            memory.commit(&mut circuit);
+            point = match step {
                 Step::Write(next, dst, word) => {
                     let bits = ranges::bits(definite(&word)?);
                     let width = &mut widths[dst.index()];

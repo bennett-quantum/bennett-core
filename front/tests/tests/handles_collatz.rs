@@ -5,12 +5,9 @@
 //! - the state after the `apply`, amplitude by amplitude, against the device's direct evaluation of it;
 //! - bit by bit on all 256 inputs with a zero and a patterned destination (the preserved input, the XOR of the
 //!   step count or the budget's fault code, the cleared scratch), against the outputs the direct evaluation gave;
-//! - its construction, asserted as it is today: the step machine (definite control for a budget that ends every
-//!   input before its first choice). The old form's program (an applied call of the
-//!   marker interface, `emitted_collatz.rs`) got saved decisions; the emitter takes saved decisions only for an
-//!   applied function without memory, and an `apply` to a block always has memory (the block). That is a cost
-//!   debt, not a wrong result: the circuits agree with the direct evaluation on every input. A change of the
-//!   construction fails here, so that the test is updated with the new row.
+//! - its construction: saved decisions, the block's bytes read and written at constant addresses (definite
+//!   control for a budget that ends every input before its first choice). A change of the construction fails
+//!   here, so that the test is updated with the new row.
 //!
 //! The budgets are measured, not guessed: `collatz_one` applies the function to one definite value with an
 //! unbounded budget, and the device's step report gives that input's step count.
@@ -45,10 +42,8 @@ const TOLERANCE: f64 = 1e-12;
 
 /// Per level: the longest return in steps, and the circuit's one-qubit, two-qubit and Toffoli gates, peak qubits
 /// (with the 21 interface qubits) and depth at that budget (measured).
-const LONGEST: [(&str, u64, [u128; 5]); 2] = [
-    ("O0", 1_153, [7_720, 136_223, 150_974, 62_193, 99_217]),
-    ("O2", 1_151, [8_224, 133_355, 145_304, 60_879, 99_089]),
-];
+const LONGEST: [(&str, u64, [u128; 5]); 2] =
+    [("O0", 1_153, [14_152, 36_875, 20_252, 15_327, 7_001]), ("O2", 1_151, [14_152, 36_875, 20_252, 15_327, 7_001])];
 
 /// Compiles `collatz.c` through `bennett-cc` and `bennett-front` at one level.
 fn compile(level: &str, flags: &[&str]) -> ValidModule {
@@ -174,7 +169,7 @@ fn check_budget(module: &ValidModule, budget: u64) -> (CompiledApply, GateBlock)
     let [(compiled, interface)] = <[_; 1]>::try_from(capture.compiled).expect("one compiled apply");
     assert!(
         // Definite only for a budget that ends every input before its first qubit-dependent choice.
-        matches!(compiled.construction, Construction::StepMachine { .. } | Construction::Definite),
+        matches!(compiled.construction, Construction::SavedDecisions { .. } | Construction::Definite),
         "B={budget}: {}: {}",
         compiled.construction,
         compiled.reason
@@ -240,35 +235,45 @@ fn collatz_in_handle_form_agrees_with_direct_evaluation() {
         for budget in [steps - 1, steps, steps + 1] {
             let (compiled, _) = check_budget(&module, budget);
             println!("{level} B={budget}: {}", compiled.construction);
-            assert!(matches!(compiled.construction, Construction::StepMachine { .. }), "{level} B={budget}");
+            assert!(matches!(compiled.construction, Construction::SavedDecisions { .. }), "{level} B={budget}");
         }
     }
 }
 
 /// Every distinct return budget: one short of, at, and one over each input's return, and zero, and one update
-/// beyond the longest return; at the longest return the counts are asserted (`LONGEST`). The old form's row at its
-/// longest return (`B = 1,150`, saved decisions): 14,152 one-qubit, 36,875 two-qubit, 20,252 Toffolis, peak 15,327,
-/// depth 7,001. A step machine's circuit grows with the budget, so the old check that a budget one update beyond
-/// the last return gives the same circuit does not hold and is replaced by the check of that budget's circuit.
-#[test]
-#[ignore = "sweeps all distinct return budgets over all 256 inputs at both levels"]
-fn collatz_in_handle_form_budget_sweep_and_counts() {
-    for (level, flags) in LEVELS {
-        let module = compile(level, flags);
-        let steps: Vec<u64> = (0..INPUTS).map(|x| steps_of(&module, x)).collect();
-        let longest = *steps.iter().max().expect("inputs");
-        // One update: 2 takes one, 4 two.
-        let update = steps[4] - steps[2];
-        let budgets: BTreeSet<u64> = steps.iter().flat_map(|&s| [s - 1, s, s + 1]).chain([0]).collect();
-        println!("{level}: {} budgets, longest return {longest} steps, one update {update} steps", budgets.len());
-        let (compiled, isolated) = check_budget(&module, longest);
-        let c = counts(&isolated);
-        println!("{level} B={longest}, {}: {c:?}", compiled.construction);
-        let row = [c.one_qubit, c.two_qubit, c.toffoli, u128::from(c.peak_qubits), c.depth];
-        let expected = LONGEST.iter().find(|(l, ..)| *l == level).expect("a row");
-        assert_eq!((longest, row), (expected.1, expected.2), "{level}: the counts at the longest return");
-        for budget in budgets.into_iter().chain([longest + update]).filter(|&b| b != longest) {
-            check_budget(&module, budget);
-        }
+/// beyond the longest return; at the longest return the counts are asserted (`LONGEST`), the counts the removed
+/// marker interface's form of the program had at its longest return (`B = 1,150`). One update beyond the last
+/// return the circuit is the same, since no input is still running.
+fn budget_sweep_and_counts(level: &str) {
+    let (_, flags) = LEVELS.iter().find(|(l, _)| *l == level).expect("a level");
+    let module = compile(level, flags);
+    let steps: Vec<u64> = (0..INPUTS).map(|x| steps_of(&module, x)).collect();
+    let longest = *steps.iter().max().expect("inputs");
+    // One update: 2 takes one, 4 two.
+    let update = steps[4] - steps[2];
+    let budgets: BTreeSet<u64> = steps.iter().flat_map(|&s| [s - 1, s, s + 1]).chain([0]).collect();
+    println!("{level}: {} budgets, longest return {longest} steps, one update {update} steps", budgets.len());
+    let (compiled, isolated) = check_budget(&module, longest);
+    let c = counts(&isolated);
+    println!("{level} B={longest}, {}: {c:?}", compiled.construction);
+    let row = [c.one_qubit, c.two_qubit, c.toffoli, u128::from(c.peak_qubits), c.depth];
+    let expected = LONGEST.iter().find(|(l, ..)| *l == level).expect("a row");
+    assert_eq!((longest, row), (expected.1, expected.2), "{level}: the counts at the longest return");
+    let (_, beyond) = check_budget(&module, longest + update);
+    assert_eq!(beyond.ops(), isolated.ops(), "{level}: one update beyond the longest return");
+    for budget in budgets.into_iter().filter(|&b| b != longest) {
+        check_budget(&module, budget);
     }
+}
+
+#[test]
+#[ignore = "sweeps all distinct return budgets over all 256 inputs"]
+fn collatz_in_handle_form_budget_sweep_and_counts_at_o0() {
+    budget_sweep_and_counts("O0");
+}
+
+#[test]
+#[ignore = "sweeps all distinct return budgets over all 256 inputs"]
+fn collatz_in_handle_form_budget_sweep_and_counts_at_o2() {
+    budget_sweep_and_counts("O2");
 }

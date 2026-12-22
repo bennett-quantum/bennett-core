@@ -299,6 +299,7 @@ fn compile_local(
         program.extract_at_return(extraction);
         block_inputs = inputs;
     }
+    let entry_memory = memory.fork_for_exit();
     let values_checkpoint = circuit.checkpoint();
     let values_entry = if try_modular && input.entry_fault.is_none() && input.budget > 2 {
         modular_values::Entry::capture(&input, &program, &slots, &memory, &block_inputs, &mut modular_work)
@@ -418,9 +419,11 @@ fn compile_local(
                             ApplyMode::Automatic => {
                                 // Preserve the cheaper fixed-charge schedule for covered copied loops.
                                 let has_calls = program.has_calls();
-                                let can_save = !program.has_memory();
+                                let can_save = !program.has_dynamic_stack();
+                                // With memory, control gates come first where they are tried at all.
+                                let save_first = has_calls && (!program.has_memory() || point.copy == 0);
                                 let mut saved =
-                                    if has_calls && can_save { saved::Loop::prove(&program, point) } else { None };
+                                    if save_first && can_save { saved::Loop::prove(&program, point) } else { None };
                                 let reason = if saved.is_some() {
                                     "one proved loop with fixed continuation and exit charges"
                                 } else if has_calls && point.copy == 0 {
@@ -454,25 +457,46 @@ fn compile_local(
                                         Err(controls::Failure::Lowering(ApplyError::Unsupported {
                                             route: DISPATCH_REQUIRED,
                                             ..
-                                        })) => DISPATCH_REQUIRED,
+                                        })) => {
+                                            if can_save {
+                                                saved = saved::Loop::prove(&program, point);
+                                            }
+                                            DISPATCH_REQUIRED
+                                        }
                                         Err(controls::Failure::Lowering(error)) => break Err(error),
                                     };
                                     circuit.rewind(checkpoint);
                                     reason
                                 };
                                 if let Some(plan) = saved {
-                                    let bounds = reach::analyze(&program, &input, slots.len(), analysis_limit)
-                                        .unwrap_or_default();
+                                    let bounds =
+                                        reach::analyze(&program, &input, &entry_memory, slots.len(), analysis_limit)
+                                            .unwrap_or_default();
                                     let remaining = bounds.last_attempt.map_or(remaining, |last| last - spent);
-                                    break plan
-                                        .run(&mut circuit, &program, &memory, &mut slots, remaining, &bounds.widths)
-                                        .map(|(copies, decisions)| {
-                                            (
+                                    let checkpoint = circuit.checkpoint();
+                                    let mut loop_memory = memory.clone();
+                                    match plan.run(
+                                        &mut circuit,
+                                        &program,
+                                        &mut loop_memory,
+                                        &mut slots.clone(),
+                                        remaining,
+                                        &bounds.widths,
+                                    ) {
+                                        Ok((copies, decisions)) => {
+                                            memory = loop_memory;
+                                            break Ok((
                                                 copies,
                                                 Construction::SavedDecisions { decisions },
                                                 "one proved loop with fixed continuation and exit charges",
-                                            )
-                                        });
+                                            ));
+                                        }
+                                        // An access whose address depends on the input needs the shared clock.
+                                        Err(ApplyError::Unsupported { route: DISPATCH_REQUIRED, .. }) => {
+                                            circuit.rewind(checkpoint);
+                                        }
+                                        Err(error) => break Err(error),
+                                    }
                                 }
                                 reason
                             }

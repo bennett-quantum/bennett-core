@@ -6,9 +6,9 @@ use std::ops::Range;
 use bennett_exec::frame_bytes;
 use bennett_ir::{Block, BlockId, Fault, FuncId, Function, Inst, Operand, Slot, Target, Terminator, Type};
 
-use super::bits::{Bit, Circuit, Word, ZERO, constant};
+use super::bits::{Bit, Circuit, ONE, Word, ZERO, constant, definite};
 use super::definite::{CallProofs, CallSite, EntryBytes};
-use super::memory::{AccessError, Memory};
+use super::memory::{AccessError, DISPATCH_REQUIRED, Memory};
 use super::selectors::Selector;
 use super::stack::{self, StackSlots};
 use super::symbolic::{Frame, IndirectCall, Point, Step};
@@ -341,6 +341,31 @@ impl<'a> Program<'a> {
             Err(AccessError::MissingMemory) => Err(unsupported("the caller's memory")),
             Err(AccessError::Address) => Err(unsupported("a proved address bound within a declared memory region")),
         }
+    }
+
+    /// The step at `point` taken by every input at once, wanted or not. A load or store is taken only at a
+    /// constant address that cannot fault; the error for any other sends the caller to the step machine.
+    pub(super) fn step_for_all(
+        &self,
+        circuit: &mut Circuit,
+        slots: &[Word],
+        point: Point,
+        memory: &mut Memory<'_>,
+        widths: &[Option<usize>],
+    ) -> Result<Step<'a>, ApplyError> {
+        let Some(Inst::Load { address, .. } | Inst::Store { address, .. }) = self.block(point).insts.get(point.index)
+        else {
+            return self.step_narrow(circuit, slots, point, widths);
+        };
+        let copy = &self.copies[point.copy];
+        if definite(&copy.frame.operand(&slots[copy.slots.clone()], address)).is_some() {
+            let step = self.step_in(circuit, slots, point, memory, ONE)?;
+            memory.commit(circuit);
+            if !matches!(step, Step::Fault(_)) {
+                return Ok(step);
+            }
+        }
+        Err(copy.frame.error(point, "a load or store", DISPATCH_REQUIRED))
     }
 
     pub(super) fn step_narrow(

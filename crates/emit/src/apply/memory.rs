@@ -81,12 +81,14 @@ struct AddressChoices<'a> {
     last_if_outside: Option<u64>,
 }
 
+#[derive(Clone)]
 struct ByteWrites {
     initial: u8,
     alternatives: Vec<(Bit, Byte)>,
     varying: bool,
 }
 
+#[derive(Clone)]
 pub(super) struct Memory<'a> {
     base: Option<ApplyMemory<'a>>,
     declarations: &'a [DataSegment],
@@ -166,6 +168,28 @@ impl<'a> Memory<'a> {
             pending: BTreeMap::new(),
             proof: None,
         }
+    }
+
+    /// The bits its known bytes hold.
+    pub(super) fn bits(&self) -> impl Iterator<Item = Bit> + '_ {
+        self.bytes.values().flatten().copied()
+    }
+
+    /// This memory with each bit of its known bytes replaced by the constant `value` gives it.
+    pub(super) fn assigned(&self, value: impl Fn(Bit) -> Bit) -> Self {
+        let mut memory = self.fork_for_exit();
+        for byte in memory.bytes.values_mut() {
+            *byte = byte.map(&value);
+        }
+        memory.current_bits = 0;
+        memory
+    }
+
+    /// Adds what the accesses of `exit` cost, a fork of this memory that followed one route to a return.
+    pub(super) fn count_exit(&mut self, exit: &Self) {
+        self.counts.retained_scratch_qubits += exit.counts.retained_scratch_qubits;
+        self.counts.gates += exit.counts.gates;
+        self.counts.peak_nonconstant_bits = self.counts.peak_nonconstant_bits.max(exit.counts.peak_nonconstant_bits);
     }
 
     fn access(
@@ -546,6 +570,7 @@ const PROOF_BITS: usize = 8;
 const PROOF_WORDS: usize = (1 << PROOF_BITS) / u64::BITS as usize;
 type Assignments = [u64; PROOF_WORDS];
 
+#[derive(Clone)]
 struct AddressProof {
     wires: BTreeMap<Wire, Assignments>,
     domain: Assignments,

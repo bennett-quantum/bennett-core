@@ -24,6 +24,7 @@ const IN: u64 = 1;
 const OUT: u64 = 2;
 
 /// One `apply` to a block. Registers get handles 1, 2, ... in order; the fault register is the last one.
+#[derive(Clone, Copy)]
 struct Case<'a> {
     /// Widths of the registers before the fault register.
     registers: &'a [u64],
@@ -270,6 +271,187 @@ fn the_budget_edges_agree_at_the_measured_steps() {
     let code = Fault::Budget.code();
     assert!(fault_values(&countdown(measured - 1)).contains(&code), "one step less ends an input at the budget");
     assert!(!fault_values(&countdown(measured)).contains(&code), "the measured budget suffices");
+}
+
+/// The state of the countdown in the block itself: `n` in the in field's byte and the sum in byte 2, which
+/// starts at 7. The exit overwrites the sum after reading it, which no other input may see.
+const LOOP_IN_MEMORY: &str = "    %o = add i64 %b, 1
+    %t = add i64 %b, 2
+    br loop
+loop:
+    %n = load i8 %b
+    %done = icmp eq i8 %n, 0
+    br %done, out, body
+body:
+    %n1 = sub i8 %n, 1
+    store i8 %n1, %b
+    %s = load i8 %t
+    %s1 = add i8 %s, %n
+    store i8 %s1, %t
+    br loop
+out:
+    %r = load i8 %t
+    store i8 255, %t
+    %r1 = xor i8 %r, 1
+    store i8 %r1, %o
+    ret";
+
+/// The index of the first zero among four bytes, the last always zero: the address is the same constant on
+/// every input in each pass.
+const SCAN: &str = "    %o = add i64 %b, 4
+    br loop(%b, i8 0)
+loop(i64 %p, i8 %i):
+    %v = load i8 %p
+    %done = icmp eq i8 %v, 0
+    br %done, out, next
+next:
+    %p1 = add i64 %p, 1
+    %i1 = add i8 %i, 1
+    br loop(%p1, %i1)
+out:
+    store i8 %i, %o
+    ret";
+
+/// The passes of a walk through a table in the image's data from the input to 0: the address depends on the input.
+const CHASE: &str = "    %x = load i8 %b
+    %o = add i64 %b, 1
+    br loop(%x, i8 0)
+loop(i8 %n, i8 %i):
+    %done = icmp eq i8 %n, 0
+    br %done, out, next
+next:
+    %w = zext i8 %n to i64
+    %p = add i64 %w, 1026
+    %m = load i8 %p
+    %i1 = add i8 %i, 1
+    br loop(%m, %i1)
+out:
+    store i8 %i, %o
+    ret";
+
+/// Steps 1,000 bytes at a time out of memory until it reads a 1. Only the input 1 finds one, in the first pass;
+/// every other input leaves memory in the fourth step of a later pass, whichever budget is left then.
+const LEAVE: &str = "    %o = add i64 %b, 1
+    br loop(%b, i8 0)
+loop(i64 %p, i8 %i):
+    %v = load i8 %p
+    %done = icmp eq i8 %v, 1
+    br %done, out, next
+next:
+    %p1 = add i64 %p, 1000
+    %i1 = add i8 %i, 1
+    br loop(%p1, %i1)
+out:
+    store i8 %i, %o
+    ret";
+
+/// The countdown with a longer exit whose first access is outside memory.
+const EXIT_OUTSIDE: &str = "    %x = load i8 %b
+    br loop(%x)
+loop(i8 %n):
+    %done = icmp eq i8 %n, 0
+    br %done, out, body
+body:
+    %n1 = sub i8 %n, 1
+    br loop(%n1)
+out:
+    %far = load i8 -1
+    %o = add i64 %b, 1
+    %a = add i8 %far, 1
+    %c = add i8 %a, 1
+    store i8 %c, %o
+    ret";
+
+/// Loops over a block's bytes, and whether saved decisions take them when every input can finish.
+fn memory_loops() -> [(&'static str, Case<'static>, bool); 6] {
+    // Three input qubits and an output byte, two of the destination qubits in superposition.
+    let sum = Case {
+        registers: &[3, 8],
+        hadamards: &[(1, 0), (1, 1), (1, 2), (2, 0), (3, 4)],
+        image: &[0, 0, 7],
+        fields: &[(1, 0, 3, 0, IN), (2, 0, 8, 1, OUT)],
+        controls: &[],
+        body: LOOP_IN_MEMORY,
+        helpers: "",
+        budget: 1000,
+        memory: 4096,
+    };
+    let controlled = Case {
+        registers: &[3, 8, 1],
+        hadamards: &[(1, 0), (1, 1), (1, 2), (2, 0), (3, 0), (4, 4)],
+        controls: &[(3, 0)],
+        ..sum
+    };
+    let scan = Case {
+        registers: &[2, 2, 2, 3],
+        hadamards: &[(1, 0), (1, 1), (2, 0), (2, 1), (3, 0), (3, 1), (4, 1), (5, 2)],
+        image: &[0; 5],
+        fields: &[(1, 0, 2, 0, IN), (2, 0, 2, 1, IN), (3, 0, 2, 2, IN), (4, 0, 3, 4, OUT)],
+        body: SCAN,
+        ..sum
+    };
+    let leave = Case {
+        registers: &[2, 8],
+        hadamards: &[(1, 0), (1, 1), (2, 0)],
+        image: &[0, 0],
+        fields: &[(1, 0, 2, 0, IN), (2, 0, 8, 1, OUT)],
+        body: LEAVE,
+        ..sum
+    };
+    [
+        ("sum in memory", sum, true),
+        ("sum in memory, controlled", controlled, true),
+        ("scan", scan, true),
+        ("chase", Case { image: &[0, 0, 0, 3, 5, 6, 2, 1, 0, 4], body: CHASE, ..sum }, false),
+        ("leave", leave, false),
+        ("exit outside", Case { body: EXIT_OUTSIDE, ..sum }, false),
+    ]
+}
+
+/// At every budget up to two past the longest run, a loop that loads and stores gives each input its result or
+/// its fault code. The loop is emitted once per pass without guards when its addresses are constants that
+/// cannot fault, and never costs more Toffolis or scratch than the step machine that takes it otherwise.
+#[test]
+fn loops_over_the_private_block_agree_at_every_budget() {
+    for (name, mut case, saved) in memory_loops() {
+        let longest = agree(&case, ApplyMode::Automatic, name).expect("a step count");
+        for budget in 1..=longest + 2 {
+            case.budget = budget;
+            let context = format!("{name}, budget {budget}");
+            for mode in MODES {
+                agree(&case, mode, &context);
+            }
+            let module = case.module();
+            let [automatic, machine] = MODES.map(|mode| emitted(&module, mode).2[0].1);
+            assert!(automatic.gates[2] <= machine.gates[2], "{context}: {automatic:?}, {machine:?}");
+            assert!(automatic.scratch <= machine.scratch, "{context}: {automatic:?}, {machine:?}");
+            if budget >= longest {
+                println!("{context}: {automatic:?}, {machine:?}");
+                let construction = automatic.construction;
+                assert_eq!(
+                    matches!(construction, Construction::SavedDecisions { .. }),
+                    saved,
+                    "{context}: {construction}"
+                );
+                assert_eq!(construction == machine.construction, !saved, "{context}: {construction}");
+            }
+        }
+    }
+}
+
+/// Each input that leaves memory gets that fault and never the budget's, once its budget reaches the access.
+#[test]
+fn a_loop_that_leaves_memory_reports_it_at_the_exact_step() {
+    let (_, mut case, _) = memory_loops().into_iter().find(|(name, ..)| *name == "leave").expect("a case");
+    let longest = agree(&case, ApplyMode::Automatic, "leave").expect("a step count");
+    let codes = |case: &Case<'_>| {
+        let (_, snapshot, _) = emitted(&case.module(), ApplyMode::Automatic);
+        snapshot.quantum.amplitudes.iter().map(|(config, _)| config[2] & 31).collect::<std::collections::BTreeSet<_>>()
+    };
+    case.budget = longest;
+    assert_eq!(codes(&case), [0, Fault::OutOfBounds.code()].into());
+    case.budget = longest - 1;
+    assert_eq!(codes(&case), [0, Fault::Budget.code()].into());
 }
 
 /// Each input selects one ending: a return or a named fault of ordinary code, or a quantum instruction.

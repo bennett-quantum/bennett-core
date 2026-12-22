@@ -439,8 +439,8 @@ When control gates encounter a loop without a proved pass count, the compiler ca
 **saved decisions**, bits recording whether each definite input is still running at each loop test.
 The first qubit-dependent jump may be the loop test or a choice between entering the loop and
 returning early. At the loop test, one route goes back to the test and the other returns from the
-applied function. Both routes are straight sequences of integer operations, unconditional jumps,
-and returns from already-entered copied calls. The integer operations are `add`, `sub`, `and`, `or`, `xor`,
+applied function. Both routes are straight sequences of integer operations, loads, stores,
+unconditional jumps, and returns from already-entered copied calls. The integer operations are `add`, `sub`, `and`, `or`, `xor`,
 `icmp`, `select`, `zext`, `sext`, `trunc`, `mul` with a literal operand, and shifts. The proof counts the steps on each route,
 including conditional and unconditional jumps and each return. At each test, a return is considered only
 if its whole exit route fits in the steps left. A saved decision prevents an earlier return
@@ -448,9 +448,19 @@ from contributing again. A still-running input with no remaining affordable retu
 exhaust the budget, because the skipped instructions cannot fault. Compilation reports the
 construction and its reason.
 
+A saved loop loads and stores without guards. Each pass is emitted once for every input, and an input that has
+returned gave its result from the memory of its own pass, so what later passes store no longer matters to it. An
+exit route works on its own version of the memory, which the inputs still running never see. Every access must be
+at an address that is constant when it is emitted (a loop counter is, since every running input is in the same
+pass) and that cannot fault. The steps left after the last affordable return are traced for the same property,
+since an input could otherwise leave memory there instead of reaching the budget. If any access fails this, the
+gates emitted for the loop are dropped and the step machine takes it. A program that allocates stack bytes inside
+the `apply` goes to the step machine directly. With memory and copied calls, control gates are tried first where
+they are tried at all, so that no program that had them gets a dearer circuit.
+
 For saved decisions, the compiler can enumerate all definite values of at most eight distinct
-argument qubits and trace the instructions under the whole function's budget. This gives
-an upper bound on the unsigned value written to each result slot. For low-bit arithmetic and
+input qubits (arguments, or the *in* fields of a block) and trace the instructions under the whole
+function's budget. This gives an upper bound on the unsigned value written to each result slot. For low-bit arithmetic and
 selections the compiler omits gates for bits proved zero, while keeping the declared word width
 for later instructions. When every input stops, the schedule ends at the last reached return or
 fault attempt. The analysis has a work limit. Above eight argument qubits, or if the trace would
@@ -494,14 +504,13 @@ budget one full pass beyond the last return produced the same gate list). That f
 the marker interface on 2026-12-01; the handle form below is the one that runs now.
 
 The same function in the handle interface (`front/tests/handles/collatz.c`: `bq_apply` of a private block whose
-in field is the 8-bit value and whose out field is the step count) gets the step machine, not saved decisions: the
-emitter tries saved decisions only for an applied function without memory, and an `apply` to a block always has
-memory, the block. That is a cost debt, not a wrong result. At `-O0` the longest return takes 1,153 steps and the
-circuit at that budget is 7,720 one-qubit, 136,223 two-qubit and 150,974 Toffoli gates, peak 62,193 qubits, depth
-99,217; at `-O2` 1,151 steps and 8,224, 133,355, 145,304, peak 60,879, depth 99,089. A step machine grows with the
-budget, so the old check of a budget one pass beyond the last return is a check of that budget's circuit. The
-circuits agree with the device's direct evaluation of the `apply`, amplitude by amplitude, and bit by bit on all
-256 inputs with zero and patterned destinations, at 250 budgets at each level. Run
+in field is the 8-bit value and whose out field is the step count) gets saved decisions too, with the C row's
+counts at both levels: the longest return takes 1,153 steps at `-O0` and 1,151 at `-O2`, and a budget one pass
+beyond it gives the same gate list. The block costs nothing: its one load comes before the loop, and each exit
+stores a count that is constant in its pass. Before 2026-12-22 it got the step machine, at 150,974 and 145,304
+Toffolis and peaks of 62,193 and 60,879 qubits. The circuits agree with the device's direct evaluation of the
+`apply`, amplitude by amplitude, and bit by bit on all 256 inputs with zero and patterned destinations, at 250
+budgets at each level. Run
 `front/test.sh --test handles_collatz -- --include-ignored --nocapture`.
 
 The next counts use the same convention and include the argument, eight result and five fault
