@@ -11,7 +11,7 @@
 //! the checks of 6.2 and of the compiler's interface; a function pointer in the image; host memory bounded by
 //! what the function uses; Shor for 15 against the register form's circuit.
 
-use bennett_emit::{ApplyMode, CompiledApply, Construction, GateCompiler};
+use bennett_emit::{ApplyMode, CompiledApply, Construction, GateCompiler, MemoryCounts};
 use bennett_exec::{BlockOp, Executor, Options, Outcome, Snapshot};
 use bennett_ir::{Fault, ValidModule, load};
 
@@ -362,8 +362,136 @@ out:
     store i8 %c, %o
     ret";
 
+/// Inputs 0 and 1 leave before the loop, by a route whose fifth step reads outside memory; the shortest way
+/// through the loop takes five steps, so at that budget only the trace of the leaving route sees the fault.
+const EARLY_EXIT_OUTSIDE: &str = "    %x = load i8 %b
+    %o = add i64 %b, 1
+    %z = icmp ugt i8 %x, 1
+    br %z, loop(%x), early
+early:
+    %e1 = add i8 %x, 1
+    %e2 = add i8 %e1, 1
+    %e3 = add i8 %e2, 1
+    %far = load i8 -1
+    ret
+loop(i8 %n):
+    %done = icmp ult i8 %n, 2
+    br %done, out, body
+body:
+    %n1 = sub i8 %n, 1
+    br loop(%n1)
+out:
+    store i8 7, %o
+    ret";
+
+/// The same early exit without the read outside memory, and a loop that keeps its sum in the block.
+const EARLY_EXIT: &str = "    %x = load i8 %b
+    %o = add i64 %b, 1
+    %t = add i64 %b, 2
+    %z = icmp ugt i8 %x, 1
+    br %z, loop, early
+early:
+    store i8 9, %o
+    ret
+loop:
+    %n = load i8 %b
+    %done = icmp ult i8 %n, 2
+    br %done, out, body
+body:
+    %n1 = sub i8 %n, 1
+    store i8 %n1, %b
+    %s = load i8 %t
+    %s1 = add i8 %s, %n
+    store i8 %s1, %t
+    br loop
+out:
+    %r = load i8 %t
+    store i8 %r, %o
+    ret";
+
+/// A copied call before a loop of the applied function's own.
+const LOOP_AFTER_CALL: &str = "    %x0 = load i8 %b
+    %x = call @twice(%x0)
+    store i8 %x, %b
+    %o = add i64 %b, 1
+    br loop(i8 0)
+loop(i8 %i):
+    %n = load i8 %b
+    %done = icmp eq i8 %n, 0
+    br %done, out, body
+body:
+    %n1 = sub i8 %n, 2
+    store i8 %n1, %b
+    %i1 = add i8 %i, 1
+    br loop(%i1)
+out:
+    store i8 %i, %o
+    ret";
+const TWICE: &str = "func @twice(i8 %x) -> i8 {
+entry:
+    %y = add i8 %x, %x
+    ret %y
+}";
+
+/// A loop inside a copied call, with the block read before it and written after.
+const LOOP_IN_CALL: &str = "    %x = load i8 %b
+    %r = call @triangle(%x)
+    %o = add i64 %b, 1
+    store i8 %r, %o
+    ret";
+const TRIANGLE: &str = "func @triangle(i8 %x) -> i8 {
+entry:
+    br loop(%x, i8 0)
+loop(i8 %n, i8 %s):
+    %done = icmp eq i8 %n, 0
+    br %done, out, body
+body:
+    %n1 = sub i8 %n, 1
+    %s1 = add i8 %s, %n
+    br loop(%n1, %s1)
+out:
+    ret %s
+}";
+
+/// Counts up to 7 with the count in the block: the input 0 runs longest, not the largest input.
+const COUNT_UP: &str = "    %o = add i64 %b, 1
+    %t = add i64 %b, 2
+    br loop
+loop:
+    %n = load i8 %b
+    %done = icmp eq i8 %n, 7
+    br %done, out, body
+body:
+    %n1 = add i8 %n, 1
+    store i8 %n1, %b
+    %s = load i8 %t
+    %s1 = add i8 %s, 3
+    store i8 %s1, %t
+    br loop
+out:
+    %r = load i8 %t
+    store i8 %r, %o
+    ret";
+
+/// The countdown with a division that fails in the pass where `n` is 2.
+const DIVIDE: &str = "    %x = load i8 %b
+    %o = add i64 %b, 1
+    br loop(%x, i8 0)
+loop(i8 %n, i8 %s):
+    %done = icmp eq i8 %n, 0
+    br %done, out, body
+body:
+    %k = sub i8 %n, 2
+    %q = udiv i8 12, %k
+    %s1 = add i8 %s, %q
+    %n1 = sub i8 %n, 1
+    br loop(%n1, %s1)
+out:
+    store i8 %s, %o
+    ret";
+
 /// Loops over a block's bytes, and whether saved decisions take them when every input can finish.
-fn memory_loops() -> [(&'static str, Case<'static>, bool); 6] {
+fn memory_loops() -> [(&'static str, Case<'static>, bool); 12] {
     // Three input qubits and an output byte, two of the destination qubits in superposition.
     let sum = Case {
         registers: &[3, 8],
@@ -405,6 +533,12 @@ fn memory_loops() -> [(&'static str, Case<'static>, bool); 6] {
         ("chase", Case { image: &[0, 0, 0, 3, 5, 6, 2, 1, 0, 4], body: CHASE, ..sum }, false),
         ("leave", leave, false),
         ("exit outside", Case { body: EXIT_OUTSIDE, ..sum }, false),
+        ("count up", Case { body: COUNT_UP, ..sum }, true),
+        ("divide", Case { body: DIVIDE, ..sum }, false),
+        ("early exit", Case { body: EARLY_EXIT, ..sum }, true),
+        ("early exit outside", Case { body: EARLY_EXIT_OUTSIDE, ..sum }, false),
+        ("loop after a call", Case { body: LOOP_AFTER_CALL, helpers: TWICE, ..sum }, true),
+        ("loop in a call", Case { body: LOOP_IN_CALL, helpers: TRIANGLE, ..sum }, true),
     ]
 }
 
@@ -437,6 +571,77 @@ fn loops_over_the_private_block_agree_at_every_budget() {
             }
         }
     }
+}
+
+/// A loop with a pass count proved from the program keeps its control gates, in a copied call too.
+#[test]
+fn a_proved_pass_count_in_a_copied_call_keeps_control_gates() {
+    let length = "func @length(i8 %x) -> i8 {
+entry:
+    %x7 = and i8 %x, 7
+    br loop(%x7, i8 0)
+loop(i8 %n, i8 %i):
+    %done = icmp eq i8 %n, 0
+    br %done, out, body
+body:
+    %n1 = lshr i8 %n, 1
+    %i1 = add i8 %i, 1
+    br loop(%n1, %i1)
+out:
+    ret %i
+}";
+    // Nothing is stored after the call, so the control gates meet no access.
+    let body = "    %x = load i8 %b
+    %r = call @length(%x)
+    ret";
+    let (_, sum, _) = memory_loops()[0];
+    let case = Case { body, helpers: length, ..sum };
+    agree(&case, ApplyMode::Automatic, "length");
+    let construction = emitted(&case.module(), ApplyMode::Automatic).2[0].1.construction;
+    assert!(matches!(construction, Construction::Controlled { .. }), "{construction}");
+}
+
+/// The report counts what the exits' own stores cost. Each of the four exits stores `x ^ 1` for a two-qubit `x`:
+/// the inverted bit is copied to a fresh wire by X, CNOT, X, each again in the inverse, and the byte then holds two
+/// qubit values beside the two of the in field.
+#[test]
+fn the_memory_report_includes_the_exits_of_a_saved_loop() {
+    let body = "    %x = load i8 %b
+    %o = add i64 %b, 1
+    br loop(%x)
+loop(i8 %n):
+    %done = icmp eq i8 %n, 0
+    br %done, out, body
+body:
+    %n1 = sub i8 %n, 1
+    br loop(%n1)
+out:
+    %r = xor i8 %x, 1
+    store i8 %r, %o
+    ret";
+    let (_, sum, _) = memory_loops()[0];
+    let case = Case {
+        registers: &[2, 8],
+        hadamards: &[(1, 0), (1, 1)],
+        fields: &[(1, 0, 2, 0, IN), (2, 0, 8, 1, OUT)],
+        body,
+        ..sum
+    };
+    agree(&case, ApplyMode::Automatic, "exit stores");
+    let module = case.module();
+    let main = module.function_named("main").expect("main");
+    let mut executor = Executor::new(&module, main, &[], Options::default()).expect("start");
+    let mut reports = Vec::new();
+    executor.run_emitted(&mut GateCompiler::new(ApplyMode::Automatic, |_: &str, circuit: &CompiledApply| {
+        reports.push((circuit.construction, circuit.memory));
+    }));
+    let expected = MemoryCounts {
+        retained_scratch_qubits: 4,
+        gates: 4 * 3 * 2,
+        peak_nonconstant_bits: 4,
+        ..MemoryCounts::default()
+    };
+    assert_eq!(reports, [(Construction::SavedDecisions { decisions: 4 }, expected)]);
 }
 
 /// Each input that leaves memory gets that fault and never the budget's, once its budget reaches the access.
