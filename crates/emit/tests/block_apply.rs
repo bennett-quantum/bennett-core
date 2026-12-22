@@ -426,6 +426,38 @@ out:
     store i8 %s, %o
     ret";
 
+/// The same countdown for the inputs above 1. The others leave early, by a route longer than the way to the load; for
+/// the input 0 its address would not be the constant.
+const EARLY_EXIT_NARROW_ADDRESS: &str = "    %x = load i8 %b
+    %t = add i64 %b, 2
+    %z = icmp ugt i8 %x, 1
+    br %z, loop(%x, i8 0), early
+early:
+    %e1 = add i8 %x, 1
+    %e2 = add i8 %e1, 1
+    %e3 = add i8 %e2, 1
+    %e4 = add i8 %e3, 1
+    %e5 = add i8 %e4, 1
+    %e6 = add i8 %e5, 1
+    %e = add i64 %b, 1
+    store i8 %e6, %e
+    ret
+loop(i8 %n, i8 %s):
+    %done = icmp ult i8 %n, 2
+    br %done, out, body
+body:
+    %n1 = sub i8 %n, 1
+    %high = lshr i8 %n1, 3
+    %index = zext i8 %high to i64
+    %p = add i64 %t, %index
+    %v = load i8 %p
+    %s1 = add i8 %s, %v
+    br loop(%n1, %s1)
+out:
+    %o = add i64 %b, 1
+    store i8 %s, %o
+    ret";
+
 /// The same early exit without the read outside memory, and a loop that keeps its sum in the block.
 const EARLY_EXIT: &str = "    %x = load i8 %b
     %o = add i64 %b, 1
@@ -533,7 +565,7 @@ out:
     ret";
 
 /// Loops over a block's bytes, and whether saved decisions take them when every input can finish.
-fn memory_loops() -> [(&'static str, Case<'static>, bool); 14] {
+fn memory_loops() -> [(&'static str, Case<'static>, bool); 15] {
     // Three input qubits and an output byte, two of the destination qubits in superposition.
     let sum = Case {
         registers: &[3, 8],
@@ -581,6 +613,7 @@ fn memory_loops() -> [(&'static str, Case<'static>, bool); 14] {
         ("early exit outside", Case { body: EARLY_EXIT_OUTSIDE, ..sum }, false),
         ("early exit varying", Case { body: EARLY_EXIT_VARYING, ..sum }, false),
         ("narrow address", Case { body: NARROW_ADDRESS, ..sum }, true),
+        ("early exit, narrow address", Case { body: EARLY_EXIT_NARROW_ADDRESS, ..sum }, true),
         ("loop after a call", Case { body: LOOP_AFTER_CALL, helpers: TWICE, ..sum }, true),
         ("loop in a call", Case { body: LOOP_IN_CALL, helpers: TRIANGLE, ..sum }, true),
     ]
@@ -621,13 +654,17 @@ fn loops_over_the_private_block_agree_at_every_budget() {
 /// return keeps the results as narrow as the inputs still running need.
 #[test]
 fn an_address_constant_only_in_narrow_results_is_saved_at_every_budget() {
-    let (_, mut case, _) = memory_loops().into_iter().find(|(name, ..)| *name == "narrow address").expect("a case");
-    let longest = agree(&case, ApplyMode::Automatic, "narrow address").expect("a step count");
-    // Three steps lead to the loop, and its test takes two.
-    for budget in 5..=longest {
-        case.budget = budget;
-        let construction = emitted(&case.module(), ApplyMode::Automatic).2[0].1.construction;
-        assert!(matches!(construction, Construction::SavedDecisions { .. }), "budget {budget}: {construction}");
+    // Three steps lead to the loop and its test takes two; the early exit returns after thirteen steps, and with
+    // fewer its inputs are in the trace too.
+    for (name, first) in [("narrow address", 5), ("early exit, narrow address", 13)] {
+        let (_, mut case, _) = memory_loops().into_iter().find(|(other, ..)| *other == name).expect("a case");
+        let longest = agree(&case, ApplyMode::Automatic, name).expect("a step count");
+        for budget in first..=longest {
+            case.budget = budget;
+            let construction = emitted(&case.module(), ApplyMode::Automatic).2[0].1.construction;
+            let saved = matches!(construction, Construction::SavedDecisions { .. });
+            assert!(saved, "{name}, budget {budget}: {construction}");
+        }
     }
 }
 

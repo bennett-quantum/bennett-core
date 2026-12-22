@@ -104,6 +104,8 @@ impl Tables {
 
 #[cfg(test)]
 mod tests {
+    use bennett_ir::{FixedGate, Gate};
+
     use super::*;
 
     #[test]
@@ -121,8 +123,17 @@ mod tests {
     fn tables_hold_every_assignment() {
         let mut tables = Tables::new([3, 5, 3]).expect("two inputs");
         assert_eq!(tables.assignments(), [0b1111, 0, 0, 0]);
-        tables.flip(6, &[3, 5]);
-        tables.flip(5, &[]);
+        let gates = [(6, vec![3, 5]), (5, vec![])].map(|(target, controls)| GateOp {
+            kind: Gate::Fixed(FixedGate::X),
+            target,
+            controls,
+        });
+        for gate in &gates {
+            tables.flip(gate.target, &gate.controls);
+        }
+        assert!(tables.clone().are_after(&gates));
+        assert!(!tables.clone().are_after(&gates[..1]));
+        assert!(!tables.clone().are_after(&gates[1..]));
         let chosen = tables.assignments();
         for (wire, values) in [(0, 0b0000), (3, 0b1010), (5, 0b0011), (6, 0b1000), (7, 0b0000)] {
             assert_eq!(tables.bit(Bit::input(wire))[0] & chosen[0], values, "wire {wire}");
