@@ -26,35 +26,34 @@ On `3399d320`, `cargo test` had 915 passed, 0 failed and 17 ignored. `front/test
 
 ## Next steps
 
-In the order the maintainer confirmed on 2026-12-22. See [the stop](docs/records/2026-11-29-stop.md)
-and [the branches settled](docs/records/2026-11-30-settled-branches.md) for archived branch findings.
+In the order the maintainer confirmed on 2026-12-22; its first step, Collatz, [is done](docs/records/2026-12-22-collatz.md).
+See [the stop](docs/records/2026-11-29-stop.md) and [the branches settled](docs/records/2026-11-30-settled-branches.md) for archived branch findings.
 
-1. **Collatz:** saved decisions over the private block as a reviewed emitter step from the prototypes ([question 11](docs/records/2026-12-01-decisions.md#question-11)).
-2. **SQLite in gates, step 1:** the audit's fixes with a proof-credit rule that keeps every call `main` compiles;
+1. **SQLite in gates, step 1:** the audit's fixes with a proof-credit rule that keeps every call `main` compiles;
    then the scaling rows (16, 64, 512) on the reviewed step, and the [emitter note's later steps](docs/design/emitter.md#block-apply).
-3. **The introductory documents,** written as a manual and not as a reference: a new `README.md`; `docs/MODEL.md`,
+2. **The introductory documents,** written as a manual and not as a reference: a new `README.md`; `docs/MODEL.md`,
    the model from zero in two pages and the one place it is stated; `docs/ARCHITECTURE.md`, the path of a program
    from C to gates; `docs/GLOSSARY.md`; and the thirteen [disagreeing passages](docs/records/2026-12-01-contradictions.md)
    settled from the code and its tests.
-4. **What the removal owes:** the two shapes' comparison programs; the restatement and ports of `o19-port4` with
+3. **What the removal owes:** the two shapes' comparison programs; the restatement and ports of `o19-port4` with
    tests that check what they claim; the 157 class-P ports ([question 8](docs/records/2026-12-01-decisions.md#question-8)).
-5. **Three decided changes:** strict mode at the handle `apply` ([question 7](docs/records/2026-12-01-decisions.md#question-7)), the device's memory size ([question 9](docs/records/2026-12-01-decisions.md#question-9),
+4. **Three decided changes:** strict mode at the handle `apply` ([question 7](docs/records/2026-12-01-decisions.md#question-7)), the device's memory size ([question 9](docs/records/2026-12-01-decisions.md#question-9),
    with the runtime's arena and stack), the notice ([question 12](docs/records/2026-12-01-decisions.md#question-12)).
-6. **The proof plan for claim 12,** then the second paper ([question 3](docs/records/2026-12-01-decisions.md#question-3), [question 4](docs/records/2026-12-01-decisions.md#question-4) and [question 12](docs/records/2026-12-01-decisions.md#question-12)).
-7. **Proofs on demand** in the emitter ([question 2](docs/records/2026-12-01-decisions.md#question-2)).
-8. **The limits:** the constants table with its scanner gaps closed (S1–S7); outside the emitter, M1, B13, B16, the
+5. **The proof plan for claim 12,** then the second paper ([question 3](docs/records/2026-12-01-decisions.md#question-3), [question 4](docs/records/2026-12-01-decisions.md#question-4) and [question 12](docs/records/2026-12-01-decisions.md#question-12)).
+6. **Proofs on demand** in the emitter ([question 2](docs/records/2026-12-01-decisions.md#question-2)).
+7. **The limits:** the constants table with its scanner gaps closed (S1–S7); outside the emitter, M1, B13, B16, the
    stand-in's `strtok_r` and the column bound (they passed review), then the memory allowance (B12) checked inside a
    gate too, without refusing a program `main` runs; the test tolerances, none wider than its derivation; the
    emitter's caps (B3 to B11) after [question 11](docs/records/2026-12-01-decisions.md#question-11), no row worse than `main`.
-9. **[Front and runtime debts](docs/DEBTS.md)**, in their order.
+8. **[Front and runtime debts](docs/DEBTS.md)**, in their order.
 
 ## Open question
 
-**Open, left by the maintainer until that step is built and measured:** the saved-decision width
-analysis costs more than the emission it would replace in most measured cases (5.7 to 6.4 times on an OR
-countdown, 23.5 at nine input qubits, up to 128 on Collatz at small remaining budgets; less only at long
-budgets), so its cap (B6) and the work allowance (B8) cannot be replaced by "a proof spends at most the replaced
-emission" without making rows worse. Keep a stated allowance for that one analysis (a definition the maintainer
+**For the maintainer, now that the Collatz step is built and measured** ([record](docs/records/2026-12-22-collatz.md#for-question-11)): the
+saved-decision width analysis costs more than the emission it would replace in most measured cases (11 to 58 times on
+Collatz over the private block, at most 0.12 s; 23.5 at nine input qubits), and on Collatz it takes the count from
+45,390 Toffolis to 20,252. So its cap (B6) and the work allowance (B8) cannot be replaced by "a proof spends at most the
+replaced emission" without making rows worse. Keep a stated allowance for that one analysis (a definition the maintainer
 accepts), emit both and keep the cheaper (about twice the time), or charge per input against a bound on the
 saving (none written yet)?
 
