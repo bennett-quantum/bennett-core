@@ -7,7 +7,7 @@ Add new records as new files. In the older records, references to the old HANDOF
 
 - [2026-12-22 · A floor for the width analysis](2026-12-22-width-floor.md)
 - [2026-12-22 · Saved decisions over the private block](2026-12-22-collatz.md)
-- [2026-12-22 · Vision and order of work](2026-12-22-decisions.md)
+- [2026-12-22 · Vision, order of work and question 11](2026-12-22-decisions.md)
 - [2026-12-01 · Passages that disagree](2026-12-01-contradictions.md)
 - [2026-12-01 · Removal of the old layer and handoff](2026-12-01-removal.md)
 - [2026-12-01 · Maintainer decisions and answers](2026-12-01-decisions.md)

@@ -2,6 +2,7 @@
 
 Newest first. The dated records preserve the full decisions and the history of earlier choices.
 
+- **2026-12-22 · Maintainer** — Use no magic numbers: derive the emitter's analysis limits, counting work in bits written with a gate charged at its record, and never use a table circuit. [Full text](records/2026-12-22-decisions.md#question-11)
 - **2026-12-22 · Maintainer** — Take [the vision](VISION.md) as it stands: any ordinary function can be a quantum operation. [Full text](records/2026-12-22-decisions.md#the-vision)
 - **2026-12-22 · Maintainer** — Close the Collatz cost first, then measure SQLite in gates against the number of rows, then the rest in its earlier order. [Full text](records/2026-12-22-decisions.md#the-order-of-work)
 - **2026-12-01 · Maintainer** — Land small revertable commits as soon as the four checks pass, read the diff after landing, and fix forward or revert a red main. [Full text](records/2026-12-01-decisions.md#decisions-in-force)

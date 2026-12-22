@@ -1,4 +1,4 @@
-# 2026-12-22 · Vision and order of work
+# 2026-12-22 · Vision, order of work and question 11
 
 ## The vision
 
@@ -17,6 +17,15 @@ gates, then the rest in its earlier order ([Next steps](../../HANDOFF.md#next-st
 they cost in gates is the open question. The one SQLite count so far is an archived branch's (16 rows, about 7.4 million
 Toffolis per oracle call and 1.2 million qubits, [the settled branches](2026-11-30-settled-branches.md)); how it grows with the number of rows is not
 measured.
+
+## Question 11
+
+[Question 11](2026-12-01-decisions.md#question-11) asked what limits the width analysis of saved decisions. The maintainer's answers:
+
+- No magic numbers. A derived lower bound is the target ([the derivation](2026-12-22-width-floor.md)).
+- The unit is bits written, with a gate charged at its record.
+- No lookup tables: the emitter does not replace a program's own steps by a circuit for its table of values, even where
+  that is far cheaper (148 Toffolis for this Collatz).
 
 ## A second host
 
