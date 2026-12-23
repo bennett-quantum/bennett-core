@@ -420,15 +420,27 @@ Each non-faulting candidate span must fit entirely in a declared segment. An unp
 is refused at the attempted instruction. The executor's bounds
 and held-byte checks still determine faults, in that order.
 
-The equality to a candidate address selects the bytes for that candidate, and exactly one candidate matches for an
-input whose access does not fault. A load gives a choice between the candidates' bytes. Candidates with the most
-common constant need no equality: the inputs that match no other candidate have one of them. A store
-gives each byte that some candidate covers a choice between its old value and the bytes stored there. If every
-candidate covers the byte, the old value drops out. Neither needs the dispatch bit, and a choice emits its gates only
-when something reads it.
+A load chooses among the valid candidates' bytes. Under the dispatch guard and after the
+fault checks, the address is one of the valid candidates. A binary tree partitions those
+candidates at the highest address bit that differs in each subtree. Bits shared by the
+subtree are implied by membership. Candidates that supply the chosen default value need
+no match wire, so the emitter visits only branches that lead to a used match.
+
+At a fork with two used children, their matches are `p AND !b` and `p XOR (p AND !b)`
+for parent match `p` and split bit `b`. With one used child the emitter computes
+only that side's conjunction. The root match is true, so its split uses just the address
+bit and its complement. With `B` two-child and `U` one-child forks below the root,
+the decoder uses at most `B + U` forward Toffolis and `2B + U` scratch qubits.
+An unpruned tree with `n ≥ 2` candidates uses at most `n − 2` forward Toffolis
+and `2(n − 2)` scratch qubits. Zero or one candidate needs no decoder gates.
+The enclosing apply reverses the gates to clear the decoder's scratch.
+
+A store uses full candidate equalities. It gives each covered byte a choice between its
+old value and the bytes stored there. If every candidate covers the byte, the old value
+drops out. A choice emits its gates when something reads it.
 
 The report includes the number of varying load and store dispatches, the sum of in-bounds
-candidate span sizes, and the Toffolis and scratch of the address equalities and fault conditions. The Toffolis include
+candidate span sizes, and the Toffolis and scratch of the address matches and fault conditions. The Toffolis include
 the inverse.
 
 **Private stack state.** Each copied frame has a stack pointer and a ceiling at the address just

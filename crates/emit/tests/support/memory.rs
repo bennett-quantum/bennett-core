@@ -931,6 +931,31 @@ done:
 }
 
 #[test]
+fn varying_load_partitions_successful_addresses_with_faults_between_them() {
+    let module = module(
+        r#"
+data 32 = i64 578437695752307201
+func @f(i3 %x) -> i8 {
+entry:
+    %offset = zext i3 %x to i64
+    %in_range = or i64 %offset, 32
+    %outside = icmp eq i3 %x, 7
+    %address = select i64 %outside, 18446744073709551615, %in_range
+    %word = load i16 %address
+    %value = trunc i16 %word to i8
+    ret %value
+}
+"#,
+        "    x [36:0]\n    x [36:0]",
+    );
+    for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+        for budget in 0..=8 {
+            compare(&module, "decoded addresses separated by faults", budget, mode);
+        }
+    }
+}
+
+#[test]
 fn every_load_candidate_touching_the_same_held_byte_faults() {
     let module = module(
         r#"

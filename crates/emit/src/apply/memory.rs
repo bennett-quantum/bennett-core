@@ -11,6 +11,7 @@ use super::allowance::record;
 use super::bits::{Bit, Circuit, Word, ZERO, constant, definite};
 use super::merges::{Held, Merges, RoutesId, Value};
 use super::replay::Replay;
+use super::selectors;
 use super::truth::Table;
 use super::{ApplyInput, Argument, arithmetic};
 
@@ -216,22 +217,26 @@ impl<'a> Memory<'a> {
         }
         // An input with no other address has one that holds `rest`, so those addresses need no test.
         let common = constants.into_iter().max_by_key(|&(_, count)| count).map(|(constant, _)| constant);
-        let (rest, others): (Vec<_>, Vec<_>) = match common {
-            Some(_) => candidates.into_iter().partition(|(_, _, constant)| *constant == common),
-            None => {
-                let others = candidates.split_off(1.min(candidates.len()));
-                (candidates, others)
+        let mut rest = None;
+        let mut others = Vec::new();
+        let mut marked = Vec::new();
+        for (index, (candidate, value, constant)) in candidates.into_iter().enumerate() {
+            let wanted = common.map_or(index != 0, |common| constant != Some(common));
+            marked.push((candidate, wanted));
+            if wanted {
+                others.push(value);
+            } else {
+                rest.get_or_insert(value);
             }
-        };
-        let value = match rest.into_iter().next() {
+        }
+        let value = match rest {
             None => Value::now(vec![ZERO; width.bits() as usize]),
-            Some((_, rest, _)) => {
-                let mut guards = vec![None];
-                let mut values = vec![rest];
-                for (candidate, value, _) in others {
-                    guards.push(Some(address_equal(circuit, address, candidate)));
-                    values.push(value);
-                }
+            Some(rest) => {
+                // The load result is used only under its dispatch guard and
+                // when the outside and held-memory fault checks both clear.
+                let matches = selectors::load_matches(circuit, address, &marked);
+                let guards = std::iter::once(None).chain(matches.into_iter().map(Some)).collect();
+                let values = std::iter::once(rest).chain(others).collect();
                 let routes = self.merges.routes(guards);
                 self.merges.merge(routes, values)
             }
