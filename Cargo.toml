@@ -5,12 +5,13 @@ members = [
     "crates/emit",
     "crates/cli",
     "crates/testkit",
+    "crates/bench",
     "front/tests",
     "corpora/lua-probe/harness",
     "corpora/sqlite-on-device/harness",
 ]
 # The front end's tests need LLVM and clang; `cargo test` alone stays fast and needs neither.
-default-members = ["crates/ir", "crates/exec", "crates/emit", "crates/cli"]
+default-members = ["crates/ir", "crates/exec", "crates/emit", "crates/cli", "crates/bench"]
 resolver = "3"
 
 [workspace.package]

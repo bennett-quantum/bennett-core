@@ -94,6 +94,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bennett-bench"
+version = "0.1.0"
+dependencies = [
+ "bennett-emit",
+ "bennett-exec",
+ "bennett-ir",
+ "clap",
+]
+
+[[package]]
 name = "bennett-emit"
 version = "0.1.0"
 dependencies = [

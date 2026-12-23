@@ -7,6 +7,7 @@ Add new records as new files. In the older records, references to the old HANDOF
 
 - [2026-12-23 · Clearing temporary qubits by measuring them](2026-12-23-decisions.md)
 - [2026-12-23 · A state for each program point](2026-12-23-state.md)
+- [2026-12-23 · The benchmark](2026-12-23-measure.md)
 - [2026-12-22 · SQLite in gates: the copy limit is gone](2026-12-22-sqlite-in-gates.md)
 - [2026-12-22 · Widths from truth tables](2026-12-22-widths.md)
 - [2026-12-22 · A floor for the width analysis](2026-12-22-width-floor.md)
