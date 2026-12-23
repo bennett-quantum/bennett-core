@@ -560,12 +560,19 @@ fn a_device_that_does_not_allow_it_is_refused_before_any_command() {
     }
 }
 
-/// Runs `@f` on one qubit with a circuit made of `ops`, by a compiler that says whether it clears by measurement.
+/// Runs `@f` on one qubit with a circuit made of `ops`, by a compiler that says it clears by measurement or one that
+/// says nothing about it.
 fn hand_made(ops: Vec<BlockOp>, clears: bool) -> Outcome {
-    struct Fixed(Vec<BlockOp>, bool);
+    struct Fixed(Vec<BlockOp>);
+    struct Silent(Fixed);
+    impl bennett_exec::ApplyCompiler for Silent {
+        fn compile(&mut self, input: bennett_exec::ApplyInput<'_>) -> Result<GateBlock, RunError> {
+            self.0.compile(input)
+        }
+    }
     impl bennett_exec::ApplyCompiler for Fixed {
         fn clears_by_measurement(&self) -> bool {
-            self.1
+            true
         }
         fn compile(&mut self, input: bennett_exec::ApplyInput<'_>) -> Result<GateBlock, RunError> {
             // Wire 0 is the argument, 1 the output, 10 and 11 scratch.
@@ -619,7 +626,8 @@ entry:
         let options = Options { seed, ..Options::default() };
         let main = module.function_named("main").expect("main");
         let mut executor = Executor::new(&module, main, &[], options).expect("start");
-        executor.run_emitted(&mut Fixed(ops.clone(), clears))
+        let compiler = Fixed(ops.clone());
+        if clears { executor.run_emitted(&mut { compiler }) } else { executor.run_emitted(&mut Silent(compiler)) }
     });
     let first = outcomes.next().expect("one run");
     outcomes.fold(first, |worst, outcome| if worst == Outcome::Returned(None) { outcome } else { worst })
@@ -634,6 +642,9 @@ fn the_simulator_checks_each_clearing() {
     let with = |rest: &[BlockOp]| [&copy[..], rest].concat();
     let right = with(&[BlockOp::Clear(10), fix(10, &[0])]);
     assert_eq!(hand_made(right.clone(), true), Outcome::Returned(None));
+    // Two clearings open at once: each leaves a sign where the qubit is 1, and both signs together are none.
+    let both = [gate(11, &[0]), BlockOp::Clear(10), BlockOp::Clear(11), fix(10, &[0]), fix(11, &[0])];
+    assert_eq!(hand_made(with(&both), true), Outcome::Returned(None));
     let stopped = |ops: Vec<BlockOp>, clears, part: &str| {
         let Outcome::Stopped(error) = hand_made(ops, clears) else { panic!("not refused: {part}") };
         assert!(error.to_string().contains(part), "{error}");
@@ -647,6 +658,10 @@ fn the_simulator_checks_each_clearing() {
     let reused = [BlockOp::Clear(10), gate(11, &[10]), fix(10, &[0]), gate(11, &[10])];
     stopped(with(&reused), true, "invalid phase correction");
     stopped(with(&[BlockOp::Clear(10), fix(10, &[0, 0])]), true, "repeats a wire");
+    stopped(with(&[BlockOp::Clear(10), fix(10, &[0, 1, 11])]), true, "invalid phase correction");
+    let other = |kind| BlockOp::Gate(GateOp { kind: Gate::Fixed(kind), target: 11, controls: vec![0] });
+    stopped(vec![other(FixedGate::Z)], true, "requires X, CNOT and Toffoli");
+    stopped(vec![gate(11, &[0, 1, 10])], true, "requires X, CNOT and Toffoli");
 }
 
 /// The simulated device measures any qubit in the X basis, not only scratch of a compiled circuit: |+> gives 0 and
