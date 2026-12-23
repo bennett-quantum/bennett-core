@@ -2,6 +2,7 @@
 
 Newest first. The dated records preserve the full decisions and the history of earlier choices.
 
+- **2026-12-23 · Maintainer** — Allow measurements that clear the compiler's own temporary qubits, behind a flag that is off by default and only on a device that says it allows them. [Full text](records/2026-12-23-decisions.md#clearing-temporary-qubits-by-measuring-them)
 - **2026-12-22 · Maintainer** — Use no magic numbers: derive the emitter's analysis limits, counting work in bits written with a gate charged at its record, and never use a table circuit. [Full text](records/2026-12-22-decisions.md#question-11)
 - **2026-12-22 · Maintainer** — Take [the vision](VISION.md) as it stands: any ordinary function can be a quantum operation. [Full text](records/2026-12-22-decisions.md#the-vision)
 - **2026-12-22 · Maintainer** — Close the Collatz cost first, then measure SQLite in gates against the number of rows, then the rest in its earlier order. [Full text](records/2026-12-22-decisions.md#the-order-of-work)
@@ -87,7 +88,7 @@ Newest first. The dated records preserve the full decisions and the history of e
 - **2026-11-17 · Maintainer** — Implement `qfree` as a partial trace. [Full text](records/2026-11-17-resumption.md#resumed-on-2026-11-17)
 - **2026-11-17 · Maintainer** — Retire `mark` and `rewind`, with the proved narrow static form available to bring back with a test. [Full text](records/2026-11-17-resumption.md#resumed-on-2026-11-17)
 - **2026-11-17 · Maintainer** — Keep plain gates and measurements on memory bytes and fault ordinary accesses to bytes holding qubits. [Full text](records/2026-11-17-resumption.md#resumed-on-2026-11-17)
-- **2026-11-17 · Maintainer** — Never insert a measurement that the program did not write. [Full text](records/2026-11-17-resumption.md#resumed-on-2026-11-17)
+- **2026-11-17 · Maintainer** — Never insert a measurement that the program did not write (since 2026-12-23 with one exception, [clearing temporary qubits](records/2026-12-23-decisions.md#clearing-temporary-qubits-by-measuring-them)). [Full text](records/2026-11-17-resumption.md#resumed-on-2026-11-17)
 - **2026-11-17 · Maintainer** — Keep all writes within the private evaluation of an applied function. [Full text](records/2026-11-17-resumption.md#resumed-on-2026-11-17)
 - **2026-11-17 · Maintainer** — Use one run-time step bound per applied function across its loops and calls. [Full text](records/2026-11-17-resumption.md#resumed-on-2026-11-17)
 - **2026-11-17 · Maintainer** — Define derived forms by expansion and allow arbitrary rotation angles. [Full text](records/2026-11-17-resumption.md#resumed-on-2026-11-17)

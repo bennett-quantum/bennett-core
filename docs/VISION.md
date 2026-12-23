@@ -23,8 +23,9 @@ code looks, and Bennett makes ordinary code run on qubits underneath.
 2. **The applied code is not rewritten.** Build options may change and a runtime library may be supplied. The source stays as it is.
 3. **Results are exact.** Each input gets the answer the ordinary program gives. An input that runs out of steps or
    divides by zero gets a named fault code, and the others still get their answers.
-4. **Nothing hidden is left behind.** An applied function leaves only its result and its fault code, and the compiler
-   never adds a measurement the program did not ask for.
+4. **Nothing hidden is left behind.** An applied function leaves only its result and its fault code. The compiler adds
+   no measurement the program did not ask for, with one exception: behind a flag that is off by default, it may clear
+   its own temporary qubits by measuring them, on a device that says it allows this.
 5. **In the end nothing is refused unless physics forbids it.** A refusal today is a debt, listed with what would remove it.
 6. **Correct first, then cheap.** Every cost is counted and reported, and we never narrow what can be run to make it cheaper.
 7. **We build on LLVM and never fork it.** The device language is published once it stops changing, so that others can
