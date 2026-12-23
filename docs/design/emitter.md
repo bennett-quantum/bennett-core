@@ -479,7 +479,7 @@ The **step machine** carries one **dispatch bit** per possible program point, se
 definite assignments that wait there for their next instruction or terminator. It evaluates the operation at one
 point after another, and the dispatch bits guard the successor points. An assignment waits at one point only, so XOR
 joins the dispatch bits of the edges into it. A returned or faulted assignment stops dispatching, and one that has no
-step left gets the code `budget`. [Two orders](#which-point-is-emitted-next) of the points are tried.
+step left gets the code `budget`. [Several orders](#which-point-is-emitted-next) of the points are tried.
 
 #### A state for each program point
 
@@ -579,7 +579,7 @@ and fault qubits. Run `front/test.sh --test emitted_indirect -- --nocapture` to 
 #### Which point is emitted next
 
 Inputs that part take different numbers of steps and come to the same code at different times. The machine is emitted in
-two orders (`order.rs`), and the circuit with fewer Toffolis, then less scratch, is kept.
+several orders (`order.rs`), and the circuit with fewer Toffolis, then less scratch, is kept.
 
 - **On one clock** the inputs with the fewest steps go first, so all inputs take their $t$-th step in round $t$. Inputs
   meet only if they are at one point after the same number of steps. Otherwise the point is emitted once for each
@@ -589,6 +589,23 @@ two orders (`order.rs`), and the circuit with fewer Toffolis, then less scratch,
   of a loop around it, and the blocks of a loop are consecutive. A callee's points come before what follows its call.
   So inputs that part at a branch wait for each other where the routes join, those that leave a loop early wait behind
   it, and inside a loop all are in the same pass.
+- **Apart in loops**, inputs wait as before, but those with different constants in certain parameters of a loop's head do
+  not meet inside that loop, and the least constants go first.
+
+The last order is for interpreters. Take a loop that loads an instruction at a pointer and switches on it, with inputs
+at two instructions. If they meet at the head, the pointer depends on qubits, and so does everything loaded through
+it. Every pass then costs a choice of the instruction, of each operand and of each result. Kept apart, the inputs at
+an instruction share its code with a constant pointer, and those that skipped part of the program meet the others where
+the pointers agree. The parameters are those on which the selector of a switch in the loop depends within one pass. A
+second circuit adds the addresses of its loads and stores, and a third the conditions of its branches.
+
+A pointer can also be computed from qubits without a branch, as in `p + 2 * (a & 1)`. So when a pass ends and such a
+parameter is not constant, its inputs are parted by its value: the replay gives the values, one comparison each marks
+the inputs, and the last value needs none. In each part the parameter is the constant, and by the comparison every value
+in the part's state still holds. This is done only if the parameter was constant in the pass before. A
+parameter that depends on qubits when the loop is entered is data, and a part for each of its values would be a circuit for
+each input, which is no way to compile a program. For the passes in the definite prefix `Passes` keeps which parameters were
+constant. Without a replay nothing is parted by value, and only constants that different routes bring keep inputs apart.
 
 Waiting is not always better. If each input has one long run of an inner loop, each in another pass of the outer loop,
 then every pass is as long as its longest run, while on one clock the long runs overlap. The best order is a shortest
@@ -596,14 +613,15 @@ common supersequence of the inputs' paths, which is NP-hard to find for many inp
 [The record](../records/2026-12-23-schedule.md) compares the two with a lower bound.
 
 With at most eight input qubits the gates are replayed on every input. A point, a branch, a switch edge or a call
-target that no input takes is dropped, in either order and whether calls are planned or copied on reach. The only edge
+target that no input takes is dropped, in every order and whether calls are planned or copied on reach. The only edge
 left still tells its inputs what the condition was. With more input qubits, a loop without a bound that the known bits
 show is followed until the budget: on one clock that is at most one pass for each step, but waiting inputs can go
 through nested loops once for each combination of passes. So neither order may write much more than the other needs.
 The work, in bits written as [below](#two-ways-to-copy-calls), has a limit that starts at the size of the module's
 instructions and doubles until one of the orders finishes; waiting is tried first at each size. If waiting finishes, the
 clock is tried as well and stops as soon as it is dearer. If only the clock does, its circuit is kept: waiting wrote
-more, and what is written is mostly gates.
+more, and what is written is mostly gates. The three circuits that keep inputs apart are tried last,
+under the limit reached by then, and stop as soon as they are dearer.
 
 #### The budget without a clock
 
@@ -1181,8 +1199,8 @@ the module has already written that much, so a smaller first attempt could not m
 noticeably cheaper. It doubles when both ways have overrun it. If the cheaper way needs $W$ bits, attempts grow by a
 factor $f$ and both ways run at each size, the last allowance is below $fW$ and the total is below
 $2f^2W/(f-1)$. This is least at $f=2$, where it is $8W$. (If the first allowance is enough, the total is at most
-twice that allowance.) So no program is refused for its size, and no number is chosen. (Each of the step machine's two orders may use the whole
-allowance, or the first would leave none for a cheaper second. That adds at most a factor of two for copying on reach.)
+twice that allowance.) So no program is refused for its size, and no number is chosen. (Each of the step machine's five attempts may use the whole
+allowance, or the first would leave none for a cheaper one. That adds at most a factor of five for copying on reach.)
 
 **The plan of the entered calls.** Copying on reach often finishes first on a small apply, with a circuit that lacks
 what constants give: saved decisions, control gates, folded words. It also shows which calls some input enters. The

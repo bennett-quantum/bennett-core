@@ -5,6 +5,8 @@
 use bennett_emit::{ApplyInput, ApplyMode, Argument, Construction, compile_apply_with};
 use bennett_exec::{BlockOp, Executor, Options, Outcome};
 use bennett_ir::{Fault, ValidModule, load};
+use rand::{Rng, SeedableRng};
+use rand_chacha::ChaCha8Rng;
 
 /// The rounds of the step machine for `@f` applied to one register.
 fn rounds(source: &str, width: u64, budget: u64) -> u64 {
@@ -421,4 +423,187 @@ end(i8 %r):
     let enough = (1..).find(|&budget| stopped(budget) == 0).expect("every input stops");
     let toffolis = |budget| run(&module, budget, Some(ApplyMode::StepMachine)).1;
     assert_eq!(toffolis(enough), toffolis(1_000_000));
+}
+
+/// An interpreter of a program of five instructions and a stop. `SKIP` leaves out the next one if the value is even.
+const INTERPRETER: &str = r#"data 512 = "\x01\x00\x02\x01\x00\x03"
+func @f(i4 %x) -> i8 {
+entry:
+    %w = zext i4 %x to i8
+    br fetch(i64 512, %w)
+fetch(i64 %at, i8 %value):
+    %op = load i8 %at
+    switch i8 %op, 0: add, 1: skip, 2: halve, default: stop
+add:
+    %sum = add i8 %value, 3
+    br next(%at, %sum)
+halve:
+    %half = lshr i8 %value, 1
+    br next(%at, %half)
+skip:
+    %odd = trunc i8 %value to i1
+    %even = xor i1 %odd, 1
+SKIP
+next(i64 %from, i8 %new):
+    %then = add i64 %from, 1
+    br fetch(%then, %new)
+stop:
+    ret %value
+}"#;
+
+/// The instruction pointer depends on qubits after each `skip`, whether the program computes it or branches, and the two
+/// routes of a branch can differ in length. The inputs at one instruction share its code, so all forms cost the same.
+#[test]
+fn an_interpreter_runs_each_instruction_once() {
+    let forms = [
+        "    %by = zext i1 %even to i64\n    %to = add i64 %at, %by\n    br next(%to, %value)",
+        "    br %even, over, next(%at, %value)\nover:\n    %to = add i64 %at, 1\n    br next(%to, %value)",
+        "    br %even, over, wait\nwait:\n    %a = xor i8 %value, 1\n    %b = xor i8 %a, 1\n    br next(%at, %b)\n\
+         over:\n    %to = add i64 %at, 1\n    br next(%to, %value)",
+    ];
+    for form in forms {
+        let toffolis = check(&INTERPRETER.replace("SKIP", form), &[4], |x| {
+            let add_if_odd = |value: u64| if value & 1 == 1 { value + 3 } else { value };
+            Ok(add_if_odd(add_if_odd(x[0]) >> 1))
+        });
+        assert_eq!(toffolis, 12, "{form}");
+    }
+}
+
+/// A switch on a value that is data from the start. To part the inputs by it would list them.
+#[test]
+fn inputs_are_not_parted_by_the_data_of_a_loop() {
+    let source = "func @f(i4 %x) -> i8 {
+entry:
+    %w = zext i4 %x to i8
+    br head(%w, i8 0)
+head(i8 %rest, i8 %count):
+    %low = and i8 %rest, 3
+    switch i8 %low, 0: quarter, 2: half, default: less
+quarter:
+    %zero = icmp eq i8 %rest, 0
+    br %zero, done, shift
+shift:
+    %q = lshr i8 %rest, 2
+    br next(%q)
+half:
+    %h = lshr i8 %rest, 1
+    br next(%h)
+less:
+    %l = sub i8 %rest, 1
+    br next(%l)
+next(i8 %new):
+    %more = add i8 %count, 1
+    br head(%new, %more)
+done:
+    ret %count
+}";
+    let toffolis = check(source, &[4], |x| {
+        let (mut rest, mut count) = (x[0], 0);
+        while rest != 0 {
+            rest = match rest & 3 {
+                0 => rest >> 2,
+                2 => rest >> 1,
+                _ => rest - 1,
+            };
+            count += 1;
+        }
+        Ok(count)
+    });
+    // A circuit for each input would take fewer.
+    assert_eq!(toffolis, 341);
+}
+
+/// Interpreters of random programs, with jumps back, a jump through a table and a stack in memory: twelve instructions
+/// at most, the instruction pointer and the stack pointer both constants that come to depend on qubits. For more programs
+/// set `INTERPRETERS` to their number.
+#[test]
+fn random_interpreters_agree_with_direct_evaluation() {
+    let count = std::env::var("INTERPRETERS").map_or(4, |count| count.parse().expect("a number of programs"));
+    for seed in 0..count {
+        let mut random = ChaCha8Rng::seed_from_u64(seed);
+        let code: String = (0..8)
+            .map(|_| format!("\\x{:02x}\\x{:02x}", random.random_range(0..8), random.random_range(0..8)))
+            .collect();
+        let table: String = (0..4).map(|_| format!("\\x{:02x}", 2 * random.random_range(0..9))).collect();
+        let source = format!(
+            r#"data 512 = "{code}\xff\x00"
+data 544 = "{table}"
+data 560 = zero 16
+func @f(i4 %x) -> i8 {{
+entry:
+    %w = zext i4 %x to i8
+    br fetch(i64 0, %w, i64 562, i8 0)
+fetch(i64 %at, i8 %value, i64 %top, i8 %done):
+    %place = add i64 %at, 512
+    %op = load i8 %place
+    %second = add i64 %place, 1
+    %k = load i8 %second
+    %odd = trunc i8 %value to i1
+    switch i8 %op, 0: add, 1: skip, 2: halve, 3: back, 4: push, 5: pop, 6: table, 7: branch, default: stop
+add:
+    %sum = add i8 %value, %k
+    br next(%at, %sum, %top)
+skip:
+    %one = zext i1 %odd to i64
+    %by = shl i64 %one, 1
+    %to = add i64 %at, %by
+    br next(%to, %value, %top)
+halve:
+    %half = lshr i8 %value, 1
+    %mixed = xor i8 %half, %k
+    br next(%at, %mixed, %top)
+back:
+    %mask = and i64 %at, 6
+    %target = select i64 %odd, %mask, %at
+    %less = lshr i8 %value, 1
+    br next(%target, %less, %top)
+push:
+    store i8 %value, %top
+    %up = add i64 %top, 1
+    br next(%at, %k, %up)
+pop:
+    %is_empty = icmp eq i64 %top, 560
+    br %is_empty, next(%at, %value, %top), take
+take:
+    %down = sub i64 %top, 1
+    %old = load i8 %down
+    %both = xor i8 %old, %value
+    br next(%at, %both, %down)
+table:
+    %low = and i8 %value, 3
+    %wide = zext i8 %low to i64
+    %entry_at = or i64 %wide, 544
+    %entry = load i8 %entry_at
+    %go = zext i8 %entry to i64
+    br next(%go, %value, %top)
+branch:
+    br %odd, over, next(%at, %value, %top)
+over:
+    %far = add i64 %at, 2
+    %flipped = xor i8 %value, 1
+    br next(%far, %flipped, %top)
+next(i64 %from, i8 %new, i64 %new_top):
+    %then = add i64 %from, 2
+    %in_code = icmp ule i64 %then, 16
+    %end = select i64 %in_code, %then, 16
+    %count = add i8 %done, 1
+    %more = icmp ult i8 %count, 12
+    br %more, fetch(%end, %new, %new_top, %count), late(%new)
+late(i8 %left):
+    ret %left
+stop:
+    ret %value
+}}"#
+        );
+        let module = module(&source, &[4]);
+        // Twelve instructions of at most 18 steps, and budgets that stop some of them.
+        for budget in (seed % 45..200).step_by(45).chain([230]) {
+            let (direct, _) = run(&module, budget, None);
+            for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+                let (emitted, _) = run(&module, budget, Some(mode));
+                assert_eq!(emitted, direct, "seed {seed}, {mode:?}, B = {budget}\n{source}");
+            }
+        }
+    }
 }

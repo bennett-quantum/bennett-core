@@ -456,6 +456,7 @@ fn emit(
         None => Status::Running(Point::entry(BlockId(0))),
     };
     let mut spent = 0;
+    let mut passes = order::Passes::default();
     let mut candidate = None;
     let mut alternative = None;
     let lowered = loop {
@@ -493,7 +494,7 @@ fn emit(
                         slots[dst.index()] = word;
                         Status::Running(next)
                     }
-                    Step::Jump(target) => Status::Running(program.jump(&mut slots, point, target)),
+                    Step::Jump(target) => Status::Running(passes.jump(program, &mut slots, point, target)),
                     Step::Transfer(next, writes) => {
                         for (slot, word) in writes {
                             slots[slot.index()] = word;
@@ -511,7 +512,13 @@ fn emit(
                             &mut circuit,
                             program,
                             &mut memory,
-                            &machine::Start { slots: &slots, point: next, enabled: succeeded, remaining },
+                            &machine::Start {
+                                slots: &slots,
+                                varied: &passes.varied,
+                                point: next,
+                                enabled: succeeded,
+                                remaining,
+                            },
                             &finish,
                         )?;
                         copies.faulted.extend(faults);
@@ -537,7 +544,7 @@ fn emit(
                             &mut circuit,
                             program,
                             &mut memory,
-                            &machine::Start { slots: &slots, point, enabled: ONE, remaining },
+                            &machine::Start { slots: &slots, varied: &passes.varied, point, enabled: ONE, remaining },
                             &finish,
                         )?;
                         break Ok((copies, Construction::StepMachine { ticks }, refusal.reason()));
@@ -651,7 +658,7 @@ fn emit(
                             &mut circuit,
                             program,
                             &mut memory,
-                            &machine::Start { slots: &slots, point, enabled: ONE, remaining },
+                            &machine::Start { slots: &slots, varied: &passes.varied, point, enabled: ONE, remaining },
                             &finish,
                         )
                         .map(|(copies, ticks)| (copies, Construction::StepMachine { ticks }, reason));

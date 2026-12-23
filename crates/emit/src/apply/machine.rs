@@ -3,7 +3,7 @@
 //! Each program point that some input may be at has its own state. A step changes the state of its point and
 //! nothing else, so it needs no guard; states are merged where inputs meet (`docs/design/emitter.md`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bennett_exec::GateOp;
 use bennett_ir::{BinOp, BlockId, CastOp, Fault, Inst, Operand, Predicate, Slot, Target, Terminator};
@@ -15,7 +15,7 @@ use super::definite::Fact;
 use super::frames::{Frames, State};
 use super::memory::{Access, AccessError, Memory};
 use super::merges::{Facts, Held, Merges, Value};
-use super::order::{Order, Place, Schedule};
+use super::order::{Order, Place, Reads, Schedule};
 use super::steps::{Meetings, Steps, Taken};
 use super::switches::Edges;
 use super::symbolic::{IndirectCall, Point, Step};
@@ -30,6 +30,8 @@ type Waiting = BTreeMap<Place, (Point, Vec<(Bit, State)>)>;
 /// What the machine starts from.
 pub(super) struct Start<'s> {
     pub(super) slots: &'s [Word],
+    /// The slots of loops that were constant in an earlier pass and are not now (`Passes`).
+    pub(super) varied: &'s BTreeSet<Slot>,
     pub(super) point: Point,
     pub(super) enabled: Bit,
     /// The steps an input may still take.
@@ -63,10 +65,10 @@ impl From<ApplyError> for End {
     }
 }
 
-/// Emits the machine under both schedules and keeps the cheaper circuit; `finish` adds the copy out, for its cost.
+/// Emits the machine under each schedule and keeps the cheapest circuit; `finish` adds the copy out, for its cost.
 /// Without a replay a schedule can emit many passes that no input takes, so neither gets much more work than the
-/// other needs: the limit starts at what loading the module wrote and doubles. Each may use the whole allowance of
-/// the program, or the first could leave none for a cheaper second.
+/// others need: the limit starts at what loading the module wrote and doubles. Each may use the whole allowance of
+/// the program, or the first could leave none for a cheaper one.
 pub(super) fn run<'a>(
     circuit: &mut Circuit,
     program: &mut Program<'a>,
@@ -91,10 +93,18 @@ pub(super) fn run<'a>(
             circuit.rewind(checkpoint.clone());
         }
         program.rewound(circuit.forward_len(), written);
+        if std::env::var("SHOW").is_ok() {
+            match &result {
+                Ok((e, ..)) => eprintln!("{schedule:?}: {:?} rounds {}", e.cost, e.rounds),
+                Err(End::Dearer) => eprintln!("{schedule:?}: dearer"),
+                Err(End::Limit) => eprintln!("{schedule:?}: limit"),
+                Err(End::Stop(_)) => eprintln!("{schedule:?}: stop"),
+            }
+        }
         result
     };
     let mut limit = allowance::loaded(program.module());
-    let kept = loop {
+    let mut kept = loop {
         let limited = match emit(circuit, program, Schedule::Joins, Some(limit), None) {
             Ok(joins) => {
                 break match emit(circuit, program, Schedule::Clock, None, Some(&joins.0)) {
@@ -114,6 +124,14 @@ pub(super) fn run<'a>(
             Err(End::Stop(stop)) => return Err(stop),
         }
     };
+    // An order of the blocks lets inputs meet that the program's own values can keep apart.
+    for reads in [Reads::Selectors, Reads::Addresses, Reads::Conditions] {
+        if let Ok(apart) = emit(circuit, program, Schedule::Apart(reads), Some(limit), Some(&kept.0))
+            && apart.0.cost < kept.0.cost
+        {
+            kept = apart;
+        }
+    }
     let (emitted, suffix, after) = kept;
     circuit.replace_after(checkpoint, suffix);
     *memory = after;
@@ -164,7 +182,11 @@ fn drive<'a>(
         copies: Copies::default(),
         zeros: BTreeMap::new(),
     };
-    machine.wait(start.point, start.enabled, state);
+    let mut apart = machine.order.around(machine.program, start.point);
+    apart.retain(|&slot| start.varied.contains(&machine.program.slot(start.point, slot)));
+    for (enabled, state) in machine.part(&apart, start.enabled, state) {
+        machine.wait(start.point, enabled, state);
+    }
     let (mut rounds, mut last) = (0, None);
     while let Some((_, (point, routes))) = machine.waiting.pop_first() {
         // Each gate is there twice, forward and inverse.
@@ -194,7 +216,7 @@ fn drive<'a>(
             machine.copies.faulted.push((enabled, Fault::Budget));
             continue;
         }
-        if schedule == Schedule::Joins || last != Some(least) {
+        if schedule != Schedule::Clock || last != Some(least) {
             rounds += 1;
             last = Some(least);
         }
@@ -252,9 +274,45 @@ impl<'a> Machine<'_, 'a, '_> {
 
     fn wait(&mut self, point: Point, enabled: Bit, state: State) {
         if !enabled.is_zero() {
-            let place = self.order.place(self.program, point, state.steps.least());
+            let at = (&*self.program, &self.memory.merges);
+            let place = self.order.place(at, point, &state.frames, state.steps.least());
             self.waiting.entry(place).or_insert_with(|| (point, Vec::new())).1.push((enabled, state));
         }
+    }
+
+    /// Parts the inputs with `enabled` set by their values of `slots`, which are then constants for each part. They
+    /// stay together if the replay cannot give the values.
+    fn part(&mut self, slots: &[Slot], enabled: Bit, state: State) -> Vec<(Bit, State)> {
+        slots.iter().fold(vec![(enabled, state)], |parts, &slot| {
+            parts.into_iter().flat_map(|(enabled, state)| self.part_by(slot, enabled, state)).collect()
+        })
+    }
+
+    fn part_by(&mut self, slot: Slot, enabled: Bit, state: State) -> Vec<(Bit, State)> {
+        if enabled.is_zero() || self.memory.merges.constant(state.frames.slot(slot)).is_some() {
+            return vec![(enabled, state)];
+        }
+        let word = self.memory.merges.word(self.circuit, state.frames.slot(slot));
+        let word: Word = word.into_iter().map(|bit| state.facts.apply(bit)).collect();
+        let Some(values) = self.memory.possible(self.circuit, &word, enabled) else { return vec![(enabled, state)] };
+        let (mut rest, mut parts) = (enabled, Vec::new());
+        let last = values.last().copied();
+        for value in values {
+            let here = constant(value, word.len());
+            let inputs = if Some(value) == last {
+                rest
+            } else {
+                let equal = arithmetic::compare(self.circuit, Predicate::Eq, &word, &here);
+                let inputs = self.circuit.and(enabled, equal);
+                rest = self.circuit.xor(rest, inputs);
+                inputs
+            };
+            let mut state = state.clone();
+            state.facts.assume_word(&word, value);
+            state.frames.set(slot, Value::now(here));
+            parts.push((inputs, state));
+        }
+        parts
     }
 
     /// The inputs with `enabled` set that could take the current step. The others stop at the budget.
@@ -704,10 +762,15 @@ impl<'a> Machine<'_, 'a, '_> {
         // The arguments are read before any parameter is written.
         let incoming: Vec<_> =
             params.iter().zip(&target.args).map(|(param, arg)| (param.slot, self.value(point, &state, arg))).collect();
+        // A value that was no constant in the last pass is data of the loop, and to part the inputs by it would list them.
+        let mut apart = self.order.apart(self.program, point, target.block).to_vec();
+        apart.retain(|&slot| self.memory.merges.constant(state.frames.slot(slot)).is_some());
         for (slot, value) in incoming {
             state.frames.set(slot, value);
         }
-        self.go(Point { copy: point.copy, ..Point::entry(target.block) }, enabled, state);
+        for (enabled, state) in self.part(&apart, enabled, state) {
+            self.go(Point { copy: point.copy, ..Point::entry(target.block) }, enabled, state);
+        }
     }
 
     fn stack(&mut self, state: &State) -> [Word; 2] {
