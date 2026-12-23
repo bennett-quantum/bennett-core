@@ -885,11 +885,11 @@ entry:
                 assert_eq!(counts, MemoryCounts::default());
             } else {
                 assert_eq!((counts.varying_loads, counts.varying_stores, counts.candidate_bytes), (1, 0, 8));
-                // Seven of the eight addresses are compared, each by two ANDs of three bits, there and back.
-                assert_eq!((counts.address_scratch_qubits, counts.address_toffolis), (14, 28));
+                // The seven addresses that are marked share their prefixes: six ANDs, there and back.
+                assert_eq!((counts.address_scratch_qubits, counts.address_toffolis), (11, 12));
                 assert_eq!(
                     counts.to_string(),
-                    "1 varying loads, 0 varying stores, 8 candidate bytes, 28 address Toffolis, 14 address scratch qubits"
+                    "1 varying loads, 0 varying stores, 8 candidate bytes, 12 address Toffolis, 11 address scratch qubits"
                 );
             }
         }
