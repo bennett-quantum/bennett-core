@@ -28,6 +28,16 @@ struct Options {
   uint64_t stackBytes = 0; // memory above the static data, for the stack
 };
 
+// The widest integer of the device program.
+inline constexpr unsigned deviceMaxBits = 128;
+
+// The alignment of every `alloca` result in the device program (docs/SYNTAX.md). A wider alignment is
+// made by allocating more and rounding the address up.
+inline constexpr uint64_t deviceAllocaAlign = 8;
+
+// A call that marks a stop for LLVM's simplifiers (Passes.cpp): no instruction of the device program. C cannot name it.
+inline constexpr const char *deviceStop = "__bennett.stop";
+
 // Unique names in one scope, made from LLVM names where they are usable.
 class Namer {
 public:

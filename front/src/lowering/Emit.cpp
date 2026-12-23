@@ -30,8 +30,6 @@ namespace {
 // The lowest address static data may use: address 0 is the null pointer, so nothing lives near it.
 constexpr uint64_t firstDataAddress = 16;
 
-// The widest integer of the device program.
-constexpr unsigned deviceMaxBits = 128;
 
 // The shortest run of zero bytes in an initializer written as a `zero N` data item; shorter runs stay inside
 // the surrounding string. From 4 bytes on the item is already shorter than the escapes (`\x00` each), but
@@ -40,10 +38,6 @@ constexpr unsigned deviceMaxBits = 128;
 // padding up to x86-64's largest scalar alignment of 16) at a measured cost of 0.6% of the text on a
 // sample of the GCC corpus against a minimum of 4.
 constexpr uint64_t minZeroRun = 16;
-
-// The alignment of every `alloca` result in the device program (docs/SYNTAX.md). A wider alignment is
-// made by allocating more and rounding the address up.
-constexpr uint64_t deviceAllocaAlign = 8;
 
 std::string sanitize(const std::string &hint) {
   std::string name;
@@ -788,6 +782,9 @@ void BodyWriter::call(const Instruction &inst) {
     line(slot(&inst) + " = setjmp " + operand(call.getArgOperand(0)));
     return;
   }
+  if (const auto *callee = call.getCalledFunction(); callee && callee->getName() == deviceStop) {
+    return; // the `unreachable` after it is the stop
+  }
   if (const auto *callee = call.getCalledFunction(); callee && callee->getName() == deviceLongjmp) {
     line("longjmp " + operand(call.getArgOperand(0)) + ", " + operand(call.getArgOperand(1)));
     return;
@@ -839,7 +836,12 @@ void BodyWriter::address(const Instruction &inst) {
   if (!gep.collectOffset(module.layout(), 64, variables, constant)) {
     notHandled("an address computation LLVM cannot split into offsets", &inst);
   }
+  if (variables.empty() && constant == 0) {
+    alias(&inst, gep.getPointerOperand());
+    return;
+  }
   std::string sum = operand(gep.getPointerOperand());
+  size_t left = variables.size();
   for (auto &[index, scale] : variables) {
     unsigned width = widthOf(index->getType(), &inst);
     std::string term = operand(index);
@@ -854,11 +856,13 @@ void BodyWriter::address(const Instruction &inst) {
       line(scaled + " = mul i64 " + term + ", " + std::to_string(scale.getSExtValue()));
       term = scaled;
     }
-    std::string next = fresh("address");
+    std::string next = --left == 0 && constant == 0 ? slot(&inst) : fresh("address");
     line(next + " = add i64 " + sum + ", " + term);
     sum = next;
   }
-  line(slot(&inst) + " = add i64 " + sum + ", " + std::to_string(constant.getSExtValue()));
+  if (constant != 0) {
+    line(slot(&inst) + " = add i64 " + sum + ", " + std::to_string(constant.getSExtValue()));
+  }
 }
 
 void BodyWriter::terminator(const Instruction &term) {

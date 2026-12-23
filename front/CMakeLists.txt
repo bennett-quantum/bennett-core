@@ -28,6 +28,8 @@ add_executable(bennett-front
   src/lowering/FpClass.cpp
   src/lowering/Complex.cpp
   src/lowering/Jumps.cpp
+  src/lowering/MemoryBlocks.cpp
+  src/lowering/Addresses.cpp
   src/lowering/Passes.cpp
   src/handles/Claims.cpp
   src/handles/Primitives.cpp

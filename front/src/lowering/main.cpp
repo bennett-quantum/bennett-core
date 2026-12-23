@@ -4,6 +4,7 @@
 //                 [--float-runtime file.bc] [--complex-runtime file.bc]
 
 #include "Abi.h"
+#include "Addresses.h"
 #include "Complex.h"
 #include "Diagnostic.h"
 #include "Emit.h"
@@ -183,6 +184,16 @@ int main(int argc, char **argv) {
   bennett::lowerRelativeLoads(*module); // after the last LLVM pass (RelativeLoads.h)
   verify(*module, "after lowering relative loads");
 
+  bennett::Options options;
+  options.stackBytes = stackBytes;
+  bennett::ModuleWriter writer(*module, options);
+  bennett::lowerAddresses(*module, writer);
+  verify(*module, "after lowering address computations");
+  bennett::shareLowered(*module);
+  bennett::lowerIntrinsics(*module); // InstCombine makes minima, funnel shifts and the like
+  bennett::finishLowered(*module);
+  verify(*module, "after sharing lowered instructions");
+
   if (!emitLLVM.empty()) {
     std::error_code code;
     raw_fd_ostream file(emitLLVM, code, sys::fs::OF_Text);
@@ -192,9 +203,6 @@ int main(int argc, char **argv) {
     module->print(file, nullptr);
   }
 
-  bennett::Options options;
-  options.stackBytes = stackBytes;
-  bennett::ModuleWriter writer(*module, options);
   std::string text = writer.write();
 
   std::error_code code;

@@ -5,7 +5,7 @@
 use bennett_exec::Outcome;
 use bennett_ir::Fault;
 use bennett_testkit::{
-    CLANG_FLAGS, CLANG_O2_FLAGS, assert_agrees_with_native, c_dir, exit_status, lower, run, write_c,
+    CLANG_FLAGS, CLANG_O2_FLAGS, assert_agrees_with_native, c_dir, exit_status, lower, run, run_with_stats, write_c,
 };
 
 #[test]
@@ -91,6 +91,92 @@ fn variadic_vectors_under_avx_go_on_the_stack_at_their_alignment() {
             let module = lower(&source, &format!("variadic_aligned.{level}{avx}"), &clang_flags, &[]);
             let context = format!("variadic_aligned.c {clang_flags:?}");
             assert_eq!(exit_status(run(&module, "main", &[], 0), &context), 0, "{context}");
+        }
+    }
+}
+
+#[test]
+fn blocks_of_memory_are_set_copied_and_moved_byte_for_byte() {
+    assert_agrees_with_native("memory_blocks", 0);
+}
+
+/// The steps of `body`, a function of the address of 256 bytes, at `-O0`.
+fn steps_of(name: &str, body: &str) -> u64 {
+    let text = format!(
+        "static unsigned char bytes[256];\nvolatile int n = 3;\n\
+         static __attribute__((noinline)) void work(unsigned char *p) {{ {body} }}\n\
+         int main(void) {{ work(bytes + n); return 0; }}\n"
+    );
+    let module = lower(&write_c(name, &text), name, CLANG_FLAGS, &[]);
+    let (outcome, stats) = run_with_stats(&module, "main", &[], 0);
+    assert_eq!(exit_status(outcome, name), 0);
+    stats.steps
+}
+
+/// A constant size is done in words of 16, 8, 4, 2 and 1 bytes: beyond the steps of a one-byte block, an address and a
+/// store for each further word, and for a copy two addresses, a load and a store.
+#[test]
+fn a_block_of_known_size_takes_steps_by_the_word() {
+    let set = |bytes: u32| steps_of(&format!("block_set{bytes}"), &format!("__builtin_memset(p, 0, {bytes});"));
+    let byte = set(1);
+    assert_eq!([16, 17, 31, 32, 64].map(|bytes| set(bytes) - byte), [0, 2, 8, 2, 6]);
+    let copy = |bytes: u32| steps_of(&format!("block_copy{bytes}"), &format!("__builtin_memcpy(p, p + 128, {bytes});"));
+    let byte = copy(1);
+    assert_eq!([16, 17, 32].map(|bytes| copy(bytes) - byte), [0, 4, 4]);
+}
+
+/// A function's locals are one allocation, and the address of each is computed before the loops that use it: a turn of a
+/// loop over the second of two arrays takes as many steps as one over an only array.
+#[test]
+fn a_loop_over_a_local_does_not_compute_its_address_again() {
+    let turn = |name: &str, arrays: &str| {
+        let steps = |more: u32| {
+            let body = format!("volatile unsigned char {arrays}; for (int i = 0; i < n + {more}; i++) b[i] = p[i];");
+            steps_of(&format!("{name}{more}"), &body)
+        };
+        steps(1) - steps(0)
+    };
+    assert_eq!(turn("locals_two", "a[16] = {1}, b[16]"), turn("locals_one", "b[16]"));
+}
+
+/// A call through a pointer compares it with every function of another prototype whose address is taken. The device
+/// knows the addresses, so that is one `switch`, however many there are.
+#[test]
+fn a_call_through_a_pointer_takes_as_many_steps_with_many_other_prototypes_as_with_few() {
+    let steps = |others: usize| {
+        let functions: String =
+            (0..others).map(|k| format!("static void other{k}(int a, int b) {{ n += a * {k} + b; }}\n")).collect();
+        let table: String = (0..others).map(|k| format!("(any)other{k}, ")).collect();
+        let text = format!(
+            "typedef void (*any)(void);\nvolatile int n = 1;\nstatic int same(int a) {{ return a + n; }}\n{functions}\
+             any table[] = {{ {table}(any)same }};\n\
+             int main(void) {{ return ((int (*)(int))table[n * {others}])(4) - 5; }}\n"
+        );
+        let name = format!("many_prototypes{others}");
+        let module = lower(&write_c(&name, &text), &name, CLANG_FLAGS, &[]);
+        let (outcome, stats) = run_with_stats(&module, "main", &[], 0);
+        assert_eq!(exit_status(outcome, &name), 0);
+        stats.steps
+    };
+    assert_eq!(steps(40), steps(4));
+}
+
+/// A trap keeps its branch through the simplifiers that run after the lowerings, for an input that comes to it.
+#[test]
+fn a_trap_behind_a_branch_stops_only_the_inputs_that_come_to_it() {
+    let source = write_c(
+        "trap_branch",
+        "int main(int n) {\n  if (n & 8) __builtin_trap();\n  if (n == 5) __builtin_trap();\n  return n + 1;\n}\n",
+    );
+    for flags in [CLANG_FLAGS, CLANG_O2_FLAGS] {
+        let module = lower(&source, "trap_branch", flags, &[]);
+        for n in 0..16u64 {
+            let want = if n & 8 != 0 || n == 5 {
+                Outcome::Faulted(Fault::Unreachable)
+            } else {
+                Outcome::Returned(Some(u128::from(n) + 1))
+            };
+            assert_eq!(run(&module, "main", &[n], 0), want, "{n} {flags:?}");
         }
     }
 }

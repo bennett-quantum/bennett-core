@@ -1,10 +1,10 @@
 #include "Normalise.h"
 
 #include "Diagnostic.h"
+#include "MemoryBlocks.h"
 #include "Passes.h"
 
 #include <llvm/ADT/SmallPtrSet.h>
-#include <llvm/Analysis/TargetTransformInfo.h>
 #include <llvm/CodeGen/IntrinsicLowering.h>
 #include <llvm/IR/AttributeMask.h>
 #include <llvm/IR/IRBuilder.h>
@@ -14,7 +14,6 @@
 #include <llvm/IR/Module.h>
 #include <llvm/IR/ValueHandle.h>
 #include <llvm/Transforms/Utils/Local.h>
-#include <llvm/Transforms/Utils/LowerMemIntrinsics.h>
 
 #include <algorithm>
 #include <functional>
@@ -481,7 +480,6 @@ void lowerEmptyAssembly(Module &module) {
 
 void lowerIntrinsics(Module &module) {
   const DataLayout &layout = module.getDataLayout();
-  TargetTransformInfo costs(layout);
   IntrinsicLowering generic(layout);
   for (Function &function : module) {
     std::vector<IntrinsicInst *> calls;
@@ -590,17 +588,16 @@ void lowerIntrinsics(Module &module) {
         locate(call, false, [&] { generic.LowerIntrinsicCall(call); });
         continue;
       case Intrinsic::memset:
-        locate(call, true, [&] { expandMemSetAsLoop(cast<MemSetInst>(call)); });
+        locate(call, true, [&] { expandMemSet(*cast<MemSetInst>(call)); });
         call->eraseFromParent();
         continue;
       case Intrinsic::memcpy:
-        locate(call, true, [&] { expandMemCpyAsLoop(cast<MemCpyInst>(call), costs); });
+        locate(call, true, [&] { expandMemCpy(*cast<MemCpyInst>(call)); });
         call->eraseFromParent();
         continue;
       case Intrinsic::memmove: {
         bool expanded = false;
-        locate(call, true,
-               [&] { expanded = expandMemMoveAsLoop(cast<MemMoveInst>(call), costs); });
+        locate(call, true, [&] { expanded = expandMemMove(*cast<MemMoveInst>(call)); });
         if (expanded) {
           call->eraseFromParent();
         }

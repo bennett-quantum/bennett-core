@@ -26,6 +26,14 @@ void removeDeadGlobals(llvm::Module &module);
 // dead-code elimination over every function.
 void scalariseVectors(llvm::Module &module);
 
+// After the lowerings: LLVM's simplifiers on every function, on the instructions the device program will take. They
+// share repeated work, merge blocks and turn comparison chains into switches, and move nothing to a path that did
+// not have it. A function that calls one that returns twice (`setjmp`) is left as it is.
+void shareLowered(llvm::Module &module);
+
+// The same without InstCombine, which would make intrinsics again.
+void finishLowered(llvm::Module &module);
+
 // LLVM's scalar simplifiers on one function, including its CFG: SCCP, InstCombine, SimplifyCFG, EarlyCSE and
 // aggressive dead-code elimination, to a fixed point of the pipeline's own choosing.
 void simplifyDeep(llvm::Function &function);

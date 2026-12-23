@@ -56,8 +56,9 @@ and utilities where they exist (`Abi.h`, `Normalise.h`):
   compares the pointer with each function whose address is taken and that the device call would not reach
   as the native call does: a match is called as above, or, where nothing is determined and the device call
   would run, stops with `unreachable`; any other target keeps the device's own check (`bad_indirect`). The
-  comparisons cost calls through correctly typed pointers too: on the musl tests 107 to 353 steps (0.06% to
-  5%) and 5% to 16% more device code ([Known weak spots](../records/2026-11-18-handoff.md#known-weak-spots)).
+  comparisons are one `switch` on the pointer, a single step however many functions there are, since the device's
+  function addresses are known before LLVM's simplifiers run for the last time ([After the
+  lowerings](#after-the-lowerings)). Until 2026-12-23 they were a chain of two steps for each function.
 - **Aggregate results of at most 128 bits of integer and floating-point fields** (`{ i64, i64 }`, how
   clang returns a small struct in two registers; SoftFloat's `extFloat80_t`) come back as one integer, the
   fields side by side, so code under a condition on a qubit can call such a function. **Other aggregate and vector
@@ -102,6 +103,28 @@ and utilities where they exist (`Abi.h`, `Normalise.h`):
   table, `bq_fault_name` of `bq.h`), is written out after the last LLVM pass by its definition, `p + sext(load i32
   (p + off))` (`RelativeLoads.h`; test `front/tests/tests/relative_loads.rs`).
 - **Constant expressions** over addresses are evaluated once every global is placed.
+
+<a id="after-the-lowerings"></a>**After the lowerings** the front simplifies once more, on the instructions the device program will take. LLVM's
+pipeline runs before the lowerings and counts for a processor, where an address computation is part of a load and a
+stack slot is free. On the device each is a step, and a step costs gates. Three things are made explicit first
+(`Addresses.h`, `MemoryBlocks.h`):
+
+- *Addresses.* Every global and function has its device address as an integer, and every address computation is written
+  as scaled indices, sums and one byte offset, so that LLVM shares them. A sum with zero is not written.
+- *Blocks of memory.* A `memset` or `memcpy` of a constant size uses words of 16 bytes, then one of each smaller size
+  for the rest. A size known only at run time, and every `memmove`, goes byte by byte.
+- *The stack frame.* The allocations a function makes once on entry are one allocation, aligned for the strictest. The
+  address of each but the first is computed where every use of it is still ahead, outside all loops, so no path computes
+  one twice.
+
+Then LLVM's full unrolling of short constant loops, EarlyCSE, InstCombine, SimplifyCFG, GVN and ADCE run on each
+function (`Passes.cpp`, `shareLowered`). None of them is asked to move work to a path that did not have it (no
+loop-invariant code motion). InstCombine makes intrinsics again, so those are lowered once more, followed by a last pass
+without it. A function that calls `setjmp` is left alone.
+
+A stop with the fault `unreachable` is LLVM's `unreachable` at this point, which its simplifiers take as a promise that
+no input comes there. Each gets a call of `__bennett.stop` in front, a function LLVM knows only not to return, so the
+branch to it stays. The emitter writes nothing for the call.
 
 Two things the first C programs taught:
 
@@ -448,13 +471,13 @@ same seed checks that all of ordinary memory after the `apply` step equals what 
 that the fault register given to it holds 0 with certainty; after the first, the ID register and the flag hold each
 of the 16 IDs with probability 1/16 and the flag the query gives it (only ID 15, the Higgs boson, matches). Just
 before the final measurement of the ID register its distribution equals the native stand-in's within 10^-6, and
-the line printed is the stand-in's, seed by seed, at both levels. Measured: `B` = 5,718 steps at `-O0` and 6,432 at
-`-O2`; the whole test took 2,101 s wall and 2.3 GB peak resident memory. It needs the amalgamation and half an
-hour, so it is in the heavy tier (`SQLITE_DIR=<dir> front/test.sh --test handles_sqlite -- --ignored`). The
+the line printed is the stand-in's, seed by seed, at both levels. Measured: `B` = 3,709 steps at `-O0` and 3,850 at
+`-O2` (before 2026-12-23: 5,718 and 6,432, the last run of the whole test, which took 2,101 s wall and 2.3 GB
+peak resident memory). It needs the amalgamation and half an hour, so it is in the heavy tier (`SQLITE_DIR=<dir> front/test.sh --test handles_sqlite -- --ignored`). The
 default run makes the same checks on a witness of the same shape without SQLite (`front/tests/handles/query_grover.c` and
 `query_witness.c`, two units: a table of 16 rows on the heap, a statement whose bind, step, read and reset are
 reached through a table of function pointers in ordinary memory, a checksum that clang `-O2` vectorises into a
-reduction, a floating-point comparison; only ID 11 matches), `B` = 327 at `-O0` and 282 at `-O2`, in about
+reduction, a floating-point comparison; only ID 11 matches), `B` = 219 at `-O0` and 188 at `-O2`, in about
 3.5 minutes; with the truth table changed to ID 12 the test fails at the first `apply`.
 
 The simulator holds a released register's qubits as unnamed columns (the partial trace kept exactly), so a register

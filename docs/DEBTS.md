@@ -147,6 +147,13 @@ The handle interface's front end ([The declaration check](design/front.md#the-de
   `facts_about_entered_calls_alone_cost_nothing` in `crates/emit/tests/copies_on_reach.rs`, takes no Toffoli now. Not
   measured again. Route if it still happens: choose for each operand bit between the slot and the argument by what the
   gate that reads it costs.
+- **A shorter path can make a circuit dearer.** A change of the front after which no input takes more steps must not make
+  any circuit dearer. Today it can: inputs that meet with different constants in a loop's program pointer are merged, and
+  then the pointer, what it loads and the `switch` on it depend on qubits, while two paths that happen to have equal
+  lengths meet with equal pointers. Two cases: the benchmark's interpreter `switch`
+  ([the record](records/2026-12-23-program.md#one-row-is-dearer)), and `sqlite3VdbeExec`, where 7 of the opcode switches
+  read a merged `pOp`. Route: a third order in the step machine, in which inputs whose loop pointers are different
+  constants stay apart until the pointers agree.
 - **With nine or more argument qubits, a call that copying on reach refuses is planned without an allowance.** Nothing
   is replayed there, so the refusal does not show that an input reaches it. A very large call tree can then exhaust
   the host's memory before it is refused. Not seen in a program. Route: replay more qubits, or let the two ways
