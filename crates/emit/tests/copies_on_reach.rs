@@ -699,7 +699,7 @@ entry:
     ret 0
 }";
     let costs = check(source, 4, 17, |_| Err(Fault::Budget));
-    assert_eq!(costs, [[28, 9], [32, 16], [32, 16]]);
+    assert_eq!(costs, [[16, 8], [32, 16], [32, 16]]);
 }
 
 /// The plan is abandoned only when its own Toffolis pass those of copying on reach, however many ticks it takes.

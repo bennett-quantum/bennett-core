@@ -158,9 +158,10 @@ impl Controls<'_, '_, '_> {
                 return Err(Failure::Control(Refusal::UnprovedLoop));
             }
             let point = route.point;
-            let step = self.circuit.under(route.enabled, |circuit| {
-                self.program.step_with(circuit, &route.slots, point, None, |word| route.facts.resolve_word(word))
-            })?;
+            // The result needs no meaning on the other inputs: joins, returns and faults use it under the mask only.
+            let step = self
+                .program
+                .step_with(self.circuit, &route.slots, point, None, |word| route.facts.resolve_word(word))?;
             match step {
                 Step::Write(next, dst, word) => {
                     route.slots[dst.index()] = word;

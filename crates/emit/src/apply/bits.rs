@@ -36,8 +36,6 @@ pub(super) struct Circuit {
     next: Option<Wire>,
     peak: Option<Wire>,
     gates: Vec<GateOp>,
-    enabled: Bit,
-    control_scratch: Option<Wire>,
     generation: Generation,
     // The wires' values for every assignment of the inputs, from `evaluate` on.
     tables: Option<Tables>,
@@ -49,7 +47,6 @@ pub(super) struct Checkpoint {
     next: Option<Wire>,
     peak: Option<Wire>,
     gates: usize,
-    control_scratch: Option<Wire>,
 }
 
 impl Circuit {
@@ -59,8 +56,6 @@ impl Circuit {
             next: Some(start),
             peak: Some(start),
             gates: Vec::new(),
-            enabled: ONE,
-            control_scratch: None,
             generation: Generation::next(),
             tables: None,
             trial: false,
@@ -131,7 +126,7 @@ impl Circuit {
     }
 
     pub(super) fn checkpoint(&self) -> Checkpoint {
-        Checkpoint { next: self.next, peak: self.peak, gates: self.gates.len(), control_scratch: self.control_scratch }
+        Checkpoint { next: self.next, peak: self.peak, gates: self.gates.len() }
     }
 
     // The in-place update uses the saved allocator state without copying the
@@ -142,8 +137,6 @@ impl Circuit {
             next: checkpoint.next,
             peak: checkpoint.peak,
             gates: Vec::new(),
-            enabled: self.enabled,
-            control_scratch: checkpoint.control_scratch,
             generation: Generation::next(),
             tables: None,
             trial: false,
@@ -162,21 +155,12 @@ impl Circuit {
         self.peak = checkpoint.peak;
         self.gates.truncate(checkpoint.gates);
         self.release();
-        self.control_scratch = checkpoint.control_scratch;
         self.generation = Generation::next();
-    }
-
-    pub(super) fn under<T>(&mut self, enabled: Bit, emit: impl FnOnce(&mut Self) -> T) -> T {
-        debug_assert!(self.enabled.is_one());
-        self.enabled = enabled;
-        let result = emit(self);
-        self.enabled = ONE;
-        result
     }
 
     pub(super) fn xor_into(&mut self, target: Wire, value: Bit, enabled: Bit) {
         let mut controls = Vec::new();
-        for bit in [value, enabled, self.enabled] {
+        for bit in [value, enabled] {
             match bit.literal() {
                 Some(false) => return,
                 Some(true) => continue,
@@ -197,22 +181,7 @@ impl Circuit {
                 self.flip(wire, Vec::new());
             }
         }
-        if let [(a, _), (b, _), (c, _)] = controls.as_slice() {
-            // Compute and clear the extra control using a single reusable qubit.
-            let scratch = match self.control_scratch {
-                Some(wire) => wire,
-                None => {
-                    let wire = self.fresh();
-                    self.control_scratch = Some(wire);
-                    wire
-                }
-            };
-            self.flip(scratch, vec![*a, *b]);
-            self.flip(target, vec![scratch, *c]);
-            self.flip(scratch, vec![*a, *b]);
-        } else {
-            self.flip(target, controls.iter().map(|&(wire, _)| wire).collect());
-        }
+        self.flip(target, controls.iter().map(|&(wire, _)| wire).collect());
         for &(wire, inverted) in controls.iter().rev() {
             if inverted {
                 self.flip(wire, Vec::new());
@@ -312,7 +281,6 @@ impl Circuit {
     }
 
     pub(super) fn retain_copy(&mut self, bit: Bit) -> Bit {
-        debug_assert!(self.enabled.is_one());
         let wire = self.fresh();
         self.xor_into(wire, bit, ONE);
         bit.copied(wire, self.generation)
@@ -324,7 +292,6 @@ impl Circuit {
         // The reservation counts toward the peak only if the result needs wires.
         self.next = self.next.and_then(|next| next.checked_add(width as Wire));
         let temporary = self.next;
-        let control_scratch = self.control_scratch;
         let start = self.forward_len();
         let mut computed = compute(self);
         computed.resize(width, ZERO);
@@ -350,9 +317,9 @@ impl Circuit {
                 Identity::Literal(literal) => Bit::Constant(literal),
                 Identity::Source(source, _) => {
                     self.xor_into(wire, value, ONE);
-                    // Only an unconditional copy of a source that predates
-                    // this computation survives its local reversal.
-                    if self.enabled.is_one() && source.precedes(first) {
+                    // Only a copy of a source that predates this computation
+                    // survives its local reversal.
+                    if source.precedes(first) {
                         value.copied(wire, result_generation)
                     } else {
                         Bit::produced(wire, result_generation)
@@ -365,7 +332,6 @@ impl Circuit {
         }
         self.next = Some(temporary);
         self.release();
-        self.control_scratch = control_scratch;
         self.generation = result_generation;
         result
     }
