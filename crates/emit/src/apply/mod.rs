@@ -26,6 +26,8 @@ mod modular_values;
 mod modular_work;
 mod order;
 mod products;
+#[cfg_attr(not(feature = "profile"), path = "unprofiled.rs")]
+mod profile;
 mod ranges;
 mod returns;
 mod saved;
@@ -57,6 +59,8 @@ use crate::clearing::clear_by_measurement;
 
 pub use bennett_exec::{ApplyError, ApplyInput, ApplyMemory, Argument, BlockApplyInput, BlockField};
 pub use memory::MemoryCounts;
+#[cfg(feature = "profile")]
+pub use profile::{Profile, Source, Visit, take_profiles};
 
 /// The control construction selected for one applied function.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -223,6 +227,7 @@ impl Copies {
     /// one of `controls` is 1 (an apply to a block's control list; none for the register form, which adds no
     /// gate). The conjunctions are computed and cleared within the copy.
     fn write(self, circuit: &mut Circuit, out: Range<Wire>, fault: Range<Wire>, controls: &[Bit]) {
+        circuit.sources.work("copy out");
         circuit.under_all(controls, |circuit, all| {
             for (enabled, value) in self.returned {
                 circuit.under_all(&[enabled, all], |circuit, enabled| circuit.copy(out.clone(), &value, enabled));

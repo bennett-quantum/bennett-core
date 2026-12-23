@@ -6,6 +6,8 @@
 
 mod capture;
 mod check;
+#[cfg(feature = "profile")]
+mod profile;
 mod table;
 
 use std::path::PathBuf;
@@ -28,6 +30,18 @@ struct Cli {
 enum Command {
     /// Compile the first apply of each device program and print a row of counts for it.
     Count(CountArgs),
+    /// Say where the gates of a program's first apply come from, and where its inputs are in each round.
+    #[cfg(feature = "profile")]
+    Profile {
+        /// A device program.
+        file: PathBuf,
+        /// How many rows to list in each table.
+        #[arg(long, default_value_t = 25)]
+        lines: usize,
+        /// Write one row for each step of the machine to this file.
+        #[arg(long)]
+        steps: Option<PathBuf>,
+    },
     /// Compare the rows of two builds and name each one that got worse. Exits with 1 if one did.
     Compare {
         /// Rows of the old build.
@@ -97,6 +111,8 @@ fn count(args: &CountArgs) -> Result<(), String> {
 fn main() -> ExitCode {
     let result = match Cli::parse().command {
         Command::Count(args) => count(&args).map(|()| true),
+        #[cfg(feature = "profile")]
+        Command::Profile { file, lines, steps } => profile::profile(&file, lines, steps.as_deref()).map(|()| true),
         Command::Compare { old, new } => table::compare(&old, &new),
     };
     match result {
@@ -205,5 +221,31 @@ entry:
             assert!(error.contains(message), "{error}");
             assert_ne!(check::fingerprint(&circuit), same);
         }
+    }
+
+    /// Every gate has a source, and each point is visited by the inputs that reach it.
+    #[cfg(feature = "profile")]
+    #[test]
+    fn a_profile_covers_the_circuit() {
+        let module = bennett_ir::load(PROGRAM).unwrap_or_else(|error| panic!("{error}"));
+        let direct = capture::direct(&module, 1).expect("direct evaluation");
+        capture::emit(&module, &direct, ApplyMode::StepMachine, &mut |emitted, _| {
+            let kept = bennett_emit::take_profiles().pop().expect("a profile");
+            let ops = emitted.compiled.block.ops();
+            let gates: Vec<&GateOp> = ops.iter().filter_map(crate::profile::gate).collect();
+            assert_eq!(kept.forward + kept.gates.len(), gates.len());
+            let after = &kept.gates[kept.forward..];
+            assert!(!after.is_empty() && after.iter().all(|source| source.work == "copy out"));
+            let sets = crate::profile::who(&emitted, &direct[0], &kept, &gates);
+            let visits =
+                kept.visits.iter().zip(&sets).map(|(visit, set)| (visit.round, visit.block.0, visit.index, set[0]));
+            // The load and the comparison are shared steps before the machine. An input is its place in the order of
+            // the bits of x, lowest first, so x < 4 is every other one. The rest stop at the division.
+            let expected =
+                [(0, 0, 2, 0xff), (1, 1, 0, 0x55), (1, 2, 0, 0xaa), (2, 1, 1, 0x55), (3, 1, 2, 0x55), (4, 1, 3, 0x55)];
+            assert_eq!(visits.collect::<Vec<_>>(), expected);
+            Ok(())
+        })
+        .expect("a circuit");
     }
 }

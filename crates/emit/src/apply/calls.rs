@@ -547,6 +547,7 @@ impl<'a> Program<'a> {
         memory: &mut Memory<'_>,
         guard: Bit,
     ) -> Result<Step<'a>, ApplyError> {
+        circuit.sources.step(self.block(point), point.index);
         let next = point.next();
         let copy = &self.copies[point.copy];
         let local = &slots[copy.slots.clone()];
@@ -663,6 +664,7 @@ impl<'a> Program<'a> {
         width: Option<usize>,
         resolve: impl Fn(Word) -> Word,
     ) -> Result<Step<'a>, ApplyError> {
+        circuit.sources.step(self.block(point), point.index);
         let copy = &self.copies[point.copy];
         let local = &slots[copy.slots.clone()];
         let read = |operand: &Operand| resolve(copy.frame.operand(local, operand));

@@ -220,6 +220,7 @@ fn drive<'a>(
             rounds += 1;
             last = Some(least);
         }
+        machine.circuit.sources.round(rounds - 1);
         machine.steps = state.steps.clone();
         machine.step(point, enabled, state)?;
     }
@@ -249,6 +250,7 @@ impl<'a> Machine<'_, 'a, '_> {
         if routes.len() == 1 {
             return routes.remove(0);
         }
+        self.circuit.sources.work("meeting");
         let (mut guards, mut frames, mut bytes, mut facts) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut steps = Vec::new();
         for (guard, state) in routes {
@@ -345,6 +347,8 @@ impl<'a> Machine<'_, 'a, '_> {
     }
 
     fn step(&mut self, point: Point, enabled: Bit, mut state: State) -> Result<(), Stop> {
+        self.circuit.sources.visit(self.program.copy(point.copy).frame.callee, point, enabled);
+        self.circuit.sources.step(self.program.block(point), point.index);
         let target = self.program.indirect_target(point).map(|target| self.word(point, &state, target));
         self.program.arrive(self.circuit, point, self.memory, enabled, target)?;
         let block = self.program.block(point);

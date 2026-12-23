@@ -410,6 +410,7 @@ impl<'a> Memory<'a> {
     }
 }
 
+#[track_caller]
 fn address_equal(circuit: &mut Circuit, address: &[Bit], candidate: u64) -> Bit {
     arithmetic::compare(circuit, Predicate::Eq, address, &constant(u128::from(candidate), address.len()))
 }

@@ -106,6 +106,7 @@ fn multiply_shifted(circuit: &mut Circuit, word: &[Bit], mut factor: u128) -> Wo
     product
 }
 
+#[track_caller]
 pub(super) fn compare(circuit: &mut Circuit, pred: Predicate, lhs: &[Bit], rhs: &[Bit]) -> Bit {
     if matches!(pred, Predicate::Eq | Predicate::Ne)
         && lhs.iter().zip(rhs).any(|(&left, &right)| left.same_value(right.not()))

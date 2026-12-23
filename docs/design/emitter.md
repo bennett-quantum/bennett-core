@@ -1179,6 +1179,14 @@ on, for programs that read their fault registers on purpose (`examples/device/fa
 always run with the stop in the tests. The stop is the simulator's ("The simulator's own stops and reports",
 below); the program's meaning is the fault code in the register.
 
+### Where the gates come from
+
+With the cargo feature `profile` the circuit keeps, for each gate, the program instruction being emitted and the line of
+the compiler that asked for it (`apply/profile.rs`), and for each step of the step machine the program point, its guard
+and the gates before it. `bennett-bench profile` prints them ([checks](../CHECKS.md)). A gate asked for by `merges.rs`
+chooses between the values of inputs that met, and is counted at the instruction that reads the value. Without the
+feature nothing is kept (`apply/unprofiled.rs`). The circuit is the same either way.
+
 ### Two ways to copy calls
 
 A function can have far more call paths than its inputs take, and a proof can fail to rule them out. SQLite is the

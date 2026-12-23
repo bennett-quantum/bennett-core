@@ -1,6 +1,7 @@
 //! Little-endian words whose bits are constants or qubit values.
 
 use std::ops::Range;
+use std::panic::Location;
 
 use bennett_exec::{BlockOp, GateBlock, GateOp, Wire};
 use bennett_ir::{FixedGate, Gate};
@@ -9,6 +10,7 @@ use super::ApplyError;
 
 pub(super) use super::identity::Bit;
 use super::identity::{Generation, Identity};
+use super::profile::{Mark, Sources};
 use super::truth::Tables;
 
 pub(super) const ZERO: Bit = Bit::Constant(false);
@@ -53,6 +55,8 @@ pub(super) struct Circuit {
     next: Option<Wire>,
     peak: Option<Wire>,
     gates: Vec<GateOp>,
+    // Where the gates come from.
+    pub(super) sources: Sources,
     generation: Generation,
     // The wires' values for every assignment of the inputs, from `evaluate` on.
     tables: Option<Tables>,
@@ -65,6 +69,7 @@ pub(super) struct Checkpoint {
     next: Option<Wire>,
     peak: Option<Wire>,
     gates: usize,
+    sources: Mark,
 }
 
 impl Circuit {
@@ -74,6 +79,7 @@ impl Circuit {
             next: Some(start),
             peak: Some(start),
             gates: Vec::new(),
+            sources: Sources::default(),
             generation: Generation::next(),
             tables: None,
             trial: false,
@@ -93,6 +99,7 @@ impl Circuit {
         Bit::produced(wire, self.generation)
     }
 
+    #[track_caller]
     fn flip(&mut self, target: Wire, controls: Vec<Wire>) {
         // A failed allocation gives a placeholder wire, which has no table.
         if self.fits()
@@ -102,6 +109,7 @@ impl Circuit {
         }
         if !self.trial {
             self.gates.push(GateOp { kind: X, target, controls });
+            self.sources.push(Location::caller());
         }
     }
 
@@ -144,7 +152,7 @@ impl Circuit {
     }
 
     pub(super) fn checkpoint(&self) -> Checkpoint {
-        Checkpoint { next: self.next, peak: self.peak, gates: self.gates.len() }
+        Checkpoint { next: self.next, peak: self.peak, gates: self.gates.len(), sources: self.sources.mark() }
     }
 
     // The in-place update uses the saved allocator state without copying the
@@ -155,6 +163,7 @@ impl Circuit {
             next: checkpoint.next,
             peak: checkpoint.peak,
             gates: Vec::new(),
+            sources: Sources::default(),
             generation: Generation::next(),
             tables: None,
             trial: false,
@@ -167,6 +176,7 @@ impl Circuit {
             next: self.next,
             peak: self.peak,
             gates: self.gates.split_off(checkpoint.gates),
+            sources: self.sources.split_off(checkpoint.sources),
             ..self.suffix(checkpoint)
         };
         self.rewind(checkpoint.clone());
@@ -177,6 +187,9 @@ impl Circuit {
         self.gates.truncate(checkpoint.gates);
         self.gates.append(&mut suffix.gates);
         std::mem::swap(&mut self.gates, &mut suffix.gates);
+        self.sources.truncate(checkpoint.sources);
+        self.sources.append(&mut suffix.sources);
+        std::mem::swap(&mut self.sources, &mut suffix.sources);
         *self = suffix;
     }
 
@@ -184,10 +197,12 @@ impl Circuit {
         self.next = checkpoint.next;
         self.peak = checkpoint.peak;
         self.gates.truncate(checkpoint.gates);
+        self.sources.truncate(checkpoint.sources);
         self.release();
         self.generation = Generation::next();
     }
 
+    #[track_caller]
     pub(super) fn xor_into(&mut self, target: Wire, value: Bit, enabled: Bit) {
         let mut controls = Vec::new();
         for bit in [value, enabled] {
@@ -219,6 +234,7 @@ impl Circuit {
         }
     }
 
+    #[track_caller]
     pub(super) fn and(&mut self, left: Bit, right: Bit) -> Bit {
         if left.same_value(right.not()) || left.is_zero() || right.is_zero() {
             return ZERO;
@@ -234,6 +250,7 @@ impl Circuit {
         self.value(wire)
     }
 
+    #[track_caller]
     pub(super) fn xor(&mut self, left: Bit, right: Bit) -> Bit {
         let (terms, inverted) = distinct_terms(&[left, right]);
         match terms.as_slice() {
@@ -247,6 +264,7 @@ impl Circuit {
     }
 
     /// The XOR of `held` and `terms` on the wire of `held`, whose old value nothing reads again.
+    #[track_caller]
     pub(super) fn xor_onto(&mut self, held: Bit, terms: &[Bit]) -> Bit {
         let (target, mut inverted) = held.wire().expect("a held bit has a wire");
         for bit in terms {
@@ -257,6 +275,7 @@ impl Circuit {
         Bit::produced(target, Generation::next()).with_flip(inverted)
     }
 
+    #[track_caller]
     pub(super) fn select(&mut self, condition: Bit, yes: Bit, no: Bit) -> Bit {
         if condition.is_one() || yes.same_value(no) {
             return yes;
@@ -298,6 +317,7 @@ impl Circuit {
     /// Emits `emit` with the AND of `bits`, computed into fresh wires that are cleared again afterwards, so
     /// the conjunction leaves no scratch behind wherever it is used. Constant operands take no wires: with
     /// one symbolic operand, or none, no gate is added.
+    #[track_caller]
     pub(super) fn under_all(&mut self, bits: &[Bit], emit: impl FnOnce(&mut Self, Bit)) {
         let mut computed = Vec::new();
         let mut all = ONE;
@@ -321,6 +341,7 @@ impl Circuit {
         }
     }
 
+    #[track_caller]
     pub(super) fn copy(&mut self, target: Range<Wire>, word: &[Bit], enabled: Bit) {
         for (wire, &bit) in target.zip(word) {
             self.xor_into(wire, bit, enabled);
@@ -328,6 +349,7 @@ impl Circuit {
     }
 
     #[cfg(test)]
+    #[track_caller]
     pub(super) fn retain_copy(&mut self, bit: Bit) -> Bit {
         let wire = self.fresh();
         self.xor_into(wire, bit, ONE);
@@ -377,6 +399,7 @@ impl Circuit {
             .collect();
         for index in (start..end).rev() {
             self.gates.push(self.gates[index].clone());
+            self.sources.repeat(index);
         }
         self.next = Some(temporary);
         self.release();
@@ -441,6 +464,7 @@ impl Circuit {
                 *control = place(*control);
             }
         }
+        self.sources.finish(forward_len, &place);
         self.gates.reserve(forward_len);
         for index in (0..forward_len).rev() {
             self.gates.push(self.gates[index].clone());

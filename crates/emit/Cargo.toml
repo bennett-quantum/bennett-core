@@ -5,6 +5,10 @@ description = "Quantum device counting and gate lowering for Bennett"
 edition.workspace = true
 publish.workspace = true
 
+[features]
+# Keeps where each gate comes from, for `bennett-bench profile`.
+profile = []
+
 [dependencies]
 bennett-ir.workspace = true
 bennett-exec.workspace = true
