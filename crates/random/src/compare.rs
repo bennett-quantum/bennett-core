@@ -134,7 +134,7 @@ fn report(old: &BTreeMap<String, Line>, new: &BTreeMap<String, Line>) -> (String
 
 #[cfg(test)]
 mod tests {
-    use super::{parse, report};
+    use super::{DEARER, FAILED, LOST, WIDER, compare, kind, parse, report};
 
     fn file(rows: &[(&str, u64, u64)]) -> String {
         let rows: String = rows
@@ -182,5 +182,85 @@ mod tests {
         let cut = &whole[..whole.find("# end").expect("an end")];
         assert!(parse(&whole).is_ok());
         assert!(parse(cut).is_err());
+    }
+
+    #[test]
+    fn a_kind_is_the_first_difference_that_matters() {
+        let kinds = |old: (&str, u64, u64), new: (&str, u64, u64)| {
+            let [old, new] = [old, new].map(|row| parse(&file(&[row])).expect("a file").1);
+            kind(&old["1.0.9.Automatic"], &new["1.0.9.Automatic"])
+        };
+        let ok = ("ok", 5, 5);
+        for (new, expected) in [
+            (("ok", 5, 5), "same"),
+            (("ok", 6, 5), DEARER),
+            (("ok", 6, 4), DEARER),
+            (("ok", 4, 6), "fewer Toffolis, more scratch"),
+            (("ok", 4, 5), "cheaper"),
+            (("ok", 4, 4), "cheaper"),
+            (("ok", 5, 6), WIDER),
+            (("ok", 5, 4), "same Toffolis, less scratch"),
+            (("refused", 0, 0), LOST),
+            (("wrong", 5, 5), FAILED),
+            (("panic", 0, 0), FAILED),
+        ] {
+            assert_eq!(kinds(ok, new), expected, "{new:?}");
+        }
+        assert_eq!(kinds(("refused", 0, 0), ok), "refused before, compiles now");
+        assert_eq!(kinds(("refused", 0, 0), ("refused", 0, 0)), "refused by both");
+        assert_eq!(kinds(("wrong", 5, 5), ok), "wrong before");
+        assert_eq!(kinds(("wrong", 5, 5), ("wrong", 5, 5)), FAILED);
+    }
+
+    #[test]
+    fn the_worst_rows_come_first_and_at_most_ten() {
+        // Growth counts, not size: 1 to 3 is worse than 100 to 110. Equal growth in Toffolis goes by scratch.
+        let mut old = vec![("ok", 100, 1), ("ok", 1, 1), ("ok", 3, 1), ("ok", 3, 1)];
+        let mut new = vec![("ok", 110, 9), ("ok", 3, 1), ("ok", 4, 2), ("ok", 4, 3)];
+        old.extend([("ok", 1000, 1); 9]);
+        new.extend([("ok", 1001, 1); 9]);
+        let (text, good) = compared(&old, &new);
+        assert!(good, "{text}");
+        let listed: Vec<&str> = text.lines().filter_map(|line| line.trim().strip_suffix(".9.Automatic")).collect();
+        assert_eq!(listed[..5], ["1.1", "1.3", "1.2", "1.0", "1.10"], "{text}");
+        assert_eq!(listed.len(), 10, "{text}");
+    }
+
+    #[test]
+    fn only_circuits_of_both_files_count_in_the_totals() {
+        let (text, _) = compared(&[("ok", 5, 10), ("refused", 0, 0), ("ok", 7, 7)], &[("ok", 6, 5), ("ok", 90, 90)]);
+        assert!(text.contains("1 rows only in the old file, 0 only in the new"), "{text}");
+        assert!(text.contains("Toffolis of the circuits both make: 5 to 6 (+20.00%)"), "{text}");
+        assert!(text.contains("scratch of the circuits both make: 10 to 5 (-50.00%)"), "{text}");
+        let (text, _) = compared(&[("ok", 5, 5)], &[("ok", 5, 5), ("ok", 5, 5)]);
+        assert!(text.contains("0 rows only in the old file, 1 only in the new"), "{text}");
+        assert!(!compared(&[("ok", 5, 5)], &[("ok", 5, 5)]).0.contains("only in"), "{text}");
+    }
+
+    #[test]
+    fn files_of_other_programs_are_not_compared() {
+        let path = |name: &str| std::env::temp_dir().join(format!("bennett-compare-{}-{name}", std::process::id()));
+        let paths = [path("old"), path("new")];
+        let both = |old: &str, new: &str| {
+            std::fs::write(&paths[0], old).expect("written");
+            std::fs::write(&paths[1], new).expect("written");
+            compare(&paths[0], &paths[1])
+        };
+        let good = file(&[("ok", 5, 5)]);
+        let results = [
+            both(&good, &good),
+            both(&good, &file(&[("refused", 0, 0)])),
+            both(&good, &good.replace("00ff", "00fe")),
+            both(&good, &good.replace("seed 1", "seed 2")),
+            both(&good, "something else\nrow\n# end 00ff\n"),
+            both(&good, &good.replace("\t5\t5", "\t5")),
+            both(&good, &good.replace("\t5\t5", "\t5\tfive")),
+        ];
+        for path in &paths {
+            std::fs::remove_file(path).expect("removed");
+        }
+        assert_eq!(results[..2], [Ok(true), Ok(false)]);
+        assert!(results[2..].iter().all(Result::is_err), "{results:?}");
+        assert!(compare(&paths[0], &paths[1]).is_err());
     }
 }

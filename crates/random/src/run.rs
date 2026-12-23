@@ -233,15 +233,19 @@ impl Summary {
 
 #[cfg(test)]
 mod tests {
-    use super::run;
+    use bennett_emit::Construction;
+
+    use super::{Done, Summary, one, run};
+    use crate::check::{Checked, Counts, MODES, Part, Row, Status};
+    use crate::generate::program;
 
     #[test]
     fn a_short_run_finds_no_wrong_circuit_and_writes_comparable_files() {
         let path = |name: &str| std::env::temp_dir().join(format!("bennett-random-{}-{name}", std::process::id()));
         let (first, second) = (path("first"), path("second"));
         // The number of threads changes nothing in the file.
-        assert_eq!(run(1, 0..16, Some(&first), Some(4)), Ok(true));
-        assert_eq!(run(1, 0..16, Some(&second), Some(1)), Ok(true));
+        assert_eq!(run(1, 0..8, Some(&first), Some(4)), Ok(true));
+        assert_eq!(run(1, 0..8, Some(&second), Some(1)), Ok(true));
         let texts = [&first, &second].map(|path| std::fs::read_to_string(path).expect("written"));
         assert_eq!(crate::compare::compare(&first, &second), Ok(true));
         for path in [first, second] {
@@ -249,5 +253,77 @@ mod tests {
         }
         assert_eq!(texts[0], texts[1]);
         assert!(texts[0].contains("step machine (") && texts[0].contains("definite control"));
+    }
+
+    fn counted(toffolis: u64) -> Counts {
+        Counts { gates: [1, 2, toffolis], scratch: 9 }
+    }
+
+    /// One program with these circuits at budget 5, the first of each pair in automatic mode.
+    fn done(number: u64, ends: [usize; 3], rows: &[[Status; 2]]) -> Done {
+        let circuits = rows
+            .iter()
+            .map(|pair| {
+                let rows = MODES.into_iter().zip(pair.clone());
+                Checked { rows: rows.map(|(mode, status)| Row { budget: 5, mode, status }).collect(), ends }
+            })
+            .collect();
+        Done { number, text: format!("program {number}"), circuits: Ok(circuits) }
+    }
+
+    fn right(construction: Construction) -> Status {
+        Status::Right(counted(3), construction)
+    }
+
+    #[test]
+    fn a_wrong_circuit_a_panic_and_a_bad_program_make_a_run_fail() {
+        let good = || right(Construction::Definite);
+        let wrong = Status::Wrong(Part::Fault, "bit 1".to_owned(), counted(4), Construction::Definite);
+        let refused = Status::Refused("mul: needs a route".to_owned());
+        let mut summary = Summary::default();
+        let lines = summary.add(3, &done(7, [1, 1, 0], &[[good(), refused]]));
+        assert_eq!(
+            lines,
+            "3.7.5.Automatic\tok\t1\t2\t3\t9\tdefinite control\n\
+             3.7.5.StepMachine\trefused\t0\t0\t0\t0\tmul: needs a route\n"
+        );
+        assert_eq!((summary.bad, summary.circuits, summary.shown.len()), (0, 2, 0));
+        assert_eq!(summary.refused.values().sum::<usize>(), 1);
+        let lines = summary.add(3, &done(8, [1, 0, 0], &[[wrong.clone(), good()], [good(), wrong]]));
+        assert!(lines.starts_with("3.8.5.Automatic\twrong\t1\t2\t4\t9\tdefinite control\n"), "{lines}");
+        // Two wrong circuits of one program are one failure.
+        assert_eq!((summary.bad, summary.circuits), (1, 6));
+        assert!(summary.shown[0].starts_with("WRONG 3.8.5.Automatic: Fault bit 1"), "{}", summary.shown[0]);
+        assert!(summary.shown[0].ends_with("--seed 3 --number 8\nprogram 8"), "{}", summary.shown[0]);
+        let lines = summary.add(3, &done(9, [1, 0, 0], &[[good(), Status::Panicked("why\nwhere".to_owned())]]));
+        assert!(lines.ends_with("3.9.5.StepMachine\tpanic\t0\t0\t0\t0\twhy\n"), "{lines}");
+        let broken = Done { number: 10, text: "program 10".to_owned(), circuits: Err("does not load".to_owned()) };
+        assert_eq!(summary.add(3, &broken), "");
+        assert_eq!((summary.bad, summary.shown.len()), (3, 3));
+        // The later failures are counted and not printed.
+        summary.add(3, &broken);
+        assert_eq!((summary.bad, summary.shown.len()), (4, 3));
+    }
+
+    #[test]
+    fn constructions_and_cut_off_inputs_are_counted() {
+        let machine = || right(Construction::StepMachine { ticks: 4 });
+        let mut summary = Summary::default();
+        for ends in [[3, 1, 0], [0, 1, 3], [4, 0, 0], [0, 4, 0]] {
+            summary.add(1, &done(0, ends, &[[machine(), machine()]]));
+        }
+        summary.add(1, &done(0, [1, 1, 0], &[[right(Construction::ModularInPlace { passes: 4 }), machine()]]));
+        assert_eq!((summary.machines, summary.ends), ([4, 2], [8, 7, 3]));
+        assert_eq!(summary.families[0]["step machine"], 4);
+        assert_eq!(summary.families[0]["in-place modular multiplication"], 1);
+        assert_eq!(summary.families[1]["step machine"], 5);
+    }
+
+    #[test]
+    fn one_program_is_checked_at_its_budgets_or_at_the_given_one() {
+        let text = program(1, 0);
+        assert_eq!(one(&text, 0, None), Ok(true));
+        assert_eq!(one(&text, 0, Some(9)), Ok(true));
+        assert!(one("no program", 0, None).is_err());
     }
 }

@@ -462,4 +462,159 @@ long:
         assert!(part(|ops| ops.insert(1, cnot(register(0), register(7)))).is_some());
         assert!(part(|ops| ops.insert(1, cnot(register(0), register(0)))).is_some());
     }
+
+    /// What the check says of the circuit after `replace`; it must be wrong.
+    fn told(replace: impl Fn(&mut Vec<BlockOp>)) -> (Part, String) {
+        let (status, _) = first(|block| {
+            let mut ops = block.ops().to_vec();
+            replace(&mut ops);
+            Some(GateBlock::from_ops("changed", ops))
+        });
+        let Status::Wrong(part, text, ..) = status else { panic!("{status:?}") };
+        (part, text)
+    }
+
+    fn gate(kind: FixedGate, controls: &[Wire], target: Wire) -> BlockOp {
+        BlockOp::Gate(GateOp { kind: Gate::Fixed(kind), target, controls: controls.to_vec() })
+    }
+
+    #[test]
+    fn a_wrong_circuit_is_reported_with_the_bit_and_the_first_input() {
+        let (x, result, fault) = (register(0), register(1), register(2));
+        // Every rule is broken after the circuit's own gates, so that nothing else goes wrong.
+        let last = |op: BlockOp| told(|ops| ops.insert(ops.len() - 1, op.clone()));
+        let says = |bit: u32, input: &str| format!("bit {bit} differs for the input bits {input} (highest first)");
+        assert_eq!(last(gate(FixedGate::X, &[x + 2, x], result + 3)), (Part::Result, says(3, "101")));
+        assert_eq!(last(gate(FixedGate::X, &[x + 1], fault + 4)), (Part::Fault, says(4, "010")));
+        assert_eq!(last(gate(FixedGate::X, &[], x + 1)), (Part::Input, says(1, "000")));
+        let (part, text) = told(|ops| {
+            let BlockOp::Allocate(scratch) = ops[0].clone() else { panic!("scratch first") };
+            ops.insert(ops.len() - 1, gate(FixedGate::X, &[x + 1, x], scratch.start + 1));
+        });
+        assert_eq!((part, text), (Part::Scratch, says(1, "011")));
+    }
+
+    #[test]
+    fn each_broken_rule_of_the_shape_is_named() {
+        let (x, result) = (register(0), register(1));
+        let says = |replace: &dyn Fn(&mut Vec<BlockOp>), expected: &str| {
+            let (part, text) = told(replace);
+            assert_eq!(part, Part::Scratch, "{text}");
+            assert!(text.contains(expected), "{text}");
+        };
+        let insert = |op: BlockOp| move |ops: &mut Vec<BlockOp>| ops.insert(1, op.clone());
+        says(&insert(gate(FixedGate::Z, &[x], result)), "is not X, CNOT or Toffoli");
+        says(&insert(gate(FixedGate::X, &[x, x + 1, x + 2], result)), "is not X, CNOT or Toffoli");
+        says(&insert(gate(FixedGate::X, &[x, x], result)), "repeats a wire");
+        says(&insert(gate(FixedGate::X, &[x, result], result)), "repeats a wire");
+        says(&insert(gate(FixedGate::X, &[x, register(7)], result)), "outside the interface");
+        says(&insert(gate(FixedGate::X, &[x], register(7))), "outside the interface");
+        says(&insert(BlockOp::Allocate(register(8)..register(8) + 1)), "is not a gate");
+        says(&|ops| drop(ops.remove(0)), "not one scratch lifetime");
+        // Scratch that is not all released, and scratch over wires that are in use.
+        let shift = |start: u64, end: u64| {
+            move |ops: &mut Vec<BlockOp>| {
+                let BlockOp::Allocate(scratch) = ops[0].clone() else { panic!("scratch first") };
+                *ops.last_mut().expect("a release") = BlockOp::ReleaseZero(scratch.start..scratch.end + end);
+                ops[0] = BlockOp::Allocate(scratch.start - start..scratch.end + end);
+                if start > 0 {
+                    *ops.last_mut().expect("a release") =
+                        BlockOp::ReleaseZero(scratch.start - start..scratch.end + end);
+                }
+            }
+        };
+        says(&shift(1, 0), "released");
+        says(&|ops| ops[0] = BlockOp::Allocate(register(9)..register(9) + 1), "released");
+        // More scratch than the gates use is no error.
+        assert_eq!(part(shift(0, 70)), None);
+    }
+
+    #[test]
+    fn gates_and_scratch_are_counted_by_kind() {
+        let ops = [
+            BlockOp::Allocate(10..17),
+            gate(FixedGate::X, &[], 0),
+            gate(FixedGate::X, &[1], 0),
+            gate(FixedGate::X, &[1], 0),
+            gate(FixedGate::X, &[1, 2], 0),
+            gate(FixedGate::X, &[1, 2], 0),
+            gate(FixedGate::X, &[1, 2], 0),
+            BlockOp::ReleaseZero(10..17),
+        ];
+        assert_eq!(counts(&GateBlock::from_ops("counted", ops)), Counts { gates: [1, 2, 3], scratch: 7 });
+    }
+
+    #[test]
+    fn the_budgets_cut_off_all_some_and_no_inputs() {
+        let module = |text: &str| bennett_ir::load(text).unwrap_or_else(|error| panic!("{error}"));
+        let ends = |text: &str| {
+            let module = module(text);
+            budgets(&module, 1)
+                .expect("budgets")
+                .into_iter()
+                .map(|budget| (budget, check(&module, budget).expect("checked").ends))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(budgets(&module(PROGRAM), 1), Ok(vec![3, 4, 5, 6, 15]));
+        assert_eq!(budgets(&module(PROGRAM), 36), Ok(vec![3, 4, 5, 6, 12, 15]));
+        assert_eq!(ends(PROGRAM), [(3, [0, 8, 0]), (4, [0, 7, 1]), (5, [5, 2, 1]), (6, [7, 0, 1]), (15, [7, 0, 1])]);
+        let endless = PROGRAM.replace("    ret %b\n", "    br long\n");
+        assert_eq!(budgets(&module(&endless), 1), Ok(vec![24, 48, 72]));
+        let without = PROGRAM.replace("    apply @f(%x) -> %out, %fault budget %budget\n", "");
+        assert_eq!(budgets(&module(&without), 1), Err("@main reaches no apply".to_owned()));
+        assert!(check(&module(&without), 9).is_err());
+    }
+
+    #[test]
+    fn a_panic_and_a_refusal_of_the_emitter_are_told_apart() {
+        let module = bennett_ir::load(PROGRAM).expect("a program");
+        let mut direct = executor(&module, 9).expect("an executor");
+        assert!(matches!(direct.run(), Outcome::Returned(_)));
+        let direct = direct.snapshot().quantum;
+        let interface = Interface {
+            results: (register(1)..register(1) + 4).collect(),
+            fault: (register(2)..register(2) + 5).collect(),
+            inputs: (register(0)..register(0) + 3).collect(),
+            scratch_start: register(3),
+        };
+        let mut capture = Capture { direct: &direct, budget: 9, replace: |_: &GateBlock| None, checked: None };
+        assert!(!compiling());
+        capture.check_all(&interface, |mode| {
+            assert!(compiling());
+            if mode == ApplyMode::Automatic { panic!("number {}", 7) } else { panic!("plain") }
+        });
+        assert!(!compiling());
+        let rows = capture.checked.expect("rows").rows;
+        let texts: Vec<String> = rows
+            .into_iter()
+            .map(|row| match row.status {
+                Status::Panicked(text) => text,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(texts, ["number 7", "plain"]);
+    }
+
+    #[test]
+    fn the_fields_and_the_controls_of_an_apply_to_a_block_are_checked() {
+        let text = (0..200)
+            .map(|number| crate::generate::program(5, number))
+            .find(|text| text.contains("ctrl list(1400, 2)"))
+            .expect("a program with two controls");
+        let module = bennett_ir::load(&text).expect("a program");
+        let budget = budgets(&module, 1).expect("budgets")[0];
+        assert!(
+            check(&module, budget).expect("checked").rows.iter().all(|row| matches!(row.status, Status::Right(..)))
+        );
+        // The control register is the last one before the fault register.
+        let handles = text.lines().filter(|line| line.contains("= qalloc")).count() as u64;
+        let control = register(handles - 2);
+        let checked = check_with(&module, budget, |block| {
+            let mut ops = block.ops().to_vec();
+            ops.insert(ops.len() - 1, gate(FixedGate::X, &[], control));
+            Some(GateBlock::from_ops("changed", ops))
+        })
+        .expect("checked");
+        assert!(checked.rows.iter().all(|row| matches!(row.status, Status::Wrong(Part::Input, ..))), "{text}");
+    }
 }

@@ -934,7 +934,10 @@ impl<'a> Body<'a> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::program;
+    use crate::check::{Status, budgets, check};
 
     #[test]
     fn a_program_depends_on_its_seed_and_number_alone() {
@@ -994,5 +997,32 @@ mod tests {
         for word in all {
             assert!(texts.iter().any(|text| text.contains(word)), "no program has `{word}`");
         }
+    }
+
+    /// A generator that stops drawing a construction leaves its errors unseen, with every run still green.
+    #[test]
+    fn every_construction_wins_somewhere_and_no_program_is_refused() {
+        let mut wins = BTreeMap::new();
+        let mut cut = [0; 3];
+        // The numbers after the first few are the first of seed 1 at which the rarer constructions win. After a change
+        // of the generator, take new ones from the file of `run --seed 1 --out`; if there are none, it is a worse one.
+        for number in (0..6).chain([40, 52, 180]) {
+            let module = bennett_ir::load(&program(1, number)).expect("a program");
+            for budget in budgets(&module, number).expect("budgets") {
+                let checked = check(&module, budget).expect("checked");
+                cut.iter_mut().zip(checked.ends).for_each(|(total, ends)| *total += ends);
+                let Status::Right(_, construction) = checked.rows[0].status else { panic!("{:?}", checked.rows[0]) };
+                let text = construction.to_string();
+                *wins.entry(text.split(" (").next().expect("a name").to_owned()).or_insert(0) += 1;
+            }
+        }
+        for name in
+            ["definite control", "control gates", "saved decisions", "in-place modular multiplication", "step machine"]
+        {
+            assert!(wins.contains_key(name), "{name} not in {wins:?}");
+        }
+        // Results, budgets that end inputs and other faults each have a good share.
+        let all: usize = cut.iter().sum();
+        assert!(cut.iter().all(|&part| part * 50 > all), "{cut:?}");
     }
 }
