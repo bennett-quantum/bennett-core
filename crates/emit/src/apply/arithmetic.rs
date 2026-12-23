@@ -191,6 +191,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn inverse_products_must_improve_toffolis_or_scratch_without_a_trade() {
+        let [a, b] = [0, 1].map(Bit::input);
+        for (word, factor, (toffolis, scratch, other_gates)) in [
+            // Both candidates tie in Toffolis and scratch.
+            (vec![b, a, ZERO], 3, (1, 2, 3)),
+            // The inverse would save scratch at the cost of a Toffoli.
+            (vec![b, a.not(), a, ZERO], 11, (1, 4, 8)),
+            // The inverse saves Toffolis and scratch and adds CNOTs and X gates.
+            (vec![a, b, a, ZERO, ZERO], 11, (3, 4, 19)),
+            // The inverse would use more scratch at the same Toffoli count.
+            (vec![a.not(), b, a, ZERO, ONE, ZERO, ZERO], 77, (2, 3, 15)),
+        ] {
+            let mut circuit = Circuit::new(2);
+            let _product = multiply(&mut circuit, &word, factor);
+            let native_toffolis = circuit.forward_gates().iter().filter(|gate| gate.controls.len() == 2).count();
+            assert_eq!(native_toffolis, toffolis);
+            assert_eq!(circuit.scratch_end(), Some(2 + scratch));
+            assert_eq!(circuit.forward_len() - native_toffolis, other_gates);
+        }
+    }
+
+    #[test]
     fn or_uses_one_toffoli_per_distinct_bit_pair() {
         use crate::apply::gadget_tests::check;
 

@@ -478,6 +478,12 @@ mod tests {
                 let mut circuit = Circuit::new(width as u64);
                 let result = calculate(&mut circuit, BinOp::Sdiv, &input, &constant(divisor.cast_unsigned(), width));
                 let toffolis = circuit.forward_gates().iter().filter(|gate| gate.controls.len() == 2).count();
+                if divisor == 1 {
+                    assert!(same_word(&result, &input));
+                    assert_eq!(circuit.forward_len(), 0);
+                } else if divisor == -1 {
+                    assert_eq!(toffolis, width.saturating_sub(2));
+                }
                 if width == 64 && divisor == 24 {
                     // 61 magnitude bits after the shift and a 2-bit odd divisor.
                     let trials = 3 * 61 * 2 - 2;
