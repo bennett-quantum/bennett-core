@@ -472,8 +472,8 @@ bit for their XOR, and two inverse Toffolis to clear the work.
 
 The C function-pointer test dispatches between two predicates on an eight-bit input. The
 front lowers the ordinary C function and a device-program harness applies it with a budget
-of 20. Both modes agree with direct evaluation on all 256 inputs. Each emits 70 one-qubit
-gates, 6 two-qubit gates and 58 Toffolis. Peak use is 47 qubits, including 21 argument, result
+of 20. Both modes agree with direct evaluation on all 256 inputs. Each emits 6 one-qubit
+gates, no two-qubit gate and 6 Toffolis. Peak use is 23 qubits, including 21 argument, result
 and fault qubits. Run `front/test.sh --test emitted_indirect -- --nocapture` to reproduce the counts.
 
 Dispatch uses the steps left after the definite prefix, with the first qubit-dependent jump,
