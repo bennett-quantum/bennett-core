@@ -139,6 +139,11 @@ The handle interface's front end ([The declaration check](design/front.md#the-de
 
 ### Gate emitter
 
+- **Fewer address gates can select a schedule with more scratch.** After the shared load decoder,
+  random seed 12, program 152 at budget 48 uses 424 Toffolis and 134 scratch qubits, against 426 and
+  130 on `9f71dde`, in Automatic and StepMachine modes. The decoder changed the winning schedule
+  from 31 ticks to 49. Both circuits agree with direct evaluation on every input. The counts are in
+  the [gates record](records/2026-12-23-gates.md#shared-matches-for-memory-loads).
 - **A small apply with calls can cost more than the plan of every call gave** ([two ways to copy
   calls](design/emitter.md#two-ways-to-copy-calls)). When copying on reach finishes before the planner, only the calls
   some input enters are planned. A call no input enters is taken never to return, so another result is proved equal to
