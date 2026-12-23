@@ -148,12 +148,10 @@ The handle interface's front end ([The declaration check](design/front.md#the-de
   measured again. Route if it still happens: choose for each operand bit between the slot and the argument by what the
   gate that reads it costs.
 - **A shorter path can make a circuit dearer.** A change of the front after which no input takes more steps must not make
-  any circuit dearer. Today it can: inputs that meet with different constants in a loop's program pointer are merged, and
-  then the pointer, what it loads and the `switch` on it depend on qubits, while two paths that happen to have equal
-  lengths meet with equal pointers. Two cases: the benchmark's interpreter `switch`
-  ([the record](records/2026-12-23-program.md#one-row-is-dearer)), and `sqlite3VdbeExec`, where 7 of the opcode switches
-  read a merged `pOp`. Route: a third order in the step machine, in which inputs whose loop pointers are different
-  constants stay apart until the pointers agree.
+  any circuit dearer. It did, for the benchmark's interpreter `switch`
+  ([the record](records/2026-12-23-program.md#one-row-is-dearer)): inputs that met with different constants in a loop's
+  program pointer were merged. The step machine's third order, which keeps such inputs apart, repaired that row (3,432
+  Toffolis, now 120). The property itself is neither proved nor tested on other programs.
 - **With nine or more argument qubits, a call that copying on reach refuses is planned without an allowance.** Nothing
   is replayed there, so the refusal does not show that an input reaches it. A very large call tree can then exhaust
   the host's memory before it is refused. Not seen in a program. Route: replay more qubits, or let the two ways
@@ -192,6 +190,13 @@ qubit of a 10,000-qubit register after the 16 ends both with an allocation failu
 20,000-qubit allocation, run 400 times at limits within 16 KiB of its edge (about 177.6 MiB), each time either
 completed or stopped by name. Route: build each new state with fallible reservations before it replaces the
 old one, a stop naming the gate where the host cannot hold it, and a test hook for a host allocation refusal.
+- **A frame has a slot for every value of its function.** Each takes 8 bytes of stack, also where two values are never
+  live together, so a function that LLVM inlines costs its callers stack: SQLite over 16 or 64 rows ran in 176,768 bytes
+  before 2026-12-23, runs in 126,784 since, and would need 276,224 if the units were compiled without clang's `noinline`
+  marks, which `-O0` puts on every function. A program near its stack limit would then stop with `stack_overflow` where it
+  returns today, so the front leaves the marks. Without them SQLite over 16 rows takes 1,276 Toffolis instead of 1,497 (measured
+  at 34058a7, every input run at compile time). Route: values share a slot when they are not live together, in the frame layout that
+  `crates/ir`, `crates/exec` and `crates/emit` agree on.
 
 ### Floating point
 
