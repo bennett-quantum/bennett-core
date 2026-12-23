@@ -131,7 +131,7 @@ entry:
     br loop(%x)
 loop(i8 %v):
     %done = icmp eq i8 %v, 0
-    %next = add i8 %v, 1
+    %next = add i8 %v, 2
     br %done, exit, loop(%next)
 exit:
     ret %v

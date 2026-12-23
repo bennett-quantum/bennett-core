@@ -376,9 +376,10 @@ fn a_limit_below_the_initial_state_is_refused() {
 }
 
 // The counter and the simulator print the report of an `apply` when they compile it. After one small
-// `apply`, this program applies a loop through the step machine with a budget of 10^12 steps, whose circuit
-// does not fit in the address space the child is given: the child aborts while compiling it, so a report
-// kept until the run ends would never be printed. Reading ends with the child.
+// `apply`, this program applies a loop through the step machine with a budget of 10^12 steps. Odd inputs
+// never leave the loop, and its circuit does not fit in the address space the child is given: the child
+// aborts while compiling it, so a report kept until the run ends would never be printed. Reading ends
+// with the child.
 #[cfg(target_os = "linux")]
 #[test]
 fn count_and_simulator_report_an_apply_while_the_run_goes_on() {

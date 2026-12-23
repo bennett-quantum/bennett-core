@@ -473,7 +473,7 @@ fn control_and_step_machine_counts() {
         5,
         &[],
         NESTED_SHIFTS_STEPS,
-        [[256, 264, 215, 135, 291], [84, 79, 44, 55, 85]],
+        [[256, 264, 215, 135, 291], [80, 62, 38, 49, 78]],
     );
     count_routes(
         "draining shifts",

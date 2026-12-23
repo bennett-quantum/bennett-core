@@ -406,10 +406,10 @@ in the entry frame, or routes reach incompatible continuations, the emitter can 
 the step machine. A copied fixed-charge loop can use the single-loop proof below.
 
 The **step machine** carries one **dispatch bit** per possible program point, set for the
-definite assignments whose next instruction or terminator is there. In one **tick** it evaluates
-the operation at each such point once. The dispatch bits guard the successor points. Incoming edges to a point are
-mutually exclusive per assignment, so XOR joins their dispatch bits. A returned or faulted assignment stops
-dispatching. At the budget boundary each still-running assignment gets the code `budget`.
+definite assignments that wait there for their next instruction or terminator. It evaluates the operation at one
+point after another, and the dispatch bits guard the successor points. An assignment waits at one point only, so XOR
+joins the dispatch bits of the edges into it. A returned or faulted assignment stops dispatching, and one that has no
+step left gets the code `budget`. [Two orders](#which-point-is-emitted-next) of the points are tried.
 
 #### A state for each program point
 
@@ -443,9 +443,10 @@ route, the literal and the source can stand for each other there, whichever make
 known on every route, with values that tell the routes apart, serves as the parity of guards it equals.
 
 **Why it is right.** Take an input $x$ and its direct evaluation. Say that a value **holds** for $x$ if the gates emitted
-for it, now or later, give what direct evaluation has for $x$. The claim is that after $t$ ticks, if $x$ has neither
-returned nor faulted, exactly one dispatch bit is 1 for $x$, that of the point direct evaluation reaches in $t$ steps,
-and every value in that point's state holds for $x$, as does every fact. Nothing is claimed about the states of other
+for it, now or later, give what direct evaluation has for $x$. The claim is that between any two points emitted, if $x$
+has neither returned nor faulted, exactly one waiting dispatch bit is 1 for $x$. It is that of the point direct
+evaluation reaches in $s$ steps, where $s$ is how often a point where $x$ waited was emitted, and every value in that
+point's state holds for $x$, as does every fact. The order of the points does not enter. Nothing is claimed about the states of other
 points: their values are arbitrary for $x$.
 
 1. *A step.* The gates of an operation are total: for operands that hold they give the right result, for any others they
@@ -471,8 +472,8 @@ points: their values are arbitrary for $x$.
 7. *Varying addresses.* An input whose access does not fault matches exactly one candidate address, so the choice between
    candidates is a meeting with the equalities as guards. The old value is the route of the inputs that match none of
    the candidates covering the byte. An input at another point can match any candidate, which changes only this state.
-8. *The budget.* A tick is one step for every input. After the last tick a dispatch bit that is 1 gives `budget`,
-   and no state is read. A smaller budget emits a prefix of the ticks, with the same choices in it.
+8. *The budget.* An input that returns or faults has its number of steps compared with the budget first. That is
+   shown [below](#the-budget-without-a-clock).
 
 A return reads its result from the state it returns from. The results are XORed into the output under the return's
 guard, so arbitrary values of other inputs do not reach it. Then the inverse replays the gate list backwards.
@@ -505,9 +506,57 @@ of 20. Both modes agree with direct evaluation on all 256 inputs. Each emits 6 o
 gates, no two-qubit gate and 6 Toffolis. Peak use is 23 qubits, including 21 argument, result
 and fault qubits. Run `front/test.sh --test emitted_indirect -- --nocapture` to reproduce the counts.
 
-Dispatch uses the steps left after the definite prefix, with the first qubit-dependent jump,
-switch or call target counting as the first tick when it triggers dispatch. All loops share that budget.
-Nesting adds possible points to a tick. When no possible point remains, dispatch stops early.
+#### Which point is emitted next
+
+Inputs that part take different numbers of steps and come to the same code at different times. The machine is emitted in
+two orders (`order.rs`), and the circuit with fewer Toffolis, then less scratch, is kept.
+
+- **On one clock** the inputs with the fewest steps go first, so all inputs take their $t$-th step in round $t$. Inputs
+  meet only if they are at one point after the same number of steps. Otherwise the point is emitted once for each
+  number.
+- **Waiting at joins**, one point is emitted in a round: of those where an input waits, the first in the order of the
+  code. That is a weak topological order of the blocks (Bourdoncle 1993): every edge leads forward or back to the head
+  of a loop around it, and the blocks of a loop are consecutive. A callee's points come before what follows its call.
+  So inputs that part at a branch wait for each other where the routes join, those that leave a loop early wait behind
+  it, and inside a loop all are in the same pass.
+
+Waiting is not always better. If each input has one long run of an inner loop, each in another pass of the outer loop,
+then every pass is as long as its longest run, while on one clock the long runs overlap. The best order is a shortest
+common supersequence of the inputs' paths, which is NP-hard to find for many inputs (Maier 1978).
+[The record](../records/2026-12-23-schedule.md) compares the two with a lower bound.
+
+With at most eight input qubits the gates are replayed on every input. A point, a branch, a switch edge or a call
+target that no input takes is dropped, in either order and whether calls are planned or copied on reach. The only edge
+left still tells its inputs what the condition was. With more input qubits, a loop without a bound that the known bits
+show is followed until the budget: on one clock that is at most one pass for each step, but waiting inputs can go
+through nested loops once for each combination of passes. So neither order may write much more than the other needs.
+The work, in bits written as [below](#two-ways-to-copy-calls), has a limit that starts at the size of the module's
+instructions and doubles until one of the orders finishes; waiting is tried first at each size. If waiting finishes, the
+clock is tried as well and stops as soon as it is dearer. If only the clock does, its circuit is kept: waiting wrote
+more, and what is written is mostly gates.
+
+#### The budget without a clock
+
+The steps left after the definite prefix are the budget $B$ of the machine, with the qubit-dependent jump, switch or
+call target that starts it as the first of them. An input may return or fault in its step number $s+1$ only if $s<B$.
+On one clock $s$ is the same number for all inputs at a point. Waiting inputs with different $s$ meet, but no wire ever
+holds $s$ (`steps.rs`). A state carries the steps taken since the last meeting where the routes' numbers differed, that
+meeting, and bounds on $s$. The bounds are the least and the most over the routes, and with a replay the least and
+the most over the inputs that are there, which are counted.
+
+1. If the least is $B$ or more, no input at the point has a step left. All get `budget` and nothing is emitted.
+2. Before a return and before each fault, the inputs that take it are divided by the question whether $s\ge B$. Those
+   for which it holds get `budget` instead. If the bounds decide it, it is a constant.
+3. Otherwise some route changed the number. With $c$ steps since the meeting, $s\ge B$ holds if and only if
+   the number at the meeting was at least $B-c$. This is asked of each route, and the answer is a choice between
+   the routes' answers, made like any other choice of the meeting. Most are constants. Each question is answered
+   once.
+
+An input that is past the budget goes on until 1 or 2 stops it. That is late, but it changes nothing: until then only
+fresh wires are written, no state of a point where others wait takes a value from it under their dispatch bits, and no
+result or fault of it is recorded. When $s\ge B$ holds before a fault, direct evaluation has stopped the input
+at or before this step, whatever the condition of the fault says. So where every input is shown to return
+or fault in time, the budget costs no gate.
 
 When control gates encounter a loop without a proved pass count, the compiler can try
 **saved decisions**, bits recording whether each definite input is still running at each loop test.
@@ -1052,9 +1101,8 @@ allowance decides what happens next.
 - **The planner** makes one copy for each call path its proofs leave possible, before any gate. If it finishes, its
   circuit is the one emitted.
 - **Copying on reach** builds the step machine from the applied function alone and copies a function when a
-  dispatch bit first arrives at a call of it. It proves no constants. With at most eight argument qubits it replays
-  the gates over every input, so it drops a branch, a switch edge, a call target or a program point that no input
-  takes. With more it follows every edge the known bits allow. An instruction the emitter does not have, or a
+  dispatch bit first arrives at a call of it. It proves no constants. With at most eight argument qubits the replay
+  drops the calls no input makes. With more it follows every edge the known bits allow. An instruction the emitter does not have, or a
   recursive call, is refused only when it is reached.
 
 **The allowance** counts bits written: each gate at the size of its record, each word of a slot or of a proof at the
@@ -1063,7 +1111,8 @@ the module has already written that much, so a smaller first attempt could not m
 noticeably cheaper. It doubles when both ways have overrun it. If the cheaper way needs $W$ bits, attempts grow by a
 factor $f$ and both ways run at each size, the last allowance is below $fW$ and the total is below
 $2f^2W/(f-1)$. This is least at $f=2$, where it is $8W$. (If the first allowance is enough, the total is at most
-twice that allowance.) So no program is refused for its size, and no number is chosen.
+twice that allowance.) So no program is refused for its size, and no number is chosen. (Each of the step machine's two orders may use the whole
+allowance, or the first would leave none for a cheaper second. That adds at most a factor of two for copying on reach.)
 
 **The plan of the entered calls.** Copying on reach often finishes first on a small apply, with a circuit that lacks
 what constants give: saved decisions, control gates, folded words. It also shows which calls some input enters. The

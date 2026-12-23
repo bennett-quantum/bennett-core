@@ -60,6 +60,7 @@ pub(super) struct Circuit {
     trial: bool,
 }
 
+#[derive(Clone)]
 pub(super) struct Checkpoint {
     next: Option<Wire>,
     peak: Option<Wire>,
@@ -158,6 +159,18 @@ impl Circuit {
             tables: None,
             trial: false,
         }
+    }
+
+    /// Takes the gates since `checkpoint` out and rewinds to it. `replace_after` puts them back.
+    pub(super) fn detach(&mut self, checkpoint: &Checkpoint) -> Self {
+        let taken = Self {
+            next: self.next,
+            peak: self.peak,
+            gates: self.gates.split_off(checkpoint.gates),
+            ..self.suffix(checkpoint)
+        };
+        self.rewind(checkpoint.clone());
+        taken
     }
 
     pub(super) fn replace_after(&mut self, checkpoint: Checkpoint, mut suffix: Self) {

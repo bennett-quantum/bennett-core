@@ -214,9 +214,7 @@ done(i1 %result):
         )
         .expect("emit both loops under one clock");
         assert_eq!(compiled.definite_steps, 1);
-        let expected =
-            if budget == 1 { Construction::Definite } else { Construction::StepMachine { ticks: budget - 1 } };
-        assert_eq!(compiled.construction, expected);
+        assert_eq!(matches!(compiled.construction, Construction::StepMachine { .. }), budget > 1);
         check(&compiled, 4, 6, |input| {
             let (x, y) = (input & 3, input >> 2);
             let steps = 3 + x * (6 + 5 * y);

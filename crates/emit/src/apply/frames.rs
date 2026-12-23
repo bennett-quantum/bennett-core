@@ -8,6 +8,7 @@ use super::bits::Word;
 use super::calls::Program;
 use super::memory::Bytes;
 use super::merges::{Facts, Merges, RoutesId, Value};
+use super::steps::Steps;
 
 /// What a step can read. It has a meaning only for the inputs at its point, so a step changes it without a guard.
 #[derive(Clone)]
@@ -15,6 +16,7 @@ pub(super) struct State {
     pub(super) frames: Frames,
     pub(super) bytes: Bytes,
     pub(super) facts: Facts,
+    pub(super) steps: Steps,
 }
 
 /// The innermost frame. States share the frames they have in common.

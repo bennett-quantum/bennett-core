@@ -53,6 +53,11 @@ impl Allowance {
         self.written.get()
     }
 
+    /// Goes back to what was written before a trial, so that the next one has as much left.
+    pub(super) fn rewind(&self, written: u64) {
+        self.written.set(written);
+    }
+
     pub(super) fn check(&self) -> Result<(), Stop> {
         if self.spent() { Err(Stop::Spent) } else { Ok(()) }
     }

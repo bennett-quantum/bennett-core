@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use bennett_exec::frame_bytes;
-use bennett_ir::{Block, BlockId, Fault, FuncId, Function, Inst, Operand, Slot, Target, Terminator, Type};
+use bennett_ir::{Block, BlockId, Fault, FuncId, Function, Inst, Operand, Slot, Target, Terminator, Type, ValidModule};
 
 use super::allowance::{self, Allowance, Stop};
 use super::bits::{Bit, Circuit, ONE, Word, ZERO, constant, definite};
@@ -298,11 +298,25 @@ impl<'a> Program<'a> {
         self.asks
     }
 
-    pub(super) fn check_rival(&self, toffolis: usize, scratch: usize) -> Result<(), Stop> {
-        match self.rival {
-            Some(rival) if [toffolis, scratch] > rival => Err(Stop::Spent),
-            Some(_) | None => Ok(()),
+    pub(super) fn rival(&self) -> Option<[usize; 2]> {
+        self.rival
+    }
+
+    pub(super) fn module(&self) -> &'a ValidModule {
+        self.copies[0].frame.module
+    }
+
+    /// The circuit went back to its first `gates` gates, and the allowance to what was `written` for them.
+    pub(super) fn rewound(&mut self, gates: usize, written: u64) {
+        self.allowance.rewind(written);
+        if let Some(reach) = &mut self.reach {
+            reach.charged_gates = reach.charged_gates.min(gates);
         }
+    }
+
+    /// The call that entered `copy`.
+    pub(super) fn call_site(&self, copy: usize) -> Option<Point> {
+        self.copies[copy].caller.map(|(resume, _)| Point { index: resume.index - 1, ..resume })
     }
 
     pub(super) fn copies_on_reach(&self) -> bool {
@@ -328,8 +342,10 @@ impl<'a> Program<'a> {
         self.allowance.check()?;
         reach.charged_gates = circuit.forward_len();
         let frame = &self.copies[point.copy].frame;
-        if reach.checked.insert((frame.callee, point.block)) {
+        // A refused block stays unchecked: the machine may be emitted again in another order.
+        if !reach.checked.contains(&(frame.callee, point.block)) {
             frame.check_block(point.block)?;
+            reach.checked.insert((frame.callee, point.block));
         }
         let module = frame.module;
         let (operation, args, target, dst, candidates, invalid_possible) =

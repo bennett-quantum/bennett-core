@@ -814,3 +814,37 @@ fn an_unsupported_instruction_without_calls_is_refused() {
         assert!(format!("{outcome:?}").contains("retaddr"), "{mode:?}: {outcome:?}");
     }
 }
+
+/// The step machine is emitted in two orders, and each may use the whole allowance of copying on reach. If they shared it,
+/// the first would leave none for the cheaper second.
+#[test]
+fn both_orders_of_the_points_get_the_whole_allowance() {
+    let source = "func @f(i4 %x) -> i8 {
+entry:
+    %w = zext i4 %x to i8
+    %r = call @g(%w)
+    ret %r
+}
+func @g(i8 %v) -> i8 {
+entry:
+    %high = icmp sge i8 %v, 15
+    br %high, yes, no
+yes:
+    %a = sext i1 %high to i4
+    br meet(%v, %a)
+no:
+    %b = sext i8 %v to i32
+    %c = add i32 %b, 15
+    %d = zext i1 %high to i12
+    %e = or i12 %d, 255
+    %f = trunc i12 %e to i8
+    %h = trunc i12 %d to i4
+    br meet(%f, %h)
+meet(i8 %m, i4 %n):
+    %s = add i8 %m, %m
+    %t = add i8 %m, %s
+    ret 1
+}";
+    let costs = check(source, 4, 15, |_| Ok(1));
+    assert_eq!(costs, [[20, 12]; 3]);
+}

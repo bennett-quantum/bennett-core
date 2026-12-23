@@ -1,72 +1,207 @@
-//! One clock for instruction dispatch after the definite prefix.
+//! Instruction dispatch after the definite prefix.
 //!
 //! Each program point that some input may be at has its own state. A step changes the state of its point and
 //! nothing else, so it needs no guard; states are merged where inputs meet (`docs/design/emitter.md`).
 
 use std::collections::BTreeMap;
 
+use bennett_exec::GateOp;
 use bennett_ir::{BinOp, BlockId, CastOp, Fault, Inst, Operand, Predicate, Slot, Target, Terminator};
 
-use super::allowance::Stop;
-use super::bits::{Bit, Circuit, Word, ZERO, constant, definite};
+use super::allowance::{self, Stop};
+use super::bits::{Bit, Checkpoint, Circuit, Word, ZERO, constant, definite};
 use super::calls::{Call, Program};
 use super::definite::Fact;
 use super::frames::{Frames, State};
 use super::memory::{Access, AccessError, Memory};
 use super::merges::{Facts, Held, Merges, Value};
+use super::order::{Order, Place, Schedule};
+use super::steps::{Meetings, Steps, Taken};
 use super::switches::Edges;
 use super::symbolic::{IndirectCall, Point, Step};
-use super::{Copies, arithmetic, shifts, stack};
+use super::truth::Table;
+use super::{ApplyError, Copies, arithmetic, shifts, stack};
 
 const STACK: &str = "a stack pointer where stack bytes are allocated";
 
-/// The inputs that come to each point of the next tick, by the bit that is set for those of one route.
-type Arrivals = BTreeMap<Point, Vec<(Bit, State)>>;
+/// The inputs that wait at each point, by the bit that is set for those of one route, in the order of the schedule.
+type Waiting = BTreeMap<Place, (Point, Vec<(Bit, State)>)>;
 
+/// What the machine starts from.
+pub(super) struct Start<'s> {
+    pub(super) slots: &'s [Word],
+    pub(super) point: Point,
+    pub(super) enabled: Bit,
+    /// The steps an input may still take.
+    pub(super) remaining: u64,
+}
+
+struct Emitted {
+    copies: Copies,
+    rounds: u64,
+    /// Toffolis, then scratch qubits.
+    cost: [usize; 2],
+}
+
+enum End {
+    /// The circuit is dearer than one that is there already.
+    Dearer,
+    /// It wrote more than it may.
+    Limit,
+    Stop(Stop),
+}
+
+impl From<Stop> for End {
+    fn from(stop: Stop) -> Self {
+        Self::Stop(stop)
+    }
+}
+
+impl From<ApplyError> for End {
+    fn from(error: ApplyError) -> Self {
+        Self::Stop(error.into())
+    }
+}
+
+/// Emits the machine under both schedules and keeps the cheaper circuit; `finish` adds the copy out, for its cost.
+/// Without a replay a schedule can emit many passes that no input takes, so neither gets much more work than the
+/// other needs: the limit starts at what loading the module wrote and doubles. Each may use the whole allowance of
+/// the program, or the first could leave none for a cheaper second.
 pub(super) fn run<'a>(
     circuit: &mut Circuit,
     program: &mut Program<'a>,
-    slots: &[Word],
     memory: &mut Memory<'_>,
-    start: (Point, Bit),
-    remaining: u64,
+    start: &Start<'_>,
+    finish: &dyn Fn(&mut Circuit, Copies),
 ) -> Result<(Copies, u64), Stop> {
+    let checkpoint = circuit.checkpoint();
+    let before = memory.clone();
+    let written = program.written();
+    let emit = |circuit: &mut Circuit, program: &mut Program<'a>, schedule, limit, rival: Option<&Emitted>| {
+        let mut memory = before.clone();
+        let result = drive(circuit, program, &mut memory, start, schedule, limit, rival.map(|rival| rival.cost));
+        let result = result.map(|mut emitted| {
+            let end = circuit.checkpoint();
+            finish(circuit, emitted.copies.clone());
+            emitted.cost = cost(circuit, &checkpoint, &end);
+            circuit.rewind(end);
+            (emitted, circuit.detach(&checkpoint), memory)
+        });
+        if result.is_err() {
+            circuit.rewind(checkpoint.clone());
+        }
+        program.rewound(circuit.forward_len(), written);
+        result
+    };
+    let mut limit = allowance::loaded(program.module());
+    let kept = loop {
+        let limited = match emit(circuit, program, Schedule::Joins, Some(limit), None) {
+            Ok(joins) => {
+                break match emit(circuit, program, Schedule::Clock, None, Some(&joins.0)) {
+                    Ok(clock) if clock.0.cost <= joins.0.cost => clock,
+                    Ok(_) | Err(_) => joins,
+                };
+            }
+            Err(End::Stop(Stop::Spent)) => return Err(Stop::Spent),
+            Err(End::Limit) => Some(limit),
+            Err(End::Dearer | End::Stop(_)) => None,
+        };
+        match emit(circuit, program, Schedule::Clock, limited, None) {
+            // It wrote no more than the limit, and waiting did.
+            Ok(clock) => break clock,
+            Err(End::Limit) => limit = limit.saturating_mul(2),
+            Err(End::Dearer) => return Err(Stop::Spent),
+            Err(End::Stop(stop)) => return Err(stop),
+        }
+    };
+    let (emitted, suffix, after) = kept;
+    circuit.replace_after(checkpoint, suffix);
+    *memory = after;
+    Ok((emitted.copies, emitted.rounds))
+}
+
+/// Toffolis since `start`, twice for those before the copy out, which is emitted once, and scratch qubits.
+fn cost(circuit: &Circuit, start: &Checkpoint, copy_out: &Checkpoint) -> [usize; 2] {
+    let since = |checkpoint| toffolis(&circuit.forward_gates()[circuit.before(checkpoint).len()..]);
+    [
+        since(start) + since(start) - since(copy_out),
+        circuit.peak_scratch().map_or(usize::MAX, |scratch| scratch as usize),
+    ]
+}
+
+fn toffolis(gates: &[GateOp]) -> usize {
+    gates.iter().filter(|gate| gate.controls.len() == 2).count()
+}
+
+fn drive<'a>(
+    circuit: &mut Circuit,
+    program: &mut Program<'a>,
+    memory: &mut Memory<'_>,
+    start: &Start<'_>,
+    schedule: Schedule,
+    limit: Option<u64>,
+    rival: Option<[usize; 2]>,
+) -> Result<Emitted, End> {
+    let rival = [rival, program.rival()].into_iter().flatten().min();
     let mut counted = circuit.forward_len();
-    let mut toffolis = 0;
+    let (mut spent, mut written) = (0, 0u64);
     let state = State {
-        frames: Frames::placed(program, slots, start.0.copy),
+        frames: Frames::placed(program, start.slots, start.point.copy),
         bytes: std::mem::take(&mut memory.bytes),
         facts: Facts::default(),
+        steps: Steps::NONE,
     };
-    let mut machine =
-        Machine { circuit, program, memory, next: Arrivals::new(), copies: Copies::default(), zeros: BTreeMap::new() };
-    machine.go(start.0, start.1, state);
-    let mut ticks = 0;
-    for _ in 0..remaining {
-        let arrivals = std::mem::take(&mut machine.next);
-        if arrivals.is_empty() {
-            break;
-        }
-
+    let mut machine = Machine {
+        circuit,
+        program,
+        memory,
+        order: Order::new(schedule),
+        waiting: Waiting::new(),
+        meetings: Meetings::default(),
+        taken: Taken::new(),
+        remaining: start.remaining,
+        steps: Steps::NONE,
+        copies: Copies::default(),
+        zeros: BTreeMap::new(),
+    };
+    machine.wait(start.point, start.enabled, state);
+    let (mut rounds, mut last) = (0, None);
+    while let Some((_, (point, routes))) = machine.waiting.pop_first() {
         // Each gate is there twice, forward and inverse.
         let gates = &machine.circuit.forward_gates()[counted..];
-        toffolis += 2 * gates.iter().filter(|gate| gate.controls.len() == 2).count();
+        spent += 2 * toffolis(gates);
+        written += gates.iter().map(|gate| 2 * allowance::gate(gate) + machine.memory.replay_bits()).sum::<u64>();
+        written += allowance::record::<(Place, Point, Bit, State)>(routes.len());
         counted = machine.circuit.forward_len();
         let scratch = machine.circuit.peak_scratch().map_or(usize::MAX, |scratch| scratch as usize);
-        machine.program.check_rival(toffolis, scratch)?;
-
-        for (point, routes) in arrivals {
-            let (enabled, state) = machine.meet(routes);
-            machine.step(point, enabled, state)?;
+        if rival.is_some_and(|rival| [spent, scratch] > rival) {
+            return Err(End::Dearer);
         }
-        ticks += 1;
+        if limit.is_some_and(|limit| written > limit) {
+            return Err(End::Limit);
+        }
+
+        let (enabled, mut state) = machine.meet(routes);
+        if let Some(inputs) = machine.memory.inputs(machine.circuit, enabled) {
+            if inputs == Table::default() {
+                continue;
+            }
+            machine.taken.step(&mut state.steps, &inputs);
+        }
+        let least = state.steps.least();
+        if least >= start.remaining {
+            // No input here can take the step.
+            machine.copies.faulted.push((enabled, Fault::Budget));
+            continue;
+        }
+        if schedule == Schedule::Joins || last != Some(least) {
+            rounds += 1;
+            last = Some(least);
+        }
+        machine.steps = state.steps.clone();
+        machine.step(point, enabled, state)?;
     }
-    let mut copies = machine.copies;
-    for routes in machine.next.into_values() {
-        let enabled = routes.into_iter().fold(ZERO, |enabled, (route, _)| machine.circuit.xor(enabled, route));
-        copies.faulted.push((enabled, Fault::Budget));
-    }
-    Ok((copies, ticks))
+    Ok(Emitted { copies: machine.copies, rounds, cost: [0, 0] })
 }
 
 struct Machine<'m, 'a, 'b> {
@@ -74,41 +209,68 @@ struct Machine<'m, 'a, 'b> {
     program: &'m mut Program<'a>,
     /// Between steps its bytes are of no point: every state has its own.
     memory: &'m mut Memory<'b>,
-    next: Arrivals,
+    order: Order,
+    waiting: Waiting,
+    meetings: Meetings,
+    taken: Taken,
+    remaining: u64,
+    /// The steps that the inputs at the current point took before.
+    steps: Steps,
     copies: Copies,
     /// The words of the slots at entry, by width.
     zeros: BTreeMap<usize, Value>,
 }
 
 impl<'a> Machine<'_, 'a, '_> {
-    /// The inputs of all `routes`, each of which took one of them in the last tick: an input comes from only
-    /// one point and takes only one edge in a tick.
+    /// The inputs of all `routes`, each of which took one of them: an input waits at one point only.
     fn meet(&mut self, mut routes: Vec<(Bit, State)>) -> (Bit, State) {
         if routes.len() == 1 {
             return routes.remove(0);
         }
         let (mut guards, mut frames, mut bytes, mut facts) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let mut steps = Vec::new();
         for (guard, state) in routes {
             guards.push(guard);
             frames.push(state.frames);
             bytes.push(state.bytes);
             facts.push(state.facts);
+            steps.push(state.steps);
         }
         let enabled = guards.iter().fold(ZERO, |enabled, &route| self.circuit.xor(enabled, route));
         let common = Facts::common(&facts);
         let routes = self.memory.merges.routes_with(guards.into_iter().map(Some).collect(), facts);
         let frames = Frames::merge(&mut self.memory.merges, routes, &frames);
-        (enabled, State { frames, bytes: self.memory.merge(routes, &bytes), facts: common })
+        let steps = self.meetings.meet(routes, steps);
+        (enabled, State { frames, bytes: self.memory.merge(routes, &bytes), facts: common, steps })
     }
 
-    fn go(&mut self, point: Point, enabled: Bit, state: State) {
+    /// Lets the inputs with `enabled` set, which took a step, wait at `point`.
+    fn go(&mut self, point: Point, enabled: Bit, mut state: State) {
+        state.steps = self.steps.next();
+        self.wait(point, enabled, state);
+    }
+
+    fn wait(&mut self, point: Point, enabled: Bit, state: State) {
         if !enabled.is_zero() {
-            self.next.entry(point).or_default().push((enabled, state));
+            let place = self.order.place(self.program, point, state.steps.least());
+            self.waiting.entry(place).or_insert_with(|| (point, Vec::new())).1.push((enabled, state));
         }
+    }
+
+    /// The inputs with `enabled` set that could take the current step. The others stop at the budget.
+    fn in_time(&mut self, enabled: Bit) -> Bit {
+        let late = self.meetings.reached(self.circuit, &mut self.memory.merges, &self.steps, self.remaining);
+        let late = self.circuit.and(enabled, late);
+        if late.is_zero() {
+            return enabled;
+        }
+        self.copies.faulted.push((late, Fault::Budget));
+        self.circuit.xor(enabled, late)
     }
 
     fn fault(&mut self, enabled: Bit, fault: Fault) {
         if !enabled.is_zero() {
+            let enabled = self.in_time(enabled);
             self.copies.faulted.push((enabled, fault));
         }
     }
@@ -125,9 +287,6 @@ impl<'a> Machine<'_, 'a, '_> {
     }
 
     fn step(&mut self, point: Point, enabled: Bit, mut state: State) -> Result<(), Stop> {
-        if self.memory.possible(self.circuit, &[], enabled).is_some_and(|values| values.is_empty()) {
-            return Ok(());
-        }
         let target = self.program.indirect_target(point).map(|target| self.word(point, &state, target));
         self.program.arrive(self.circuit, point, self.memory, enabled, target)?;
         let block = self.program.block(point);
@@ -426,6 +585,7 @@ impl<'a> Machine<'_, 'a, '_> {
                     (values.len() == 1).then(|| values.contains(&1))
                 });
                 if let Some(value) = known {
+                    self.assume(point, &mut state, cond, value);
                     self.jump(point, enabled, state, if value { if_true } else { if_false });
                 } else {
                     let yes = self.circuit.and(enabled, condition);
@@ -443,6 +603,7 @@ impl<'a> Machine<'_, 'a, '_> {
                     let word = value.as_ref().map_or_else(Word::new, |value| self.word(point, &state, value));
                     self.memory.bytes = state.bytes;
                     let word = self.program.returned(self.circuit, word, self.memory);
+                    let enabled = self.in_time(enabled);
                     self.copies.returned.push((enabled, word));
                     return Ok(());
                 };
@@ -484,7 +645,10 @@ impl<'a> Machine<'_, 'a, '_> {
             }
         }
         // The inputs that no other edge takes need no test.
-        let last = if edges.default.is_none() { edges.cases.pop().map(|case| &case.target) } else { edges.default };
+        let last = match edges.default {
+            Some(default) => Some((None, default)),
+            None => edges.cases.pop().map(|case| (Some(case.value), &case.target)),
+        };
         let mut unmatched = enabled;
         for case in edges.cases {
             let take = self.equal(enabled, selector, case.value);
@@ -494,8 +658,12 @@ impl<'a> Machine<'_, 'a, '_> {
             state.facts.assume_word(selector, case.value);
             self.jump(point, take, state, &case.target);
         }
-        if let Some(last) = last {
-            self.jump(point, unmatched, state.clone(), last);
+        if let Some((value, target)) = last {
+            let mut state = state.clone();
+            if let Some(value) = value {
+                state.facts.assume_word(selector, value);
+            }
+            self.jump(point, unmatched, state, target);
         }
     }
 
@@ -588,4 +756,25 @@ fn bits(program: &Program<'_>, merges: &Merges, point: Point, state: &State, ope
         Held::Later { .. } => bit,
     })
     .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_circuit_costs_its_gates_twice_and_the_copy_out_once() {
+        let mut circuit = Circuit::new(6);
+        let inputs = [0, 1, 2, 3].map(Bit::input);
+        circuit.and(inputs[0], inputs[1]);
+        let start = circuit.checkpoint();
+        circuit.and(inputs[0], inputs[2]);
+        circuit.and(inputs[1], inputs[2]);
+        circuit.xor(inputs[0], inputs[3]);
+        let copy_out = circuit.checkpoint();
+        for target in [4, 5, 4] {
+            circuit.xor_into(target, inputs[0], inputs[3]);
+        }
+        assert_eq!(cost(&circuit, &start, &copy_out), [2 * 2 + 3, 4]);
+    }
 }

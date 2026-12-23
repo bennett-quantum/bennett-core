@@ -14,6 +14,14 @@ const ASSIGNMENTS: usize = 1 << MAX_INPUTS;
 /// One bit per assignment. With fewer inputs than the most, the assignments repeat.
 pub(super) type Table = [u64; ASSIGNMENTS.div_ceil(u64::BITS as usize)];
 
+/// The assignments in `table`, by number.
+pub(super) fn assigned(table: &Table) -> impl Iterator<Item = usize> {
+    table
+        .iter()
+        .enumerate()
+        .flat_map(|(word, &bits)| (0..64).filter(move |bit| bits >> bit & 1 != 0).map(move |bit| 64 * word + bit))
+}
+
 #[derive(Clone)]
 pub(super) struct Tables {
     inputs: BTreeSet<Wire>,

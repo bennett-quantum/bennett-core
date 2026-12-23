@@ -10,7 +10,7 @@ use imbl::ordmap::{DiffItem, OrdMap};
 use super::allowance::record;
 use super::bits::{Bit, Circuit, Word, ZERO, constant, definite};
 use super::merges::{Held, Merges, RoutesId, Value};
-use super::truth::{Table, Tables};
+use super::truth::{Table, Tables, assigned};
 use super::{ApplyInput, Argument, arithmetic};
 
 pub(super) const DISPATCH_REQUIRED: &str = "private memory in the step machine";
@@ -133,6 +133,11 @@ impl<'a> Memory<'a> {
             Ok(values) => values,
             Err(_) => Some(BTreeSet::new()),
         }
+    }
+
+    /// The inputs with `guard` set, if the gates can be replayed on every input.
+    pub(super) fn inputs(&mut self, circuit: &Circuit, guard: Bit) -> Option<Table> {
+        self.proof.as_mut()?.active(circuit, guard).unwrap_or_else(|_| Some(Table::default()))
     }
 
     /// The bits the replay writes for each gate.
@@ -476,16 +481,10 @@ impl AddressProof {
         let Some(mask) = self.active(circuit, guard)? else { return Ok(None) };
         let tables: Vec<_> = word.iter().map(|&bit| self.tables.bit(bit)).collect();
         let mut values = BTreeSet::new();
-        for (pack, mut enabled) in mask.into_iter().enumerate() {
-            while enabled != 0 {
-                let assignment = 1u64 << enabled.trailing_zeros();
-                let value = tables
-                    .iter()
-                    .enumerate()
-                    .fold(0, |value, (bit, table)| value | u128::from(table[pack] & assignment != 0) << bit);
-                values.insert(value);
-                enabled &= !assignment;
-            }
+        for assignment in assigned(&mask) {
+            values.insert(tables.iter().enumerate().fold(0, |value, (bit, table)| {
+                value | u128::from(table[assignment / 64] >> (assignment % 64) & 1) << bit
+            }));
         }
         Ok(Some(values))
     }

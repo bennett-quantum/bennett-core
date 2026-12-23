@@ -6,6 +6,7 @@ A record says what was run when it was run; read the commit it names before rely
 Add new records as new files. In the older records, references to the old HANDOFF and its sections describe those dated snapshots.
 
 - [2026-12-23 · Clearing temporary qubits by measuring them](2026-12-23-decisions.md)
+- [2026-12-23 · Inputs wait for each other where routes join](2026-12-23-schedule.md)
 - [2026-12-23 · A state for each program point](2026-12-23-state.md)
 - [2026-12-23 · The benchmark](2026-12-23-measure.md)
 - [2026-12-23 · Gates for ordinary integer arithmetic](2026-12-23-gates.md)

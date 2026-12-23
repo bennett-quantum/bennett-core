@@ -24,6 +24,7 @@ mod modular;
 mod modular_loop;
 mod modular_values;
 mod modular_work;
+mod order;
 mod products;
 mod ranges;
 mod returns;
@@ -31,6 +32,7 @@ mod saved;
 mod selectors;
 mod shifts;
 mod stack;
+mod steps;
 mod switches;
 mod symbolic;
 mod truth;
@@ -71,7 +73,8 @@ pub enum Construction {
     },
     /// Qubit-dependent control required instruction dispatch.
     StepMachine {
-        /// Ticks after the definite prefix, including the attempt that triggered dispatch.
+        /// Rounds after the definite prefix, including the attempt that triggered dispatch. All inputs take a step
+        /// in a round if they share a clock, and the inputs at one point if they wait for each other.
         ticks: u64,
     },
     /// A proof covered the first outcome of one loop and no instruction dispatch is needed.
@@ -201,7 +204,7 @@ fn check_interface(input: &ApplyInput<'_>) -> Result<(), ApplyError> {
     Ok(())
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Copies {
     returned: Vec<(Bit, Word)>,
     faulted: Vec<(Bit, Fault)>,
@@ -421,6 +424,9 @@ fn emit(
         && (block.as_ref().is_some_and(|block| !block.inputs.is_empty())
             || (modular_work.charge(input.args.len()).is_some()
                 && input.args.iter().any(|arg| matches!(arg, Argument::Register(_)))));
+    let finish = |circuit: &mut Circuit, copies: Copies| {
+        copies.write(circuit, input.out.clone(), input.fault.clone(), &controls);
+    };
     let mut circuit = Circuit::new(input.scratch_start);
     let mut memory = Memory::new(&input);
     let mut block_inputs = Vec::new();
@@ -493,8 +499,13 @@ fn emit(
                             slots[slot.index()] = word;
                         }
                         let remaining = input.budget - spent - 1;
-                        let (mut copies, ticks) =
-                            machine::run(&mut circuit, program, &slots, &mut memory, (next, succeeded), remaining)?;
+                        let (mut copies, ticks) = machine::run(
+                            &mut circuit,
+                            program,
+                            &mut memory,
+                            &machine::Start { slots: &slots, point: next, enabled: succeeded, remaining },
+                            &finish,
+                        )?;
                         copies.faulted.extend(faults);
                         break Ok((
                             copies,
@@ -514,8 +525,13 @@ fn emit(
                             controls::Refusal::IndirectDispatch
                         };
                         let remaining = input.budget - spent;
-                        let (copies, ticks) =
-                            machine::run(&mut circuit, program, &slots, &mut memory, (point, ONE), remaining)?;
+                        let (copies, ticks) = machine::run(
+                            &mut circuit,
+                            program,
+                            &mut memory,
+                            &machine::Start { slots: &slots, point, enabled: ONE, remaining },
+                            &finish,
+                        )?;
                         break Ok((copies, Construction::StepMachine { ticks }, refusal.reason()));
                     }
                     Step::Branch(..) => {
@@ -623,8 +639,14 @@ fn emit(
                             ApplyMode::StepMachine => "step machine requested for a qubit-dependent jump",
                             ApplyMode::OnReach => "calls copied where execution reaches them",
                         };
-                        break machine::run(&mut circuit, program, &slots, &mut memory, (point, ONE), remaining)
-                            .map(|(copies, ticks)| (copies, Construction::StepMachine { ticks }, reason));
+                        break machine::run(
+                            &mut circuit,
+                            program,
+                            &mut memory,
+                            &machine::Start { slots: &slots, point, enabled: ONE, remaining },
+                            &finish,
+                        )
+                        .map(|(copies, ticks)| (copies, Construction::StepMachine { ticks }, reason));
                     }
                     Step::Return(word) => Status::Returned(program.returned(&mut circuit, word, &mut memory)),
                     Step::Inactive => unreachable!("the definite prefix is active"),
@@ -640,7 +662,7 @@ fn emit(
     };
     let mut lowered = lowered.and_then(|(copies, construction, reason)| {
         let forward = circuit.forward_len();
-        copies.write(&mut circuit, input.out.clone(), input.fault.clone(), &controls);
+        finish(&mut circuit, copies);
         if !wires.fits(&circuit) {
             return Err(ApplyError::WireSpace.into());
         }
