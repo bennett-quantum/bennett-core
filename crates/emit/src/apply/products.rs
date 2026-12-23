@@ -1,4 +1,4 @@
-//! Truncated unsigned products by reducing the columns of partial products.
+//! Truncated integer products and constant multiplication.
 
 use super::adders::{Term, full_add};
 use super::bits::{Bit, Circuit, Word, ZERO};
@@ -41,10 +41,69 @@ pub(super) fn multiply(circuit: &mut Circuit, left: &[Bit], right: &[Bit]) -> Wo
     result
 }
 
+/// Multiplies by a constant that is the inverse of `1 + 2^distance` at this word width.
+pub(super) fn multiply_by_inverse(circuit: &mut Circuit, word: &[Bit], factor: u128) -> Option<Word> {
+    let distance = factor.wrapping_sub(1).trailing_zeros() as usize;
+    if distance == 0 || distance >= word.len() {
+        return None;
+    }
+    let mask = u128::MAX >> (u128::BITS as usize - word.len());
+    if factor.wrapping_add(factor << distance) & mask != 1 {
+        return None;
+    }
+
+    // Let q = factor * x. The equation q = x - (q << distance) lets us read
+    // each shifted bit before producing the current quotient bit and borrow.
+    let width = product_bits(unsigned_max(word), factor, word.len());
+    let mut product = word[..distance.min(width)].to_vec();
+    let mut borrow = Term::shared(ZERO);
+    for (index, &input) in word.iter().enumerate().take(width).skip(distance) {
+        let shifted = product[index - distance];
+        let terms = [Term::shared(input.not()), Term::shared(shifted), borrow];
+        let (sum, carry) = full_add(circuit, terms, index + 1 < width);
+        product.push(sum.bit.not());
+        if let Some(carry) = carry {
+            borrow = carry;
+        }
+    }
+    product.resize(word.len(), ZERO);
+    Some(product)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::apply::gadget_tests::check;
+
+    #[test]
+    fn inverse_products_match_wrapping_multiplication() {
+        for (width, factor) in [(8, 171u128), (8, 205), (8, 57), (8, 129), (128, u128::MAX / 3 * 2 + 1)] {
+            let input = (0..width as u64).map(Bit::input).collect::<Word>();
+            let mut circuit = Circuit::new(width as u64);
+            let result = multiply_by_inverse(&mut circuit, &input, factor).expect("inverse of one plus a power of two");
+            let block = circuit.finish(0, "fixed inverse product").expect("valid gadget wires");
+            let mask = u128::MAX >> (128 - width);
+            let distance = factor.wrapping_sub(1).trailing_zeros() as usize;
+            let toffolis = width - distance - 1;
+            assert_eq!(
+                block.ops().first(),
+                Some(&bennett_exec::BlockOp::Allocate(width as u64..(2 * width - distance) as u64))
+            );
+            for value in (0..=mask.min(255)).chain([mask, mask >> 1, (mask >> 1) + 1]) {
+                check(&block, &result, &[(width, value)], value.wrapping_mul(factor) & mask, toffolis);
+            }
+        }
+    }
+
+    #[test]
+    fn inverse_products_reject_other_constants() {
+        let input = (0..128).map(Bit::input).collect::<Word>();
+        let mut circuit = Circuit::new(128);
+        for factor in [0, 1, 2, 7] {
+            assert!(multiply_by_inverse(&mut circuit, &input, factor).is_none());
+            assert_eq!(circuit.forward_len(), 0);
+        }
+    }
 
     // Independent column-height recurrence for disjoint, fully variable inputs.
     fn expected_toffolis(left: usize, right: usize, width: usize) -> usize {

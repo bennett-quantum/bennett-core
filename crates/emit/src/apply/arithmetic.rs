@@ -66,7 +66,35 @@ fn add(circuit: &mut Circuit, left: &[Bit], right: impl Iterator<Item = Bit>, ca
     word
 }
 
-fn multiply(circuit: &mut Circuit, word: &[Bit], mut factor: u128) -> Word {
+fn multiply(circuit: &mut Circuit, word: &[Bit], factor: u128) -> Word {
+    let start = circuit.forward_len();
+    let checkpoint = circuit.checkpoint();
+    if products::multiply_by_inverse(circuit, word, factor).is_none() {
+        return multiply_shifted(circuit, word, factor);
+    }
+
+    let cost = |circuit: &Circuit| {
+        let scratch_end = circuit.scratch_end()?;
+        let toffolis = circuit.forward_gates()[start..].iter().filter(|gate| gate.controls.len() == 2).count();
+        Some((toffolis, scratch_end))
+    };
+    let inverse_cost = cost(circuit);
+    circuit.rewind(checkpoint);
+
+    let checkpoint = circuit.checkpoint();
+    let shifted = multiply_shifted(circuit, word, factor);
+    if let Some((toffolis, scratch)) = inverse_cost
+        && cost(circuit).is_none_or(|(old_toffolis, old_scratch)| {
+            toffolis <= old_toffolis && scratch <= old_scratch && (toffolis, scratch) != (old_toffolis, old_scratch)
+        })
+    {
+        circuit.rewind(checkpoint);
+        return products::multiply_by_inverse(circuit, word, factor).expect("same factor and width");
+    }
+    shifted
+}
+
+fn multiply_shifted(circuit: &mut Circuit, word: &[Bit], mut factor: u128) -> Word {
     let width = product_bits(unsigned_max(word), factor, word.len());
     let mut product = vec![ZERO; width];
     while factor != 0 {
@@ -206,5 +234,25 @@ mod tests {
         assert!(crate::apply::identity::same_word(&product[8..], &[ZERO; 120]));
         assert!(!product[7].is_zero());
         assert_eq!(product_bits(1 << 127, 2, 128), 128);
+    }
+
+    #[test]
+    fn exact_pointer_difference_uses_one_borrow_per_bit() {
+        use super::super::bits::constant;
+        use crate::apply::gadget_tests::check;
+
+        let width = 64;
+        let input = (0..width as u64).map(Bit::input).collect::<Word>();
+        let shifted = shifts::fixed(BinOp::Ashr, &input, 3);
+        let inverse = constant(u128::from(u64::MAX / 3 * 2 + 1), width);
+        for (lhs, rhs) in [(&shifted, &inverse), (&inverse, &shifted)] {
+            let mut circuit = Circuit::new(width as u64);
+            let quotient = binary(&mut circuit, BinOp::Mul, lhs, rhs).expect("fixed product");
+            let block = circuit.finish(0, "pointer difference divided by element size").expect("valid gadget");
+            for expected in [i64::MIN / 24, -127, -1, 0, 1, 127, i64::MAX / 24] {
+                let dividend = u128::from((expected * 24).cast_unsigned());
+                check(&block, &quotient, &[(width, dividend)], u128::from(expected.cast_unsigned()), 62);
+            }
+        }
     }
 }

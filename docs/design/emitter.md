@@ -239,6 +239,22 @@ product, copies it to the result and reverses the computation. Its work wires re
 to zero and can be reused by the next gadget. The full `apply` also reverses this gadget
 when clearing the result.
 
+For a fixed factor `f` with `f(1 + 2^k) = 1 mod 2^w`, the low `w` bits of
+`q = f x` solve `q = x − (q << k)` at that width. The low `k` bits forward from
+`x`. Each subsequent bit reads the already produced shifted bit and the incoming
+borrow. The borrow of one bit uses the majority of the complemented minuend bit,
+the subtrahend bit and the incoming borrow. This nonlinear function needs one
+Toffoli for independent inputs and the full adder reaches that count. The final
+borrow is unused. When all input bits vary independently, the forward circuit uses
+`w − k − 1` Toffolis and `w − k` scratch qubits. The emitter retains the lower
+cost circuit if it improves one of Toffolis or scratch and stays within the other.
+
+An exact quotient by a constant `2^j (1 + 2^k)` can use a fixed right shift and
+this multiplication, with an arithmetic shift for a signed dividend. The exact
+promise must come from the front end. For example, an exact signed i64 division by
+24 uses a shift by 3 and the multiplication with `k = 1`. Its multiply uses 62
+forward Toffolis and 124 including the whole apply's reversal.
+
 **Variable shifts.** For each power of two `d` below the word width, the amount's
 corresponding bit chooses between shifting by `d` and leaving the word alone. Arithmetic
 right shifts fill with the sign bit. A comparison using all amount bits clears the result
