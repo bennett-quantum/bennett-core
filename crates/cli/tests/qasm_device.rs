@@ -1,6 +1,6 @@
 //! Read OpenQASM traces independently of the device that writes them.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -181,8 +181,55 @@ fn the_applied_circuit_preserves_inputs_and_xors_both_destinations() {
     }
 }
 
-/// The circuits that clear temporary qubits by measurement, run on definite inputs with every outcome 1: the bits are
-/// those of the undone circuit and the corrections cancel the signs. The counter reports the same commands.
+/// What a definite input becomes under the commands of a file that clears temporary qubits by measurement.
+#[derive(Default)]
+struct Followed {
+    ones: BTreeSet<String>,
+    negative: bool,
+    clearings: usize,
+    toffolis: usize,
+    /// Conditional Z and conditional CZ gates.
+    corrections: [usize; 2],
+}
+
+/// Follow the file with the outcome `outcomes` gives each clearing by its place in the file.
+fn follow(text: &str, outcomes: impl Fn(usize) -> bool) -> Followed {
+    let mut state = Followed::default();
+    for line in text.lines() {
+        let code = line.split_once("//").map_or(line, |(code, _)| code).trim().trim_end_matches(';');
+        if let Some(measured) = code.strip_prefix("bit ") {
+            let (name, wire) = measured.split_once(" = measure ").expect("a measurement into a bit");
+            assert_eq!(name, format!("c{}", state.clearings), "every clearing has a bit of its own");
+            // The H before gave the wire's value as the sign of the outcome 1.
+            state.negative ^= outcomes(state.clearings) && state.ones.contains(wire);
+            state.clearings += 1;
+        } else if let Some(wire) = code.strip_prefix("reset ") {
+            state.ones.remove(wire);
+        } else if let Some(correction) = code.strip_prefix("if (c") {
+            let (bit, gate) = correction.split_once(") ").expect("a conditional gate");
+            let bit = bit.parse().expect("the number of a bit");
+            assert!(bit < state.clearings, "{line}");
+            let (name, wires) = gate.split_once(' ').expect("operands");
+            let mut wires = wires.split(", ");
+            let controls = wires.clone().count();
+            assert_eq!(name, ["z", "cz"][controls - 1]);
+            state.corrections[controls - 1] += 1;
+            state.negative ^= outcomes(bit) && wires.all(|wire| state.ones.contains(wire));
+        } else if let Some((controls, wires)) = code.rsplit_once("x ") {
+            let mut wires: Vec<_> = wires.split(", ").collect();
+            assert_eq!(controls.matches("ctrl @ ").count() + 1, wires.len());
+            state.toffolis += usize::from(wires.len() == 3);
+            let target = wires.pop().expect("a target");
+            if wires.into_iter().all(|wire| state.ones.contains(wire)) && !state.ones.remove(target) {
+                state.ones.insert(target.to_owned());
+            }
+        }
+    }
+    state
+}
+
+/// The files that clear temporary qubits by measurement leave the bits of the undone circuit and no sign, whatever the
+/// outcomes. The counter reports the same commands.
 #[test]
 fn temporary_qubits_cleared_by_measurement_are_written_with_their_corrections() {
     const CLEAR: &str = "--clear-by-measurement";
@@ -190,60 +237,34 @@ fn temporary_qubits_cleared_by_measurement_are_written_with_their_corrections() 
         let line = text.lines().find_map(|line| line.strip_prefix(before)).unwrap_or_else(|| panic!("{before}"));
         line.split([',', ' ']).next().expect("a number").parse().expect("a number")
     };
-    for right in ["0", "1"] {
-        let args = [FIXTURE, "--entry", "applied", "--arg", right];
-        let trace = Trace::new(&format!("cleared-{right}"));
+    let cases: [(&str, &str, &[&str]); 4] = [
+        ("applied", "0", &["q0[0]", "q2[0]", "q3[0]", "q3[2]"]),
+        ("applied", "1", &["q0[0]", "q1[0]", "q3[0]", "q3[2]"]),
+        // 3 + 1 = 4 and 3 + 3 = 6.
+        ("added", "0", &["q0[0]", "q0[1]", "q1[0]", "q2[2]"]),
+        ("added", "1", &["q0[0]", "q0[1]", "q1[0]", "q1[1]", "q2[1]", "q2[2]"]),
+    ];
+    for (entry, right, expected) in cases {
+        let args = [FIXTURE, "--entry", entry, "--arg", right];
+        let trace = Trace::new(&format!("cleared-{entry}-{right}"));
         trace.export(&[&args[..], &[CLEAR]].concat());
         let text = trace.read();
-        let mut bits: HashMap<String, bool> = HashMap::new();
-        let (mut negative, mut declared, mut fixes) = (false, 0, [0; 2]);
-        let mut toffolis = 0;
-        for line in text.lines() {
-            let code = line.split_once("//").map_or(line, |(code, _)| code).trim().trim_end_matches(';');
-            let set =
-                |bits: &HashMap<String, bool>, wires: &str| wires.split(", ").all(|wire| bits.get(wire) == Some(&true));
-            if let Some(measured) = code.strip_prefix("bit ") {
-                let (name, wire) = measured.split_once(" = measure ").expect("a measurement into a bit");
-                assert_eq!(name, format!("c{declared}"));
-                declared += 1;
-                // The outcome is 1: the sign is that of the wire's value before the H.
-                negative ^= set(&bits, wire);
-            } else if let Some(wire) = code.strip_prefix("reset ") {
-                if wire.contains('[') {
-                    bits.insert(wire.to_owned(), false);
-                }
-            } else if let Some(fix) = code.strip_prefix("if (c") {
-                let (bit, gate) = fix.split_once(") ").expect("a conditional gate");
-                assert!(bit.parse::<usize>().expect("a bit") < declared, "{line}");
-                let (name, wires) = gate.split_once(' ').expect("operands");
-                let controls = wires.split(", ").count();
-                assert_eq!(name, ["z", "cz"][controls - 1]);
-                fixes[controls - 1] += 1;
-                negative ^= set(&bits, wires);
-            } else if let Some((controls, wires)) = code.rsplit_once("x ") {
-                let mut wires: Vec<&str> = wires.split(", ").collect();
-                assert_eq!(controls.matches("ctrl @ ").count() + 1, wires.len());
-                toffolis += usize::from(wires.len() == 3);
-                let target = wires.pop().expect("a target");
-                if wires.is_empty() || set(&bits, &wires.join(", ")) {
-                    *bits.entry(target.to_owned()).or_default() ^= true;
-                }
-            }
+        let clearings = follow(&text, |_| true).clearings;
+        assert!(clearings > usize::from(entry == "added"), "{entry}: {clearings} clearings");
+        for outcomes in 0..1_u32 << clearings {
+            let state = follow(&text, |clearing| outcomes >> clearing & 1 == 1);
+            assert!(!state.negative, "{entry} {right}: a sign is left by the outcomes {outcomes:b}");
+            assert!(state.ones.iter().eq(expected), "{entry} {right}: {:?}", state.ones);
         }
-        assert!(!negative, "a sign is left for {right}");
-        let ones: Vec<_> = bits.iter().filter(|&(_, &bit)| bit).map(|(wire, _)| wire.as_str()).collect();
-        let mut expected = vec!["q0[0]", "q3[0]", "q3[2]"];
-        expected.push(if right == "1" { "q1[0]" } else { "q2[0]" });
-        assert_eq!(std::collections::BTreeSet::from_iter(ones), expected.into_iter().collect());
 
+        let state = follow(&text, |_| true);
         let count = report(run("count", &[&args[..], &[CLEAR]].concat(), None));
-        assert!(declared > 0);
-        assert_eq!(number(&count, "temporary qubits cleared by measurement: "), declared);
-        assert_eq!(number(&count, "conditional Z gates: at most "), fixes[0]);
-        assert_eq!(number(&count, "conditional CZ gates: at most "), fixes[1]);
-        assert_eq!(number(&count, "Toffoli gates: "), toffolis);
+        assert_eq!(number(&count, "temporary qubits cleared by measurement: "), clearings);
+        assert_eq!(number(&count, "conditional Z gates: at most "), state.corrections[0]);
+        assert_eq!(number(&count, "conditional CZ gates: at most "), state.corrections[1]);
+        assert_eq!(number(&count, "Toffoli gates: "), state.toffolis);
         let undone = report(run("count", &args, None));
-        assert!(number(&undone, "Toffoli gates: ") > toffolis);
+        assert!(number(&undone, "Toffoli gates: ") > state.toffolis);
         assert!(!undone.contains("cleared") && !undone.contains("conditional"), "{undone}");
     }
 }

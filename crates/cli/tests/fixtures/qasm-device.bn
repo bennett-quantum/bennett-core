@@ -41,6 +41,31 @@ apply:
     ret
 }
 
+func @sum(i3 %a, i3 %b) -> i3 {
+entry:
+    %answer = add i3 %a, %b
+    ret %answer
+}
+
+func @added(i1 %right) {
+entry:
+    %a = qalloc 3
+    %b = qalloc 3
+    %out = qalloc 3
+    %fault = qalloc 5
+    x %a[0]
+    x %a[1]
+    x %b[0]
+    %set = icmp eq i1 %right, 1
+    br %set, set, apply
+set:
+    x %b[1]
+    br apply
+apply:
+    apply @sum(%a, %b) -> %out, %fault budget 2
+    ret
+}
+
 func @measure_zero_byte() -> i8 {
 entry:
     z [16]

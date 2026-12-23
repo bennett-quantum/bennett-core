@@ -342,4 +342,33 @@ mod tests {
             ]
         );
     }
+
+    /// A correction depends on the last clearing of its wire. A global sign is not written.
+    #[test]
+    fn phase_corrections_name_the_bit_of_the_last_clearing_of_their_wire() {
+        let outcomes = Outcomes::Synthetic(Box::new(std::iter::repeat(false)));
+        let mut device = QasmDevice::new(Vec::new(), 0, outcomes).expect("header");
+        device.allocate(10..14).expect("q0");
+        for wire in [12, 13, 12] {
+            device.clear(wire).expect("a clearing");
+        }
+        for (cleared, controls) in [(13, &[10, 11][..]), (12, &[11]), (12, &[])] {
+            device.correct_phase(cleared, controls).expect("a correction");
+        }
+        assert!(device.correct_phase(10, &[11]).is_err(), "q0[0] was never cleared");
+        assert!(device.correct_phase(12, &[10, 11, 13]).is_err(), "three controls");
+        let text = String::from_utf8(device.output).expect("text");
+        let commands: Vec<&str> =
+            text.lines().filter(|line| line.starts_with("bit ") || line.starts_with("if ")).collect();
+        assert_eq!(
+            commands,
+            [
+                "bit c0 = measure q0[2]; // clears a temporary qubit",
+                "bit c1 = measure q0[3]; // clears a temporary qubit",
+                "bit c2 = measure q0[2]; // clears a temporary qubit",
+                "if (c1) cz q0[0], q0[1];",
+                "if (c2) z q0[1];",
+            ]
+        );
+    }
 }
