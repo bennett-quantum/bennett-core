@@ -215,10 +215,12 @@ mod tests {
                     let mut circuit = Circuit::new(6);
                     let result = vec![compare(&mut circuit, pred, &left, &right)];
                     let block = circuit.finish(0, "extended comparison").expect("valid gadget wires");
-                    let holds = match pred {
-                        Predicate::Eq => x == y,
-                        Predicate::Slt => (x ^ 4) < (y ^ 4),
-                        _ => extend(x) < extend(y),
+                    let holds = if pred == Predicate::Eq {
+                        x == y
+                    } else if pred == Predicate::Slt {
+                        (x ^ 4) < (y ^ 4)
+                    } else {
+                        extend(x) < extend(y)
                     };
                     assert_eq!(run(&block, &result, &[(3, x), (3, y)]), (u128::from(holds), toffolis));
                 }
