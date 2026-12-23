@@ -93,14 +93,6 @@ pub(super) fn run<'a>(
             circuit.rewind(checkpoint.clone());
         }
         program.rewound(circuit.forward_len(), written);
-        if std::env::var("SHOW").is_ok() {
-            match &result {
-                Ok((e, ..)) => eprintln!("{schedule:?}: {:?} rounds {}", e.cost, e.rounds),
-                Err(End::Dearer) => eprintln!("{schedule:?}: dearer"),
-                Err(End::Limit) => eprintln!("{schedule:?}: limit"),
-                Err(End::Stop(_)) => eprintln!("{schedule:?}: stop"),
-            }
-        }
         result
     };
     let mut limit = allowance::loaded(program.module());
