@@ -157,6 +157,12 @@ The handle interface's front end ([The declaration check](design/front.md#the-de
   ([the record](records/2026-12-23-program.md#one-row-is-dearer)): inputs that met with different constants in a loop's
   program pointer were merged. The step machine's third order, which keeps such inputs apart, repaired that row (3,432
   Toffolis, now 120). The property itself is neither proved nor tested on other programs.
+- **Inputs are kept apart in every loop of a program or in none.** The step machine's [third
+  order](design/emitter.md#which-point-is-emitted-next) helps in an interpreter's loop and can cost in another loop of
+  the same program, so one circuit cannot have both. In one form of the SQLite predicate from the front end it lost to
+  the clock for the whole program (measured before the machine read known bits). Without a replay (nine or more input
+  qubits) a parameter is not parted by its value either, so there only constants that different routes bring keep
+  inputs apart. Route: decide for each loop, by the cost of its own passes.
 - **With nine or more argument qubits, a call that copying on reach refuses is planned without an allowance.** Nothing
   is replayed there, so the refusal does not show that an input reaches it. A very large call tree can then exhaust
   the host's memory before it is refused. Not seen in a program. Route: replay more qubits, or let the two ways
