@@ -141,14 +141,12 @@ The handle interface's front end ([The declaration check](design/front.md#the-de
 
 - **A small apply with calls can cost more than the plan of every call gave** ([two ways to copy
   calls](design/emitter.md#two-ways-to-copy-calls)). When copying on reach finishes before the planner, only the calls
-  some input enters are planned. Of 360,000 circuits from 36,000 random programs, 16 (5 programs) have more Toffolis
-  than before, at worst 52 for 24 with 30 scratch qubits for 12, and 1,417 (745 programs) have fewer Toffolis and more
-  scratch. No circuit the emitter's tests compile is dearer. Cause: a call no input enters is taken never to return,
-  so another result is proved equal to argument bits and read from their wires, where its slot still holds literals.
-  Witness: `facts_about_entered_calls_alone_can_cost_toffolis` in `crates/emit/tests/copies_on_reach.rs` (16 Toffolis
-  for 10). Route: choose for each operand bit between the slot and the argument by what the gate that reads it costs.
-  Always keeping a literal was tried and makes other circuits dearer. Proofs over the calls no input enters give the
-  old circuits back, but they can write up to 3,536 times the allowance (18 times at the median).
+  some input enters are planned. A call no input enters is taken never to return, so another result is proved equal to
+  argument bits and read from their wires, where its slot still holds literals. Measured on 2026-12-22, before each
+  program point had its own state: 16 of 360,000 random circuits had more Toffolis, at worst 52 for 24. The witness then,
+  `facts_about_entered_calls_alone_cost_nothing` in `crates/emit/tests/copies_on_reach.rs`, takes no Toffoli now. Not
+  measured again. Route if it still happens: choose for each operand bit between the slot and the argument by what the
+  gate that reads it costs.
 - **With nine or more argument qubits, a call that copying on reach refuses is planned without an allowance.** Nothing
   is replayed there, so the refusal does not show that an input reaches it. A very large call tree can then exhaust
   the host's memory before it is refused. Not seen in a program. Route: replay more qubits, or let the two ways
