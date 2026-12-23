@@ -151,6 +151,16 @@ The handle interface's front end ([The declaration check](design/front.md#the-de
   is replayed there, so the refusal does not show that an input reaches it. A very large call tree can then exhaust
   the host's memory before it is refused. Not seen in a program. Route: replay more qubits, or let the two ways
   continue from what the refused one found.
+- **With nine or more input qubits the step machine does not know which points no input reaches.** The replay that says so
+  takes at most eight. The [order of the points](design/emitter.md#which-point-is-emitted-next) needs no replay, but
+  every edge the known bits allow is followed, so a loop whose end depends on qubits is emitted until the
+  budget. The candidates of a varying address come from the same replay, and a query over 512 rows of SQLite (nine
+  qubits) already stops at a load without a proved address bound. Listing the inputs
+  is no route, since it costs as much as the search. Route: bounds on loop passes from ranges and known bits along the emitted
+  order, with the database image as definite data.
+- **Waiting at joins can take more scratch.** Of the step machine's two circuits the one with fewer Toffolis is kept. On the
+  SQLite predicate over 16 rows that is 39,904 scratch qubits instead of 39,489, for 68,715 Toffolis instead of
+  617,284. Route: none planned; it is the order in which costs are compared.
 - **The modular value proof enumerates up to eight independent exponent qubits.** Wider inputs, or
   recurrences that cannot be followed with exact value transfers and fixed-address memory operations,
   use the existing lowering. Route: reuse common facts along edges without enumerating the entire
