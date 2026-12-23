@@ -10,8 +10,8 @@ use bennett_emit::{
     ApplyMode, CompiledApply, CountingAlongside, CountingDevice, Counts, GateCompiler, LowerControls, seeded_bits,
 };
 use bennett_exec::{
-    ApplyCompiler, ApplyError, ApplyReport, DeviceRun, Dropped, Executor, Options, Outcome, ReverseError, RunError,
-    SimulatedDevice, Snapshot, Stats,
+    ApplyCompiler, ApplyError, ApplyReport, Device, DeviceRun, Dropped, Executor, Options, Outcome, ReverseError,
+    RunError, SimulatedDevice, Snapshot, Stats,
 };
 use bennett_ir::{Const, FuncId, Type, ValidModule};
 
@@ -36,6 +36,9 @@ pub(crate) fn run(args: &RunArgs) -> Result<ExitCode, CliError> {
     if args.count_outcomes.is_some() && !matches!(args.device, DeviceKind::Count) {
         return Err(CliError::CountOutcomesDevice);
     }
+    if args.clear_by_measurement && matches!(args.device, DeviceKind::Simulator) && args.apply_circuit.is_none() {
+        return Err(CliError::ClearingWithoutGates);
+    }
     match (args.device, args.qasm_output.as_deref()) {
         (DeviceKind::Simulator, None) => run_simulator(&module, entry, &values, args),
         (DeviceKind::Count, None) => run_count(&module, entry, &values, args),
@@ -46,24 +49,40 @@ pub(crate) fn run(args: &RunArgs) -> Result<ExitCode, CliError> {
 }
 
 fn run_count(module: &ValidModule, entry: FuncId, values: &[u64], args: &RunArgs) -> Result<ExitCode, CliError> {
-    let mut compiler = gate_compiler(args.apply_circuit.unwrap_or(ApplyCircuit::Auto), print_report);
+    let mut compiler = gate_compiler(args, args.apply_circuit.unwrap_or(ApplyCircuit::Auto), print_report);
     match args.count_outcomes.unwrap_or(CountOutcomes::Synthetic) {
         CountOutcomes::Synthetic => {
-            let mut device = LowerControls::new(CountingDevice::new(seeded_bits(args.seed)));
+            let mut device = lowering(args, CountingDevice::new(seeded_bits(args.seed)))?;
             let run = Executor::run_on_with_apply(module, entry, values, args.budget, &mut device, &mut compiler)?;
             let source = format!("synthetic bits (seed {})", args.seed);
-            Ok(report_count(module, entry, &run, &source, device.inner().counts(), device.inner().outcomes()))
+            Ok(report_count(
+                module,
+                entry,
+                &run,
+                &source,
+                device.inner().counts(),
+                device.inner().outcomes(),
+                args.clear_by_measurement,
+            ))
         }
         CountOutcomes::Simulated => {
             let simulation = outcome_simulation(args).map_err(|limit| CliError::CountSimulationLimit { limit })?;
-            let mut device = LowerControls::new(CountingAlongside::new(simulation));
+            let mut device = lowering(args, CountingAlongside::new(simulation))?;
             let run = Executor::run_on_with_apply(module, entry, values, args.budget, &mut device, &mut compiler)?;
             // Only the simulation stops at the configuration limit: refuse rather than report partial counts.
             if let Outcome::Stopped(RunError::ConfigurationLimit { limit }) = run.outcome {
                 return Err(CliError::CountSimulationLimit { limit });
             }
             let source = format!("simulation (seed {})", args.seed);
-            Ok(report_count(module, entry, &run, &source, device.inner().counts(), device.inner().outcomes()))
+            Ok(report_count(
+                module,
+                entry,
+                &run,
+                &source,
+                device.inner().counts(),
+                device.inner().outcomes(),
+                args.clear_by_measurement,
+            ))
         }
     }
 }
@@ -76,6 +95,7 @@ fn report_count(
     source: &str,
     counts: Counts,
     outcomes: &[bool],
+    clearing: bool,
 ) -> ExitCode {
     report_result(module, entry, run.outcome, 0.0);
     report_io(&run.tape, run.steps);
@@ -85,6 +105,11 @@ fn report_count(
     println!("one-qubit gates: {}", counts.one_qubit);
     println!("two-qubit gates: {}", counts.two_qubit);
     println!("Toffoli gates: {}", counts.toffoli);
+    if clearing {
+        println!("temporary qubits cleared by measurement: {}", counts.clearings);
+        println!("conditional Z gates: at most {}, half of them on average", counts.conditional_z);
+        println!("conditional CZ gates: at most {}, half of them on average", counts.conditional_cz);
+    }
     println!("peak qubits: {}", counts.peak_qubits);
     println!("depth: {}", counts.depth);
     ExitCode::from(outcome_status(run.outcome))
@@ -119,9 +144,9 @@ fn run_qasm(
     let mut diagnostics = Vec::new();
     let run = {
         let writer = QasmDevice::new(&mut output, args.seed, outcomes).map_err(io_error)?;
-        let mut device = LowerControls::new(writer);
+        let mut device = lowering(args, writer)?;
         let mut compiler =
-            gate_compiler(args.apply_circuit.unwrap_or(ApplyCircuit::Auto), |line| diagnostics.push(line));
+            gate_compiler(args, args.apply_circuit.unwrap_or(ApplyCircuit::Auto), |line| diagnostics.push(line));
         let run = Executor::run_on_with_apply(module, entry, values, args.budget, &mut device, &mut compiler);
         if let Some(source) = device.inner().take_write_error() {
             return Err(io_error(source));
@@ -155,16 +180,27 @@ fn outcome_simulation(args: &RunArgs) -> Result<SimulatedDevice, usize> {
     if simulation.configurations() > limit { Err(limit) } else { Ok(simulation) }
 }
 
+/// The device behind the lowering of controls, both clearing scratch as `args` ask.
+fn lowering<D: Device>(args: &RunArgs, device: D) -> Result<LowerControls<D>, CliError> {
+    let device = LowerControls::new(device);
+    if args.clear_by_measurement {
+        device.clearing_by_measurement().map_err(CliError::ClearingRefused)
+    } else {
+        Ok(device)
+    }
+}
+
 /// The gate compiler, giving `report` one line for each `apply` it compiles, as it compiles it.
-fn gate_compiler(choice: ApplyCircuit, mut report: impl FnMut(String)) -> impl ApplyCompiler {
+fn gate_compiler<R: FnMut(String)>(args: &RunArgs, choice: ApplyCircuit, mut report: R) -> impl ApplyCompiler + use<R> {
     let mode = match choice {
         ApplyCircuit::Auto => ApplyMode::Automatic,
         ApplyCircuit::StepMachine => ApplyMode::StepMachine,
     };
-    GateCompiler::new(mode, move |function: &str, compiled: &CompiledApply| {
+    let compiler = GateCompiler::new(mode, move |function: &str, compiled: &CompiledApply| {
         report(format!("apply @{function} uses {} ({})", compiled.construction, compiled.reason));
         report(format!("apply @{function} memory: {}", compiled.memory));
-    })
+    });
+    if args.clear_by_measurement { compiler.clearing_by_measurement() } else { compiler }
 }
 
 fn print_report(line: String) {
@@ -188,7 +224,7 @@ fn run_simulator(module: &ValidModule, entry: FuncId, values: &[u64], args: &Run
 
     let started = Instant::now();
     let outcome = match args.apply_circuit {
-        Some(choice) => executor.run_emitted(&mut gate_compiler(choice, print_report)),
+        Some(choice) => executor.run_emitted(&mut gate_compiler(args, choice, print_report)),
         None => executor.run(),
     };
     let forward = Timed { steps: executor.stats().steps, time: started.elapsed() };

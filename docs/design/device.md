@@ -157,6 +157,13 @@ named bits are not, so a release of part of a column that is not zero can stop w
 `QubitStorage` (state unchanged) where the host cannot hold one more column. An empty range is a no-op for every command. A device can measure the individual qubits
 in a set.
 
+Every device also states whether the compiler may clear its own scratch by measuring it (`Device::clearing`, which has no default):
+`None` for no, or the two operations it takes. By saying yes a supplier promises that the machine can measure one qubit in
+the middle of a circuit, inside a gate block, and apply a later Z or CZ of the same block or not, depending on the outcome. Only the
+compiler's scratch is ever measured so, and only if the option that asks for it is on; a device that says no is then
+refused before the first command ([Clearing by measurement](emitter.md#clearing-by-measurement)). The outcomes stay in the device: they are no
+data for the controller.
+
 `Executor::run_on` runs the controller on a supplied device for modules without `apply`.
 `Executor::run_on_with_apply` takes a gate compiler and invokes it when the controller reaches an
 `apply`. `SimulatedDevice` is the sparse simulator behind the same device interface, sampling

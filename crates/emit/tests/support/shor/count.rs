@@ -50,6 +50,7 @@ fn bind(block: &GateBlock, input: &ApplyInput<'_>) -> GateBlock {
                 target: translate(gate.target),
                 controls: gate.controls.iter().copied().map(translate).collect(),
             }),
+            other => panic!("unexpected command {other:?}"),
         }),
     )
 }

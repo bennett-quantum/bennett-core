@@ -64,6 +64,9 @@ pub enum RunError {
     /// A device command failed.
     #[error("{0}")]
     Device(&'static str),
+    /// A circuit clears scratch by measuring it, and the device does not allow that.
+    #[error("this device does not allow clearing temporary qubits by measuring them")]
+    ClearingNotAllowed,
     /// Gate compilation refused an applied function.
     #[error(transparent)]
     Apply(#[from] ApplyError),
@@ -134,6 +137,9 @@ pub enum StartError {
     /// External devices need a lowering for every applied function.
     #[error("the controller was started without an apply gate compiler")]
     ApplyNotLowered,
+    /// The compiler was asked to clear scratch by measuring it, and the device does not allow that.
+    #[error("this device does not allow clearing temporary qubits by measuring them")]
+    ClearingNotAllowed,
     /// The module's memory cannot be allocated on this host.
     #[error("cannot allocate {0} bytes of memory")]
     MemoryTooLarge(u64),
@@ -289,6 +295,8 @@ pub struct Executor<'m> {
     /// A buffer for argument values, kept to avoid allocating per call.
     pub(crate) scratch: Vec<u128>,
     pub(crate) rng: ChaCha8Rng,
+    /// Outcomes of clearing compiled circuits' scratch, apart from `rng` so that they move no measurement of the program.
+    pub(crate) clearing_rng: ChaCha8Rng,
     pub(crate) region_steps: u64,
     /// One report per `apply` executed forward and evaluated directly (`apply_report`), kept only after
     /// [`Executor::keep_apply_reports`].
@@ -345,6 +353,9 @@ impl<'m> Executor<'m> {
         device: &mut dyn Device,
         compiler: &mut dyn ApplyCompiler,
     ) -> Result<DeviceRun, StartError> {
+        if compiler.clears_by_measurement() && device.clearing().is_none() {
+            return Err(StartError::ClearingNotAllowed);
+        }
         Self::run_on_device(module, entry, args, budget, device, Some(compiler))
     }
 
@@ -392,6 +403,7 @@ impl<'m> Executor<'m> {
             spare_journal: Journal::default(),
             scratch: Vec::new(),
             rng: ChaCha8Rng::seed_from_u64(options.seed),
+            clearing_rng: clearing_rng(options.seed),
             region_steps: 0,
             apply_reports: Vec::new(),
             keep_apply_reports: false,
@@ -649,6 +661,13 @@ impl<'m> Executor<'m> {
 /// A qubit total of the simulator as `Stats` reports it: `QubitCount` keeps every total within a `u32`.
 fn counted(qubits: u64) -> u32 {
     u32::try_from(qubits).expect("the simulator admits at most u32::MAX qubits at once")
+}
+
+/// The generator of clearing outcomes: another stream of the generator that `seed` gives the program's measurements.
+pub(crate) fn clearing_rng(seed: u64) -> ChaCha8Rng {
+    let mut rng = ChaCha8Rng::seed_from_u64(seed);
+    rng.set_stream(1);
+    rng
 }
 
 fn check_arguments(entry: &Function, args: &[u64]) -> Result<(), StartError> {

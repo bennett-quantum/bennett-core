@@ -42,7 +42,7 @@ pub use apply_device::{
 };
 pub use apply_report::ApplyReport;
 
-pub use device::{BlockOp, Device, GateBlock, GateBlockKey, GateOp, Wire};
+pub use device::{BlockOp, ClearByMeasurement, Device, GateBlock, GateBlockKey, GateOp, Wire};
 pub use executor::{DeviceRun, Executor, Frame, Options, Outcome, ReverseError, RunError, StartError, Stats};
 pub use forward::STACK_ALIGNMENT;
 pub use journal::Undo;

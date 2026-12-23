@@ -30,7 +30,7 @@ fn gates(compiled: &CompiledApply, x: usize, y: usize) -> (Vec<bennett_exec::Gat
         .iter()
         .map(|op| match op {
             BlockOp::Gate(gate) => gate.clone(),
-            BlockOp::Allocate(_) | BlockOp::ReleaseZero(_) => panic!("unexpected lifetime"),
+            other => panic!("unexpected command {other:?}"),
         })
         .collect::<Vec<_>>();
     let layout = Layout { x, y, scratch: (scratch.end - scratch.start) as usize };

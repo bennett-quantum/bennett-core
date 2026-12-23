@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use bennett_exec::StartError;
+use bennett_exec::{RunError, StartError};
 use bennett_ir::LoadError;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use thiserror::Error;
@@ -55,6 +55,10 @@ struct RunArgs {
     /// Compile applied functions to gates. Count and QASM default to auto, and the simulator defaults to evaluation.
     #[arg(long, value_enum)]
     apply_circuit: Option<ApplyCircuit>,
+    /// Clear the compiler's temporary qubits by measuring them, which saves Toffoli gates. Refused on a device
+    /// that does not allow it. Without this option the only measurements are the program's own.
+    #[arg(long)]
+    clear_by_measurement: bool,
     /// The function to run.
     #[arg(long, default_value = "main")]
     entry: String,
@@ -139,6 +143,10 @@ enum CliError {
     QasmOutputRequired,
     #[error("--qasm-output requires --device qasm")]
     QasmDeviceRequired,
+    #[error("--clear-by-measurement requires compiled gates: --device count, --device qasm or --apply-circuit")]
+    ClearingWithoutGates,
+    #[error("{0}")]
+    ClearingRefused(RunError),
     #[error("--qasm-outcomes requires --device qasm")]
     QasmOutcomesDevice,
     #[error("--count-outcomes requires --device count")]

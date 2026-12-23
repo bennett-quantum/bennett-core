@@ -188,7 +188,8 @@ impl Executor<'_> {
         };
         let compiler = context.compiler.as_deref_mut().expect("gate compiler selected");
         let compiled = compiler.compile_block(input.clone());
-        let circuit = compiled.and_then(|gates| Ok((AppliedCircuit::check_block(&input, &gates)?, gates)));
+        let clearing = compiler.clears_by_measurement();
+        let circuit = compiled.and_then(|gates| Ok((AppliedCircuit::check_block(&input, &gates, clearing)?, gates)));
         let fault = input.fault.clone();
         if placed {
             self.memory.write(block.start, &saved);
@@ -196,7 +197,7 @@ impl Executor<'_> {
         let (circuit, gates) = circuit?;
         if let Some(device) = context.external.as_deref_mut() {
             AppliedCircuit::send(&gates, device)?;
-        } else if let Some(weight) = circuit.simulate(&mut self.quantum, fault)? {
+        } else if let Some(weight) = circuit.simulate(&mut self.quantum, fault, &mut self.clearing_rng)? {
             self.record_region_fault_weight(weight);
         }
         Ok(())

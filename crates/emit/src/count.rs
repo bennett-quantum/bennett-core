@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::iter::{Empty, Repeat, empty, from_fn, repeat};
 use std::ops::Range;
 
-use bennett_exec::{BlockOp, Device, GateBlock, GateBlockKey, GateOp, RunError, Wire};
+use bennett_exec::{BlockOp, ClearByMeasurement, Device, GateBlock, GateBlockKey, GateOp, RunError, Wire};
 use bennett_ir::{FixedGate, Gate};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -25,6 +25,12 @@ pub struct Counts {
     pub two_qubit: u128,
     /// X gates with two controls.
     pub toffoli: u128,
+    /// Scratch qubits cleared by measurement: each an H, a measurement and a reset, counted in no other field.
+    pub clearings: u128,
+    /// Z gates that depend on a clearing's outcome, at most: half of them act on average.
+    pub conditional_z: u128,
+    /// CZ gates that depend on a clearing's outcome, at most: half of them act on average.
+    pub conditional_cz: u128,
     /// The maximum number of simultaneously allocated qubits, in 64 bits on every host: a register can
     /// have 2^32 - 1 qubits, and several can be live.
     pub peak_qubits: u64,
@@ -48,6 +54,23 @@ impl Counts {
         Ok(())
     }
 
+    fn clear(&mut self) -> Result<(), RunError> {
+        self.clearings = self.clearings.checked_add(1).ok_or(RunError::Device("gate count overflow"))?;
+        Ok(())
+    }
+
+    /// A correction without controls is a global sign, which needs no gate.
+    fn correct_phase(&mut self, controls: &[Wire]) -> Result<(), RunError> {
+        let count = match controls.len() {
+            0 => return Ok(()),
+            1 => &mut self.conditional_z,
+            2 => &mut self.conditional_cz,
+            _ => return Err(RunError::Device("phase correction has more than two controls")),
+        };
+        *count = count.checked_add(1).ok_or(RunError::Device("gate count overflow"))?;
+        Ok(())
+    }
+
     fn add_block(&mut self, block: Self, times: u64) -> Result<(), RunError> {
         let add = |total: u128, per_call: u128| {
             per_call
@@ -59,6 +82,9 @@ impl Counts {
             one_qubit: add(self.one_qubit, block.one_qubit)?,
             two_qubit: add(self.two_qubit, block.two_qubit)?,
             toffoli: add(self.toffoli, block.toffoli)?,
+            clearings: add(self.clearings, block.clearings)?,
+            conditional_z: add(self.conditional_z, block.conditional_z)?,
+            conditional_cz: add(self.conditional_cz, block.conditional_cz)?,
             zero_released_qubits: add(self.zero_released_qubits, block.zero_released_qubits)?,
             peak_qubits: self.peak_qubits.max(block.peak_qubits),
             ..*self
@@ -147,6 +173,16 @@ impl BlockSummary {
         let mut scheduled = BTreeSet::new();
         let mut scratch_wires = RangeSet::new();
         for op in block.ops() {
+            // A wire a gate or a clearing acts on is an input, or scratch that has a schedule row from now on.
+            let mut touch = |wire: Wire, schedule: &mut Schedule| {
+                if !scratch.contains(&wire) {
+                    inputs.insert(wire);
+                } else if fresh.contains(&wire) {
+                    fresh.remove(wire..wire + 1);
+                    scheduled.insert(wire);
+                    schedule.allocate(wire);
+                }
+            };
             match op {
                 BlockOp::Allocate(wires) if wires.is_empty() => {}
                 BlockOp::Allocate(wires) => {
@@ -160,17 +196,21 @@ impl BlockSummary {
                     counts.peak_qubits = counts.peak_qubits.max(scratch_count);
                 }
                 BlockOp::Gate(gate) => {
-                    for wire in std::iter::once(gate.target).chain(gate.controls.iter().copied()) {
-                        if !scratch.contains(&wire) {
-                            inputs.insert(wire);
-                        } else if fresh.contains(&wire) {
-                            fresh.remove(wire..wire + 1);
-                            scheduled.insert(wire);
-                            schedule.allocate(wire);
-                        }
-                    }
+                    std::iter::once(&gate.target).chain(&gate.controls).for_each(|&wire| touch(wire, &mut schedule));
                     counts.gate(gate.borrowed())?;
                     schedule.gate(gate);
+                }
+                BlockOp::Clear(wire) => {
+                    touch(*wire, &mut schedule);
+                    counts.clear()?;
+                    schedule.clear(*wire);
+                }
+                BlockOp::CorrectPhase { cleared, controls } => {
+                    std::iter::once(cleared).chain(controls).for_each(|&wire| touch(wire, &mut schedule));
+                    counts.correct_phase(controls)?;
+                    if !controls.is_empty() {
+                        schedule.correct_phase(*cleared, controls);
+                    }
                 }
                 BlockOp::ReleaseZero(wires) if wires.is_empty() => {}
                 BlockOp::ReleaseZero(wires) => {
@@ -289,14 +329,21 @@ struct CountedGate {
 }
 
 impl<I> CountingDevice<I> {
+    /// The layer after the latest layer of `wires`, which must be live.
+    fn next_layer(&self, wires: impl IntoIterator<Item = Wire>) -> Result<u128, RunError> {
+        let mut latest = 0;
+        for wire in wires {
+            if !self.live.contains(wire) {
+                return Err(RunError::Device("gate on an unallocated wire"));
+            }
+            latest = latest.max(self.live.layer(wire));
+        }
+        latest.checked_add(1).ok_or(RunError::Device("gate depth overflow"))
+    }
+
     /// Count `gate` without recording it, or the reason the counter refuses it; nothing changes either way.
     fn count_gate(&self, gate: GateOp<&[Wire]>) -> Result<CountedGate, RunError> {
-        let wires = || std::iter::once(&gate.target).chain(gate.controls);
-        if !wires().all(|&wire| self.live.contains(wire)) {
-            return Err(RunError::Device("gate on an unallocated wire"));
-        }
-        let latest = wires().map(|&wire| self.live.layer(wire)).max().expect("gate has a target");
-        let layer = latest.checked_add(1).ok_or(RunError::Device("gate depth overflow"))?;
+        let layer = self.next_layer(std::iter::once(gate.target).chain(gate.controls.iter().copied()))?;
         let mut counts = self.counts;
         counts.gate(gate)?;
         counts.depth = counts.depth.max(layer);
@@ -309,6 +356,27 @@ impl<I> CountingDevice<I> {
         for wire in std::iter::once(&gate.target).chain(gate.controls) {
             self.live.layers.insert(*wire, counted.layer);
         }
+    }
+}
+
+/// Clearing outcomes are not consumed from the measurement source: a count does not depend on them.
+impl<I> ClearByMeasurement for CountingDevice<I> {
+    fn clear(&mut self, wire: Wire) -> Result<(), RunError> {
+        let layer = self.next_layer([wire])?;
+        self.counts.clear()?;
+        self.counts.depth = self.counts.depth.max(layer);
+        self.live.layers.insert(wire, layer);
+        Ok(())
+    }
+
+    fn correct_phase(&mut self, cleared: Wire, controls: &[Wire]) -> Result<(), RunError> {
+        let layer = self.next_layer(controls.iter().copied().chain([cleared]))?;
+        self.counts.correct_phase(controls)?;
+        if !controls.is_empty() {
+            self.counts.depth = self.counts.depth.max(layer);
+        }
+        self.live.layers.extend(controls.iter().map(|&wire| (wire, layer)));
+        Ok(())
     }
 }
 
@@ -349,6 +417,11 @@ impl<I: Iterator<Item = bool>> Device for CountingDevice<I> {
             .ok_or(RunError::Device("device count overflow"))?;
         self.end_wires(wires);
         Ok(())
+    }
+
+    /// A count needs no quantum computer to allow anything.
+    fn clearing(&mut self) -> Option<&mut dyn ClearByMeasurement> {
+        Some(self)
     }
 
     fn repeat(&mut self, block: &GateBlock, times: u64) -> Result<(), RunError> {
@@ -448,8 +521,25 @@ impl<D: Device> Device for CountingAlongside<D> {
         self.counter.release_zero(wires)
     }
 
+    /// Allowed if the simulation allows it.
+    fn clearing(&mut self) -> Option<&mut dyn ClearByMeasurement> {
+        if self.device.clearing().is_some() { Some(self) } else { None }
+    }
+
     // A block is not repeated as one command: the simulation carries it out command by command anyway,
     // and each is counted once it has been carried out (the trait's default).
+}
+
+impl<D: Device> ClearByMeasurement for CountingAlongside<D> {
+    fn clear(&mut self, wire: Wire) -> Result<(), RunError> {
+        self.device.clearing().ok_or(RunError::ClearingNotAllowed)?.clear(wire)?;
+        self.counter.clear(wire)
+    }
+
+    fn correct_phase(&mut self, cleared: Wire, controls: &[Wire]) -> Result<(), RunError> {
+        self.device.clearing().ok_or(RunError::ClearingNotAllowed)?.correct_phase(cleared, controls)?;
+        self.counter.correct_phase(cleared, controls)
+    }
 }
 
 #[cfg(test)]

@@ -5,6 +5,7 @@ use std::fmt;
 use std::ops::Range;
 
 use bennett_ir::{BlockId, Fault, FixedGate, FuncId, Gate, ValidModule, Width};
+use rand::Rng;
 
 use crate::device::{BlockOp, Device, GateBlock, Wire};
 use crate::executor::RunError;
@@ -178,6 +179,12 @@ impl std::error::Error for ApplyError {}
 
 /// Produces a complete X, CNOT and Toffoli circuit with a single private scratch lifetime.
 pub trait ApplyCompiler {
+    /// Whether the circuits may clear their scratch by measuring it. A run on a device that does not allow that is
+    /// refused before it starts, and a circuit that does so although this says no is refused.
+    fn clears_by_measurement(&self) -> bool {
+        false
+    }
+
     /// Compile one applied function. The circuit is checked before it can reach the device.
     fn compile(&mut self, input: ApplyInput<'_>) -> Result<GateBlock, RunError>;
 
@@ -199,40 +206,51 @@ where
     }
 }
 
-/// A native flip in the circuit's dense local wire numbering.
-struct Flip {
-    target: usize,
-    controls: [usize; 2],
+/// A command in the circuit's dense local wire numbering. A missing control is the wire that is always 1.
+enum Command {
+    Flip { target: usize, controls: [usize; 2] },
+    Clear { wire: usize },
+    CorrectPhase { cleared: usize, controls: [usize; 2] },
 }
 
 pub(crate) struct AppliedCircuit {
     interface: Vec<Wire>,
-    flips: Vec<Flip>,
+    commands: Vec<Command>,
     scratch: usize,
 }
 
 impl AppliedCircuit {
-    pub(crate) fn check(input: &ApplyInput<'_>, block: &GateBlock) -> Result<Self, RunError> {
+    /// `clearing` says whether the compiler was asked to clear scratch by measuring it.
+    pub(crate) fn check(input: &ApplyInput<'_>, block: &GateBlock, clearing: bool) -> Result<Self, RunError> {
         let mut interface: Vec<_> = input.out.clone().chain(input.fault.clone()).collect();
         for arg in input.args {
             if let Argument::Register(wires) = arg {
                 interface.extend(wires.clone());
             }
         }
-        Self::check_wires(interface, input.scratch_start, block)
+        Self::check_wires(interface, input.scratch_start, block, clearing)
     }
 
     /// [`AppliedCircuit::check`] for an `apply` to a block: its interface is the fields' qubits, the fault
     /// qubits and the controls.
-    pub(crate) fn check_block(input: &BlockApplyInput<'_>, block: &GateBlock) -> Result<Self, RunError> {
+    pub(crate) fn check_block(
+        input: &BlockApplyInput<'_>,
+        block: &GateBlock,
+        clearing: bool,
+    ) -> Result<Self, RunError> {
         let mut interface: Vec<_> = input.fault.clone().chain(input.controls.iter().copied()).collect();
         for field in input.ins.iter().chain(input.outs) {
             interface.extend(field.wires.clone());
         }
-        Self::check_wires(interface, input.scratch_start, block)
+        Self::check_wires(interface, input.scratch_start, block, clearing)
     }
 
-    fn check_wires(mut interface: Vec<Wire>, scratch_start: Wire, block: &GateBlock) -> Result<Self, RunError> {
+    fn check_wires(
+        mut interface: Vec<Wire>,
+        scratch_start: Wire,
+        block: &GateBlock,
+        clearing: bool,
+    ) -> Result<Self, RunError> {
         let [BlockOp::Allocate(scratch), gates @ .., BlockOp::ReleaseZero(released)] = block.ops() else {
             return Err(RunError::Device("apply circuit needs one scratch lifetime"));
         };
@@ -256,25 +274,56 @@ impl AppliedCircuit {
                 index.get(&wire).copied().ok_or(RunError::Device("apply circuit names a wire outside its interface"))
             }
         };
-        let mut flips = Vec::with_capacity(gates.len());
-        for op in gates {
-            let BlockOp::Gate(gate) = op else {
-                return Err(RunError::Device("apply circuit needs one scratch lifetime"));
-            };
-            if gate.kind != Gate::Fixed(FixedGate::X) || gate.controls.len() > 2 {
-                return Err(RunError::Device("apply circuit requires X, CNOT and Toffoli gates"));
-            }
-            let target = lookup(gate.target)?;
-            let mut controls = [one; 2];
-            for (i, &wire) in gate.controls.iter().enumerate() {
-                controls[i] = lookup(wire)?;
-                if controls[i] == target || controls[..i].contains(&controls[i]) {
+        let operands = |wires: &[Wire], target: Option<usize>| {
+            let mut found = [one; 2];
+            for (i, &wire) in wires.iter().enumerate() {
+                found[i] = lookup(wire)?;
+                if Some(found[i]) == target || found[..i].contains(&found[i]) {
                     return Err(RunError::Device("apply circuit repeats a wire in one gate"));
                 }
             }
-            flips.push(Flip { target, controls });
+            Ok(found)
+        };
+        // The scratch wires cleared by measurement and not used since: only these can still be corrected.
+        let mut cleared = vec![false; one + 1];
+        let mut commands = Vec::with_capacity(gates.len());
+        for op in gates {
+            if op.is_clearing() && !clearing {
+                return Err(RunError::Device("apply circuit measures scratch, which its compiler was not asked to do"));
+            }
+            commands.push(match op {
+                BlockOp::Gate(gate) => {
+                    if gate.kind != Gate::Fixed(FixedGate::X) || gate.controls.len() > 2 {
+                        return Err(RunError::Device("apply circuit requires X, CNOT and Toffoli gates"));
+                    }
+                    let target = lookup(gate.target)?;
+                    let controls = operands(&gate.controls, Some(target))?;
+                    for wire in [target, controls[0], controls[1]] {
+                        cleared[wire] = false;
+                    }
+                    Command::Flip { target, controls }
+                }
+                BlockOp::Clear(wire) => {
+                    if !scratch.contains(wire) {
+                        return Err(RunError::Device("apply circuit measures a wire that is not its scratch"));
+                    }
+                    let wire = lookup(*wire)?;
+                    cleared[wire] = true;
+                    Command::Clear { wire }
+                }
+                BlockOp::CorrectPhase { cleared: wire, controls } => {
+                    let wire = lookup(*wire)?;
+                    if !cleared[wire] || controls.len() > 2 {
+                        return Err(RunError::Device("apply circuit has an invalid phase correction"));
+                    }
+                    Command::CorrectPhase { cleared: wire, controls: operands(controls, Some(wire))? }
+                }
+                BlockOp::Allocate(_) | BlockOp::ReleaseZero(_) => {
+                    return Err(RunError::Device("apply circuit needs one scratch lifetime"));
+                }
+            });
         }
-        Ok(Self { interface, flips, scratch: scratch_count })
+        Ok(Self { interface, commands, scratch: scratch_count })
     }
 
     pub(crate) fn send(block: &GateBlock, device: &mut dyn Device) -> Result<(), RunError> {
@@ -285,8 +334,14 @@ impl AppliedCircuit {
     }
 
     /// Returns the total input weight whose fault code was XORed into the destination: the weight of the
-    /// configurations on which one of the `fault` wires (the five qubits of the code) changed.
-    pub(crate) fn simulate(&self, state: &mut QuantumState, fault: Range<Wire>) -> Result<Option<f64>, RunError> {
+    /// configurations on which one of the `fault` wires (the five qubits of the code) changed. `clearing` gives the
+    /// outcomes of the measurements that clear scratch.
+    pub(crate) fn simulate(
+        &self,
+        state: &mut QuantumState,
+        fault: Range<Wire>,
+        clearing: &mut impl Rng,
+    ) -> Result<Option<f64>, RunError> {
         let fault = fault
             .map(|wire| {
                 self.interface
@@ -303,6 +358,11 @@ impl AppliedCircuit {
         let width = u64::BITS as usize;
         let one = bindings.len() + self.scratch;
         let mut wires = vec![0u64; one + 1];
+        // A wire is measured once for the whole superposition: every batch of configurations sees the same outcomes.
+        let clearings = self.commands.iter().filter(|command| matches!(command, Command::Clear { .. })).count();
+        let outcomes: Vec<bool> = (0..clearings).map(|_| clearing.random()).collect();
+        // All lanes of the last outcome of each cleared wire.
+        let mut outcome = vec![0u64; if clearings == 0 { 0 } else { one }];
         let mut source = state.amplitudes().iter();
         let mut result = BTreeMap::new();
         let mut fault_weight = None;
@@ -319,12 +379,28 @@ impl AppliedCircuit {
                 }
             }
             let before: Vec<u64> = fault.iter().map(|&index| wires[index]).collect();
-            // A native flip permutes definite inputs, so each bit in the word follows one input.
-            for flip in &self.flips {
-                wires[flip.target] ^= wires[flip.controls[0]] & wires[flip.controls[1]];
+            let mut outcomes = outcomes.iter();
+            let mut negative = 0;
+            // A native flip permutes definite inputs, so each bit in the word follows one input. Measuring a wire
+            // after H with outcome 1 negates the inputs on which it holds 1.
+            for command in &self.commands {
+                match *command {
+                    Command::Flip { target, controls: [a, b] } => wires[target] ^= wires[a] & wires[b],
+                    Command::Clear { wire } => {
+                        outcome[wire] = if *outcomes.next().expect("one per clearing") { u64::MAX } else { 0 };
+                        negative ^= outcome[wire] & wires[wire];
+                        wires[wire] = 0;
+                    }
+                    Command::CorrectPhase { cleared, controls: [a, b] } => {
+                        negative ^= outcome[cleared] & wires[a] & wires[b];
+                    }
+                }
             }
             if wires[bindings.len()..one].iter().any(|&word| word != 0) {
                 return Err(RunError::Device("apply circuit left nonzero scratch"));
+            }
+            if negative & wires[one] != 0 {
+                return Err(RunError::Device("apply circuit left a sign after clearing scratch by measurement"));
             }
             let changed = fault.iter().zip(&before).fold(0, |lanes, (&index, &old)| lanes | (wires[index] ^ old));
             for (lane, (config, amplitude)) in batch.iter_mut().enumerate() {

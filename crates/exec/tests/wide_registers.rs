@@ -340,6 +340,9 @@ impl bennett_exec::Device for RangeDevice {
     fn release_zero(&mut self, _: std::ops::Range<bennett_exec::Wire>) -> Result<(), bennett_exec::RunError> {
         Ok(())
     }
+    fn clearing(&mut self) -> Option<&mut dyn bennett_exec::ClearByMeasurement> {
+        None
+    }
 }
 
 const WIDEST: &str = "memory 64

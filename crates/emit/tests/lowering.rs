@@ -5,7 +5,9 @@ use std::fmt::Write;
 use std::ops::Range;
 
 use bennett_emit::{CountingDevice, LowerControls};
-use bennett_exec::{Device, Executor, GateBlock, GateOp, Options, Outcome, QuantumSnapshot, RunError, Wire};
+use bennett_exec::{
+    ClearByMeasurement, Device, Executor, GateBlock, GateOp, Options, Outcome, QuantumSnapshot, RunError, Wire,
+};
 use bennett_ir::{FixedGate, Gate, Inst, Qubit, Rotation, Slot, ValidModule};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -79,6 +81,10 @@ impl Device for Program {
         assert_eq!(wires, allocated);
         writeln!(self.instructions, "qfree %r{name}").expect("string");
         Ok(())
+    }
+
+    fn clearing(&mut self) -> Option<&mut dyn ClearByMeasurement> {
+        None
     }
 }
 

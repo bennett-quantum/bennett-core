@@ -53,6 +53,8 @@ use self::symbolic::{Point, Status, Step};
 use self::truth::Tables;
 use self::wires::Layout;
 
+use crate::clearing::clear_by_measurement;
+
 pub use bennett_exec::{ApplyError, ApplyInput, ApplyMemory, Argument, BlockApplyInput, BlockField};
 pub use memory::MemoryCounts;
 
@@ -144,7 +146,7 @@ impl CompiledApply {
         self.block.ops().iter().fold([0, 0], |[toffolis, scratch], op| match op {
             BlockOp::Gate(gate) => [toffolis + usize::from(gate.controls.len() == 2), scratch],
             BlockOp::Allocate(wires) => [toffolis, scratch + (wires.end - wires.start) as usize],
-            BlockOp::ReleaseZero(_) => [toffolis, scratch],
+            BlockOp::Clear(_) | BlockOp::CorrectPhase { .. } | BlockOp::ReleaseZero(_) => [toffolis, scratch],
         })
     }
 
@@ -161,6 +163,12 @@ impl CompiledApply {
             | Construction::StepMachine { .. }
             | Construction::SavedDecisions { .. } => new <= old,
         }
+    }
+
+    /// The same circuit with its scratch cleared by measurement wherever that saves a Toffoli
+    /// (`docs/design/emitter.md`, "Clearing by measurement"). Only a device that allows it can run the result.
+    pub fn clear_by_measurement(self) -> Result<Self, RunError> {
+        Ok(Self { block: clear_by_measurement(self.block)?, ..self })
     }
 
     /// Issue the entire circuit using the device commands directly.

@@ -1,10 +1,11 @@
 //! Stream the commands of one device run as OpenQASM 3.
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::io::{self, Write};
 use std::ops::Range;
 
-use bennett_exec::{Device, GateOp, Outcome, RunError, SimulatedDevice, Wire};
+use bennett_exec::{ClearByMeasurement, Device, GateOp, Outcome, RunError, SimulatedDevice, Wire};
 use bennett_ir::{FixedGate, Gate, Rotation};
 use rangemap::RangeMap;
 
@@ -35,6 +36,9 @@ pub(crate) struct QasmDevice<W> {
     outcomes: Outcomes,
     wires: LiveWires,
     next_register: u64,
+    /// The classical bit of the last clearing of each wire cleared so far, and how many bits there are.
+    cleared: HashMap<Wire, u64>,
+    clearings: u64,
 }
 
 impl<W: Write> QasmDevice<W> {
@@ -54,7 +58,15 @@ impl<W: Write> QasmDevice<W> {
             }
         }
         writeln!(output, "// A release_zero request assumes a replay with the recorded outcomes.")?;
-        Ok(Self { output, write_error: Cell::new(None), outcomes, wires: LiveWires::new(), next_register: 0 })
+        Ok(Self {
+            output,
+            write_error: Cell::new(None),
+            outcomes,
+            wires: LiveWires::new(),
+            next_register: 0,
+            cleared: HashMap::new(),
+            clearings: 0,
+        })
     }
 
     /// The simulation, when it carries out the commands.
@@ -173,6 +185,53 @@ impl<W: Write> Device for QasmDevice<W> {
             simulation.release_zero(wires.clone())?;
         }
         self.release(wires, "release_zero requested for", "")
+    }
+
+    /// OpenQASM 3 has measurements in the middle of a circuit and gates that depend on them.
+    fn clearing(&mut self) -> Option<&mut dyn ClearByMeasurement> {
+        Some(self)
+    }
+}
+
+/// The file says what to do for either outcome, so it does not say which one the simulation drew.
+impl<W: Write> ClearByMeasurement for QasmDevice<W> {
+    fn clear(&mut self, wire: Wire) -> Result<(), RunError> {
+        if let Some(simulation) = self.simulation() {
+            simulation.clear(wire)?;
+        }
+        let bit = self.clearings;
+        self.command(|output, live| {
+            let mut line = |before: &str, after: &str| {
+                write!(output, "{before}")?;
+                write_operands(output, live, [wire])?;
+                writeln!(output, "{after}")
+            };
+            line("h ", ";")?;
+            line(&format!("bit c{bit} = measure "), "; // clears a temporary qubit")?;
+            line("reset ", ";")
+        })?;
+        self.cleared.insert(wire, bit);
+        self.clearings += 1;
+        Ok(())
+    }
+
+    fn correct_phase(&mut self, cleared: Wire, controls: &[Wire]) -> Result<(), RunError> {
+        if let Some(simulation) = self.simulation() {
+            simulation.correct_phase(cleared, controls)?;
+        }
+        let bit = *self.cleared.get(&cleared).ok_or(RunError::Device("correction without a clearing"))?;
+        let gate = match controls.len() {
+            // A global sign.
+            0 => return Ok(()),
+            1 => "z",
+            2 => "cz",
+            _ => return Err(RunError::Device("phase correction has more than two controls")),
+        };
+        self.command(|output, live| {
+            write!(output, "if (c{bit}) {gate} ")?;
+            write_operands(output, live, controls.iter().copied())?;
+            writeln!(output, ";")
+        })
     }
 }
 

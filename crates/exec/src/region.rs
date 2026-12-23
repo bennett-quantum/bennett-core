@@ -165,10 +165,12 @@ impl<'m> Executor<'m> {
         };
         let compiler = context.compiler.as_deref_mut().expect("gate compiler selected");
         let block = compiler.compile(input.clone())?;
-        let circuit = AppliedCircuit::check(&input, &block)?;
+        let circuit = AppliedCircuit::check(&input, &block, compiler.clears_by_measurement())?;
         if let Some(device) = context.external.as_deref_mut() {
             AppliedCircuit::send(&block, device)?;
-        } else if let Some(weight) = circuit.simulate(&mut self.quantum, wires(fault.0, Fault::CODE_WIDTH.bits()))? {
+        } else if let Some(weight) =
+            circuit.simulate(&mut self.quantum, wires(fault.0, Fault::CODE_WIDTH.bits()), &mut self.clearing_rng)?
+        {
             self.record_region_fault_weight(weight);
         }
         Ok(())

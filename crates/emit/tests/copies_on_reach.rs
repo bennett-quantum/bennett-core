@@ -15,7 +15,7 @@ fn cost(compiled: &CompiledApply) -> [usize; 2] {
     compiled.block.ops().iter().fold([0; 2], |[toffolis, scratch], op| match op {
         BlockOp::Gate(gate) => [toffolis + usize::from(gate.controls.len() == 2), scratch],
         BlockOp::Allocate(wires) => [toffolis, scratch + (wires.end - wires.start) as usize],
-        BlockOp::ReleaseZero(_) => [toffolis, scratch],
+        BlockOp::Clear(_) | BlockOp::CorrectPhase { .. } | BlockOp::ReleaseZero(_) => [toffolis, scratch],
     })
 }
 

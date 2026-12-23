@@ -2,6 +2,7 @@
 
 - [What a device carries out](#what-a-device-carries-out)
 - [OpenQASM output](#openqasm-output)
+- [Clearing by measurement](#clearing-by-measurement)
 - [Gate emitter](#gate-emitter)
 
 ## What a device carries out
@@ -137,6 +138,75 @@ syntax test uses `python3` on `PATH` and version 1.0.1 of the reference parser. 
 the interpreter, pinned parser or parser runtime is unavailable. Install `openqasm3[parser]==1.0.1`
 in a virtual environment and put its `bin` directory on `PATH` to run the parser check.
 [Python OpenQASM reference parser](https://pypi.org/project/openqasm3/1.0.1/)
+
+## Clearing by measurement
+
+An option, off by default ([the decision](../records/2026-12-23-decisions.md#clearing-temporary-qubits-by-measuring-them)): `bennett run --clear-by-measurement`,
+`GateCompiler::clearing_by_measurement` and `LowerControls::clearing_by_measurement`. A compiled circuit computes into
+scratch, copies the result out and runs the computation backwards. With the option the Toffolis that return scratch to
+zero are replaced by measurements of that scratch and gates that depend on the outcomes. The method is C. Jones's for one
+Toffoli (Phys. Rev. A 87, 022328, 2013) and C. Gidney's for adders ("Halving the cost of quantum addition", Quantum 2, 74,
+2018). Here a pass over the finished gate list applies it to every circuit (`crates/emit/src/clearing.rs`). Without the
+option no circuit, count, file or seeded result changes.
+
+**What is replaced.** A *run* on a scratch wire `w` is a stretch of the gate list in which gates write `w`, no gate reads it
+(has it as a control), and after which `w` is 0 on every input. The gates of the run on other wires are free to do
+anything. The first write becomes `clear w`: H on `w`, a measurement with outcome `m`, a reset to 0. Each write, in its
+own place, becomes a correction that acts if `m` is 1: for `w ^= a b` the gate CZ on `a` and `b`, for `w ^= a` the gate Z on `a`,
+and for `w ^= 1` a factor -1 of the whole state. Such factors are collected into at most one at the end of the run. They
+need no gate, and the simulator applies them so that states can be compared exactly.
+
+**Why the state is the same.** Write `CCX(a, b, w)` as `H(w) CCZ(a, b, w) H(w)`, likewise CNOT and X. Nothing else in the
+run acts on `w`, so the inner H's cancel and the run is `H(w)`, then its other gates in order with CCZ, CZ and Z in place of
+the writes, then `H(w)`. After the run the state is `|s>|0>`: `w` is 0 on every input, so it is a factor, whatever `s` is
+and however the circuit's wires are entangled with the rest of the program. Before the last `H(w)` it is therefore
+`|s>(|0> + |1>)/√2`. Measuring `w` there gives 0 or 1 with probability one half each and leaves `|s>` in both cases. All
+gates of the run between the two H's are diagonal in `w`, so the measurement can be made before them: the outcomes and the
+states are the same. Once `w` is known to be `m`, `CCZ(a, b, w)` is CZ on `a` and `b` if `m` is 1 and nothing otherwise, and so on
+for CZ and Z. Hence the state after the run is `|s>|0>`, exactly today's, for both outcomes, and the outcome is a fair
+coin that depends on nothing. Replacing one run changes no value of any wire after it, and a correction reads the wires
+the replaced gate read. So the runs of other wires remain runs, and all are replaced one after another.
+
+**How a run is found.** The pass assumes nothing about how the list was built. It numbers the functions of the initial
+state that wires hold. Scratch starts at 0. A write gives its target the number of the triple (old number, the two controls'
+numbers), except that the product written last, written again, gives back the number before it. Equal numbers are therefore equal functions, and a wire with
+the number of 0 holds 0 on every input. A run ends where a write gives a scratch wire that number and starts at the first write
+after the wire was last read or last 0. The test is one-sided: a wire that is 0 for a reason the numbers do not show
+keeps its gates. The interface (arguments, results, fault register, controls) is never cleared. A run without a Toffoli keeps its
+gates too, since a measurement would save none.
+
+It follows that a wire written many times and never read in between is cleared by one measurement, and that a wire updated in
+place is cleared of its first writes and undone by gates before that. In a circuit that computes each scratch wire
+once, the whole inverse costs no Toffoli.
+
+**What a device must do.** `Device::clearing` has no default, so a back end that does not answer does not compile. `None` is no.
+Yes is an implementation of `ClearByMeasurement`, with `clear` and `correct_phase`: the supplier promises that the
+machine can measure one qubit in the middle of a circuit, inside a gate block, and apply a later Z or CZ of the same block or not,
+depending on the outcome. If the option is on and the device says no, the run is refused by name before any command. The
+compiler does not go back to the circuit without measurements. In a gate block the two are the commands
+`BlockOp::Clear` and `BlockOp::CorrectPhase`; a correction names the wire whose last clearing it belongs to, and no gate uses that
+wire in between.
+
+- The **simulator** draws the outcomes from another stream of the seeded generator than the program's measurements. A clearing
+  is not reported as a measurement, and the program's own measurements give the same results for the same seed with and
+  without the option. In the gate mode a circuit still acts on definite inputs, now with a sign for each, and the run
+  stops by name if a sign is left at the end. A clearing changes no state after the `apply`, so a reversible run undoes the
+  `apply` as before.
+- The **counter** reports the clearings (each an H, a measurement and a reset, counted nowhere else) and the conditional Z
+  and CZ gates apart from the unconditional gates. The number of conditional gates is the most that can act. Each acts with
+  probability one half, so half of them act on average. The H takes a layer like any gate, and the measurement and reset add none, like
+  the program's measurements. A correction is in the layer after the latest of the H and its own operands and is
+  counted as if it acted, so the depth is the worst case. Corrections of one clearing on different wires can share a layer.
+- **OpenQASM** gets `h`, `bit cN = measure`, `reset`, and `if (cN) z` or `if (cN) cz` for each correction, so the file is right for
+  either outcome and does not record one.
+- The **lowering wrapper** clears the ladder of a gate with many controls the same way, which halves its Toffolis, and answers as
+  the device behind it does.
+
+**Tests.** `crates/emit/tests/clearing.rs` compares whole states, with phases and with a qubit of the rest of the program entangled
+with the inputs, for 200 random circuits and outcomes that are all 0, all 1, a single 1 and random; the state vector there carries out each
+H and projection as written and checks that each outcome has probability one half. Dropping any correction that matters
+is seen. The bit runner that checks the emitter's circuits (`crates/emit/tests/support/bits.rs`) runs each of them a second
+time with its scratch cleared by measurement and one sign for each input, with outcomes all 1 and random.
 
 ## Gate emitter
 

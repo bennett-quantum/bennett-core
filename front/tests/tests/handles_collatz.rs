@@ -194,6 +194,7 @@ fn check_budget(module: &ValidModule, budget: u64) -> (CompiledApply, GateBlock)
                 target: interface.isolated(gate.target),
                 controls: gate.controls.iter().map(|&w| interface.isolated(w)).collect(),
             }),
+            other => panic!("unexpected command {other:?}"),
         }),
     );
     let [BlockOp::Allocate(scratch), gates @ .., BlockOp::ReleaseZero(released)] = isolated.ops() else {
@@ -204,7 +205,7 @@ fn check_budget(module: &ValidModule, budget: u64) -> (CompiledApply, GateBlock)
         .iter()
         .map(|op| match op {
             BlockOp::Gate(gate) => gate.clone(),
-            BlockOp::Allocate(_) | BlockOp::ReleaseZero(_) => panic!("B={budget}: a second scratch lifetime"),
+            other => panic!("B={budget}: unexpected command {other:?}"),
         })
         .collect();
     let layout = bits::Layout {

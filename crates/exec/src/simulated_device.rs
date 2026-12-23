@@ -5,14 +5,15 @@
 //! it: the outcomes then follow the run's own simulation, sampled with a seeded generator as the simulator
 //! samples them, and a request to release wires in zero is checked against the simulated state.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 
-use crate::device::{Device, GateOp, Wire};
+use crate::device::{ClearByMeasurement, Device, GateOp, Wire};
 use crate::device_io::Simulator;
-use crate::executor::RunError;
+use crate::executor::{RunError, clearing_rng};
 use crate::quantum::QuantumState;
 
 /// The executor's sparse state-vector simulator behind the [`Device`] interface: wires are bound to storage
@@ -23,13 +24,22 @@ pub struct SimulatedDevice {
     state: QuantumState,
     rng: ChaCha8Rng,
     limit: Option<usize>,
+    clearing_rng: ChaCha8Rng,
+    /// The outcome of the last clearing of each wire cleared so far.
+    cleared: HashMap<Wire, bool>,
 }
 
 impl SimulatedDevice {
     /// A device with no wires, sampling measurements from `seed`, stopping a gate that would make more
     /// than `limit` basis configurations.
     pub fn new(seed: u64, limit: Option<usize>) -> Self {
-        Self { state: QuantumState::default(), rng: ChaCha8Rng::seed_from_u64(seed), limit }
+        Self {
+            state: QuantumState::default(),
+            rng: ChaCha8Rng::seed_from_u64(seed),
+            limit,
+            clearing_rng: clearing_rng(seed),
+            cleared: HashMap::new(),
+        }
     }
 
     /// The number of basis configurations with nonzero amplitude: one before any gate. The device offers no
@@ -67,5 +77,26 @@ impl Device for SimulatedDevice {
 
     fn measure_many(&mut self, ranges: &[Range<Wire>]) -> Result<Vec<u64>, RunError> {
         self.simulator().measure_many(ranges)
+    }
+
+    fn clearing(&mut self) -> Option<&mut dyn ClearByMeasurement> {
+        Some(self)
+    }
+}
+
+impl ClearByMeasurement for SimulatedDevice {
+    fn clear(&mut self, wire: Wire) -> Result<(), RunError> {
+        let qubit = self.simulator().qubit(wire)?;
+        let outcome = self.state.measure_x_and_reset(qubit, &mut self.clearing_rng);
+        self.cleared.insert(wire, outcome);
+        Ok(())
+    }
+
+    fn correct_phase(&mut self, cleared: Wire, controls: &[Wire]) -> Result<(), RunError> {
+        let controls = controls.iter().map(|&wire| self.simulator().qubit(wire)).collect::<Result<Vec<_>, _>>()?;
+        if *self.cleared.get(&cleared).ok_or(RunError::Device("correction without a clearing"))? {
+            self.state.negate_where(&controls);
+        }
+        Ok(())
     }
 }

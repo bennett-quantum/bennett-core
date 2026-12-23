@@ -214,6 +214,10 @@ impl WireDevice for SparseWires {
     fn release_zero(&mut self, _: Range<Wire>) -> Result<(), RunError> {
         panic!("bq_free must discard, including a set qubit")
     }
+
+    fn clearing(&mut self) -> Option<&mut dyn bennett_exec::ClearByMeasurement> {
+        None
+    }
 }
 
 #[test]

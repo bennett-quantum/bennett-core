@@ -8,34 +8,51 @@ use crate::apply::{ApplyMode, CompiledApply, compile_apply_with, compile_block_a
 /// of constructions, and gives `report` the applied function's name and the compiled circuit of each.
 pub struct GateCompiler<R> {
     mode: ApplyMode,
+    clearing: bool,
     report: R,
 }
 
 impl<R: FnMut(&str, &CompiledApply)> GateCompiler<R> {
     /// A compiler using `mode` that reports each compiled `apply` to `report`.
     pub fn new(mode: ApplyMode, report: R) -> Self {
-        Self { mode, report }
+        Self { mode, clearing: false, report }
+    }
+}
+
+impl<R> GateCompiler<R> {
+    /// Clear the circuits' scratch by measuring it wherever that saves a Toffoli. A device must allow it
+    /// ([`bennett_exec::Device::clearing`]).
+    pub fn clearing_by_measurement(self) -> Self {
+        Self { clearing: true, ..self }
+    }
+
+    fn finish(&self, compiled: CompiledApply) -> Result<CompiledApply, RunError> {
+        if self.clearing { compiled.clear_by_measurement() } else { Ok(compiled) }
     }
 }
 
 impl GateCompiler<fn(&str, &CompiledApply)> {
     /// A compiler using `mode` that reports nothing.
     pub fn quiet(mode: ApplyMode) -> Self {
-        Self { mode, report: |_, _| {} }
+        Self { mode, clearing: false, report: |_, _| {} }
     }
 }
 
 impl<R: FnMut(&str, &CompiledApply)> ApplyCompiler for GateCompiler<R> {
+    fn clears_by_measurement(&self) -> bool {
+        self.clearing
+    }
+
     fn compile(&mut self, input: ApplyInput<'_>) -> Result<GateBlock, RunError> {
         let function = &input.module.function(input.callee).name;
-        let compiled = compile_apply_with(input.clone(), self.mode)?;
+        let compiled = self.finish(compile_apply_with(input.clone(), self.mode)?)?;
         (self.report)(function, &compiled);
         Ok(compiled.block)
     }
 
     fn compile_block(&mut self, input: BlockApplyInput<'_>) -> Result<GateBlock, RunError> {
         let function = &input.module.function(input.callee).name;
-        let compiled = compile_block_apply_with(input.clone(), self.mode)?;
+        let compiled = self.finish(compile_block_apply_with(input.clone(), self.mode)?)?;
         (self.report)(function, &compiled);
         Ok(compiled.block)
     }

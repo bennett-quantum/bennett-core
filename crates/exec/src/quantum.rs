@@ -535,6 +535,11 @@ impl QuantumState {
             accumulate(&mut next, zero, matrix[0][column] * amplitude);
             accumulate(&mut next, one, matrix[1][column] * amplitude);
         }
+        self.settle(next, limit)
+    }
+
+    /// Installs the amplitudes a gate made, without the negligible ones, unless more than `limit` remain.
+    fn settle(&mut self, mut next: BTreeMap<Config, Complex64>, limit: Option<usize>) -> Result<(), RunError> {
         let mut dropped = Dropped::default();
         next.retain(|_, amplitude| {
             let kept = amplitude.norm() > NEGLIGIBLE_AMPLITUDE;
@@ -554,6 +559,36 @@ impl QuantumState {
         self.dropped.underflowed += dropped.underflowed;
         self.replace_amplitudes(next);
         Ok(())
+    }
+
+    /// Measures `target` in the X basis (H, then a measurement) and sets it to 0. The two values of `target` in
+    /// otherwise equal configurations interfere; where only one of them occurs, as on a circuit's scratch, both outcomes
+    /// have probability one half and the state changes by signs alone.
+    pub(crate) fn measure_x_and_reset(&mut self, target: QubitRef, rng: &mut impl Rng) -> bool {
+        let mut pairs = BTreeMap::<Config, [Complex64; 2]>::new();
+        for (mut config, amplitude) in self.take_amplitudes() {
+            let value = usize::from(target.is_set(&config));
+            target.assign(&mut config, false);
+            pairs.entry(config).or_default()[value] = amplitude;
+        }
+        let total: f64 = pairs.values().flatten().map(Complex64::norm_sqr).sum();
+        let overlap: f64 = pairs.values().map(|[zero, one]| 2.0 * (zero.conj() * one).re).sum();
+        let one = rng.random::<f64>() * 2.0 * total < total - overlap;
+        let sign = if one { -1.0 } else { 1.0 };
+        // The kept part has weight `(total ± overlap) / 2` and is scaled back to `total`.
+        let scale = (total / (total + sign * overlap)).sqrt();
+        let next = pairs.into_iter().map(|(config, [zero, one])| (config, (zero + one * sign) * scale)).collect();
+        self.settle(next, None).expect("no limit");
+        one
+    }
+
+    /// Multiplies by -1 the amplitude of every configuration where all `controls` are 1.
+    pub(crate) fn negate_where(&mut self, controls: &[QubitRef]) {
+        for (config, amplitude) in &mut self.amplitudes {
+            if controls.iter().all(|&control| control.is_set(config)) {
+                *amplitude = -*amplitude;
+            }
+        }
     }
 
     /// XORs `value` into register `column` on every configuration: a permutation of configurations.

@@ -9,7 +9,7 @@ mod common;
 
 use std::ops::Range;
 
-use bennett_exec::{Device, Executor, GateOp, Outcome, RunError, Wire};
+use bennett_exec::{ClearByMeasurement, Device, Executor, GateOp, Outcome, RunError, Wire};
 use bennett_ir::Fault;
 use common::{assert_reverses, bounded, executor, run};
 
@@ -290,6 +290,9 @@ impl Device for Wires {
     }
     fn release_zero(&mut self, _wires: Range<Wire>) -> Result<(), RunError> {
         Ok(())
+    }
+    fn clearing(&mut self) -> Option<&mut dyn ClearByMeasurement> {
+        None
     }
 }
 

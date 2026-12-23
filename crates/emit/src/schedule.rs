@@ -34,9 +34,24 @@ impl Schedule {
     }
 
     pub(crate) fn gate(&mut self, gate: &GateOp) {
-        let wires = || std::iter::once(gate.target).chain(gate.controls.iter().copied()).map(Input::Wire);
+        let wires = || std::iter::once(gate.target).chain(gate.controls.iter().copied());
+        self.layer(wires(), wires());
+    }
+
+    /// The H that clears a wire by measurement.
+    pub(crate) fn clear(&mut self, wire: Wire) {
+        self.layer([wire], [wire]);
+    }
+
+    /// A correction waits for the outcome, and leaves it for the other corrections of the same clearing.
+    pub(crate) fn correct_phase(&mut self, cleared: Wire, controls: &[Wire]) {
+        self.layer(controls.iter().copied().chain([cleared]), controls.iter().copied());
+    }
+
+    /// Puts `after` in the layer that follows the latest layer of `before`.
+    fn layer(&mut self, before: impl IntoIterator<Item = Wire>, after: impl IntoIterator<Item = Wire>) {
         let mut result = Row::new();
-        for wire in wires() {
+        for wire in before.into_iter().map(Input::Wire) {
             match self.rows.get(&wire) {
                 Some(row) => {
                     for (&input, &weight) in row {
@@ -50,7 +65,7 @@ impl Schedule {
         for (&input, &weight) in &result {
             include(depth, input, weight);
         }
-        for wire in wires() {
+        for wire in after.into_iter().map(Input::Wire) {
             self.rows.insert(wire, result.clone());
         }
     }

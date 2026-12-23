@@ -259,6 +259,7 @@ fn rewire(block: &GateBlock, map: impl Fn(Wire) -> Wire) -> GateBlock {
                 target: map(gate.target),
                 controls: gate.controls.iter().copied().map(&map).collect(),
             }),
+            other => panic!("unexpected command {other:?}"),
         }),
     )
 }
@@ -312,7 +313,7 @@ fn check_oracle(block: &GateBlock, residues: &[u64]) {
         .iter()
         .map(|op| match op {
             BlockOp::Gate(gate) => gate.clone(),
-            BlockOp::Allocate(_) | BlockOp::ReleaseZero(_) => panic!("{}: a second scratch lifetime", block.name()),
+            other => panic!("{}: unexpected command {other:?}", block.name()),
         })
         .collect();
     let layout = bits::Layout {

@@ -1,6 +1,7 @@
 //! Test definite states in batches of 64. Word bit n on every wire is input n.
 
-use bennett_exec::{GateOp, Wire};
+use bennett_emit::clear_by_measurement;
+use bennett_exec::{BlockOp, GateBlock, GateOp, Wire};
 use bennett_ir::{FixedGate, Gate};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -15,27 +16,65 @@ pub struct Layout {
 
 /// Run X, CNOT and Toffoli gates in place. The resulting slice contains the output words.
 pub fn run(gates: &[GateOp], wires: &mut [u64]) -> Result<(), String> {
-    for (index, gate) in gates.iter().enumerate() {
-        if gate.kind != Gate::Fixed(FixedGate::X) || gate.controls.len() > 2 {
-            return Err(format!("gate {index} is outside X, CNOT and Toffoli"));
-        }
-        let wire_index = |wire: Wire| {
-            usize::try_from(wire)
-                .ok()
-                .filter(|&wire| wire < wires.len())
-                .ok_or_else(|| format!("gate {index} names missing wire {wire}"))
-        };
-        let target = wire_index(gate.target)?;
-        let mut flip = u64::MAX;
-        for (position, &control) in gate.controls.iter().enumerate() {
-            if control == gate.target || gate.controls[..position].contains(&control) {
-                return Err(format!("gate {index} repeats wire {control}"));
-            }
-            flip &= wires[wire_index(control)?];
-        }
-        wires[target] ^= flip;
+    gates.iter().enumerate().try_for_each(|(index, gate)| flip(index, gate, wires))
+}
+
+fn place(index: usize, wire: Wire, wires: &[u64]) -> Result<usize, String> {
+    usize::try_from(wire)
+        .ok()
+        .filter(|&wire| wire < wires.len())
+        .ok_or_else(|| format!("gate {index} names missing wire {wire}"))
+}
+
+fn flip(index: usize, gate: &GateOp, wires: &mut [u64]) -> Result<(), String> {
+    if gate.kind != Gate::Fixed(FixedGate::X) || gate.controls.len() > 2 {
+        return Err(format!("gate {index} is outside X, CNOT and Toffoli"));
     }
+    let target = place(index, gate.target, wires)?;
+    let mut flip = u64::MAX;
+    for (position, &control) in gate.controls.iter().enumerate() {
+        if control == gate.target || gate.controls[..position].contains(&control) {
+            return Err(format!("gate {index} repeats wire {control}"));
+        }
+        flip &= wires[place(index, control, wires)?];
+    }
+    wires[target] ^= flip;
     Ok(())
+}
+
+/// Run a circuit that clears scratch by measurement, with the given outcomes in order. Returns the inputs whose
+/// amplitude it negated.
+pub fn run_clearing(ops: &[BlockOp], wires: &mut [u64], mut outcome: impl FnMut() -> bool) -> Result<u64, String> {
+    let mut outcomes = vec![None; wires.len()];
+    let mut negated = 0;
+    for (index, op) in ops.iter().enumerate() {
+        match op {
+            BlockOp::Allocate(_) | BlockOp::ReleaseZero(_) => {}
+            BlockOp::Gate(gate) => {
+                flip(index, gate, wires)?;
+                // An outcome belongs to the wire only until a gate uses it.
+                for &wire in gate.controls.iter().chain([&gate.target]) {
+                    outcomes[wire as usize] = None;
+                }
+            }
+            BlockOp::Clear(wire) => {
+                let wire = place(index, *wire, wires)?;
+                let outcome = if outcome() { u64::MAX } else { 0 };
+                outcomes[wire] = Some(outcome);
+                negated ^= outcome & wires[wire];
+                wires[wire] = 0;
+            }
+            BlockOp::CorrectPhase { cleared, controls } => {
+                let mut sign = outcomes[place(index, *cleared, wires)?]
+                    .ok_or_else(|| format!("command {index} corrects wire {cleared}, which was used since"))?;
+                for &control in controls {
+                    sign &= wires[place(index, control, wires)?];
+                }
+                negated ^= sign;
+            }
+        }
+    }
+    Ok(negated)
 }
 
 /// Check every pair of input values for a small layout.
@@ -79,7 +118,9 @@ fn pack(wires: &mut [u64], value: u128, lane: usize) {
     }
 }
 
-/// Check a chosen sequence of input and initial destination words.
+/// Check a chosen sequence of input and initial destination words. The same circuit with its scratch cleared by
+/// measurement must do the same and leave no sign, for outcomes that are all 1 (every correction acts) and for random
+/// ones.
 pub fn check_states(
     gates: &[GateOp],
     layout: Layout,
@@ -91,6 +132,13 @@ pub fn check_states(
     let mut expected = vec![0; input_width];
     let y_mask = mask(layout.y)?;
     let mut batch = Vec::with_capacity(64);
+    let scratch = input_width as Wire..wires.len() as Wire;
+    let ops = [BlockOp::Allocate(scratch.clone())]
+        .into_iter()
+        .chain(gates.iter().cloned().map(BlockOp::Gate))
+        .chain([BlockOp::ReleaseZero(scratch)]);
+    let clearing = clear_by_measurement(GateBlock::from_ops("checked", ops)).map_err(|error| error.to_string())?;
+    let mut rng = ChaCha8Rng::seed_from_u64(0);
 
     loop {
         batch.clear();
@@ -110,22 +158,36 @@ pub fn check_states(
             pack(&mut expected[..layout.x], x, lane);
             pack(&mut expected[layout.x..], y ^ result, lane);
         }
-        run(gates, &mut wires)?;
-
+        let start = wires.clone();
         let lanes = u64::MAX >> (64 - batch.len());
-        for (wire, &actual) in wires.iter().enumerate() {
-            let changed = (actual ^ expected.get(wire).copied().unwrap_or(0)) & lanes;
-            if changed != 0 {
-                let (x, y) = batch[changed.trailing_zeros() as usize];
-                let register = if wire < layout.x {
-                    "input"
-                } else if wire < input_width {
-                    "output"
-                } else {
-                    "scratch"
-                };
-                return Err(format!("{register} wire {wire} disagrees for x={x}, y={y}"));
+        run(gates, &mut wires)?;
+        compare(&wires, &expected, lanes, layout, &batch)?;
+        for random in [false, true] {
+            wires.clone_from(&start);
+            let negated = run_clearing(clearing.ops(), &mut wires, || !random || rng.random())? & lanes;
+            compare(&wires, &expected, lanes, layout, &batch).map_err(|error| format!("clearing scratch: {error}"))?;
+            if negated != 0 {
+                let (x, y) = batch[negated.trailing_zeros() as usize];
+                return Err(format!("clearing scratch leaves a sign for x={x}, y={y}"));
             }
         }
     }
+}
+
+fn compare(wires: &[u64], expected: &[u64], lanes: u64, layout: Layout, batch: &[(u128, u128)]) -> Result<(), String> {
+    for (wire, &actual) in wires.iter().enumerate() {
+        let changed = (actual ^ expected.get(wire).copied().unwrap_or(0)) & lanes;
+        if changed != 0 {
+            let (x, y) = batch[changed.trailing_zeros() as usize];
+            let register = if wire < layout.x {
+                "input"
+            } else if wire < expected.len() {
+                "output"
+            } else {
+                "scratch"
+            };
+            return Err(format!("{register} wire {wire} disagrees for x={x}, y={y}"));
+        }
+    }
+    Ok(())
 }

@@ -37,22 +37,44 @@ pub enum BlockOp {
     Allocate(Range<Wire>),
     /// Apply a gate to live wires.
     Gate(GateOp),
+    /// Clear a scratch wire by measuring it ([`ClearByMeasurement::clear`]).
+    Clear(Wire),
+    /// Undo the sign the last clearing of `cleared` left ([`ClearByMeasurement::correct_phase`]).
+    CorrectPhase {
+        /// The scratch wire whose clearing is corrected. No gate has acted on it since.
+        cleared: Wire,
+        /// The sign is undone where every one of these is 1: at most two distinct wires.
+        controls: Vec<Wire>,
+    },
     /// Release zeroed scratch wires.
     ReleaseZero(Range<Wire>),
 }
 
 impl BlockOp {
+    /// Whether the command is part of a clearing by measurement, which a device can refuse.
+    pub fn is_clearing(&self) -> bool {
+        match self {
+            Self::Clear(_) | Self::CorrectPhase { .. } => true,
+            Self::Allocate(_) | Self::Gate(_) | Self::ReleaseZero(_) => false,
+        }
+    }
+
     /// Expand a command on the device.
     pub fn send(&self, device: &mut (impl Device + ?Sized)) -> Result<(), RunError> {
         match self {
             Self::Allocate(wires) => device.allocate(wires.clone()),
             Self::Gate(gate) => device.gate(gate.borrowed()),
+            Self::Clear(wire) => device.clearing().ok_or(RunError::ClearingNotAllowed)?.clear(*wire),
+            Self::CorrectPhase { cleared, controls } => {
+                device.clearing().ok_or(RunError::ClearingNotAllowed)?.correct_phase(*cleared, controls)
+            }
             Self::ReleaseZero(wires) => device.release_zero(wires.clone()),
         }
     }
 }
 
-/// A named, reusable sequence without measurements. Scratch lifetimes must fit within one call.
+/// A named, reusable sequence. The only measurements in it clear its own scratch, and only if the compiler was asked
+/// for them. Scratch lifetimes must fit within one call.
 /// Clones refer to the same immutable definition, so devices can cache it by identity.
 #[derive(Clone, Debug)]
 pub struct GateBlock(Arc<BlockDefinition>);
@@ -113,6 +135,11 @@ impl GateBlock {
     pub fn ops(&self) -> &[BlockOp] {
         &self.0.ops
     }
+
+    /// The commands, moved out if this is the definition's only owner.
+    pub fn into_ops(self) -> Vec<BlockOp> {
+        Arc::try_unwrap(self.0).map_or_else(|shared| shared.ops.clone(), |definition| definition.ops)
+    }
 }
 
 impl PartialEq for GateBlock {
@@ -129,6 +156,20 @@ impl Hash for GateBlock {
     }
 }
 
+/// Clearing the compiler's own scratch by measuring it (`docs/design/emitter.md`, "Clearing by measurement").
+///
+/// A device that offers this promises that it can measure one qubit in the middle of a circuit, inside a gate block, and
+/// apply a later Z or CZ of the same block or not, depending on the outcome.
+pub trait ClearByMeasurement {
+    /// Apply H to a live scratch wire, measure it, and reset it to zero. The device keeps the outcome for the
+    /// corrections and does not report it: it is no measurement of the program.
+    fn clear(&mut self, wire: Wire) -> Result<(), RunError>;
+
+    /// If the last clearing of `cleared` gave 1, multiply the state by -1 where every control is 1: a Z for one
+    /// control and a CZ for two. With no control the sign is global, and a device without a state can ignore it.
+    fn correct_phase(&mut self, cleared: Wire, controls: &[Wire]) -> Result<(), RunError>;
+}
+
 /// A destination for quantum commands. Callers supply free wires for allocation and live wires for
 /// other commands. Empty allocation and release ranges have no effect. A failed command stops the forward run.
 pub trait Device {
@@ -142,6 +183,10 @@ pub trait Device {
     fn discard(&mut self, wires: Range<Wire>) -> Result<(), RunError>;
     /// Release wires that the caller has returned to zero.
     fn release_zero(&mut self, wires: Range<Wire>) -> Result<(), RunError>;
+
+    /// Whether the device allows the compiler to clear its own scratch by measuring it, and how: `None` if it does
+    /// not. Every device must say. The answer stays the same for the life of the device.
+    fn clearing(&mut self) -> Option<&mut dyn ClearByMeasurement>;
 
     /// Execute a previously defined gate block once.
     fn call(&mut self, block: &GateBlock) -> Result<(), RunError> {

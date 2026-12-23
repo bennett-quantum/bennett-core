@@ -236,7 +236,7 @@ fn measure(
         .iter()
         .map(|op| match op {
             BlockOp::Gate(gate) => gate.clone(),
-            BlockOp::Allocate(_) | BlockOp::ReleaseZero(_) => panic!("unexpected scratch lifetime"),
+            other => panic!("unexpected command {other:?}"),
         })
         .collect::<Vec<_>>();
     let layout = bits::Layout {

@@ -7,7 +7,7 @@ use bennett_ir::{FixedGate, Gate, Qubits, Width};
 use rand_chacha::ChaCha8Rng;
 
 use crate::apply_device::ApplyCompiler;
-use crate::device::{Device, GateOp, Wire};
+use crate::device::{ClearByMeasurement, Device, GateOp, Wire};
 use crate::executor::{Executor, RunError};
 use crate::quantum::{QuantumState, QubitRef, Release};
 
@@ -58,7 +58,7 @@ struct MeasurementPart {
 }
 
 impl Simulator<'_> {
-    fn qubit(&self, wire: Wire) -> Result<QubitRef, RunError> {
+    pub(crate) fn qubit(&self, wire: Wire) -> Result<QubitRef, RunError> {
         self.state.device_wires.qubit(wire).ok_or(RunError::Device("wire is not allocated"))
     }
 
@@ -124,6 +124,11 @@ impl Device for Simulator<'_> {
 
     fn release_zero(&mut self, wires: Range<Wire>) -> Result<(), RunError> {
         self.state.release(wires, Release::Zero)
+    }
+
+    /// The executor clears the scratch of a compiled circuit itself, and [`crate::SimulatedDevice`] does so on wires.
+    fn clearing(&mut self) -> Option<&mut dyn ClearByMeasurement> {
+        None
     }
 
     fn measure_many(&mut self, ranges: &[Range<Wire>]) -> Result<Vec<u64>, RunError> {

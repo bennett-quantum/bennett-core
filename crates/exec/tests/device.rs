@@ -3,7 +3,9 @@
 use std::collections::VecDeque;
 use std::ops::Range;
 
-use bennett_exec::{Device, Executor, GateOp, Options, Outcome, RunError, SimulatedDevice, StartError, Wire};
+use bennett_exec::{
+    ClearByMeasurement, Device, Executor, GateOp, Options, Outcome, RunError, SimulatedDevice, StartError, Wire,
+};
 use bennett_ir::{Fault, FixedGate, Gate};
 
 #[derive(Debug, PartialEq)]
@@ -49,6 +51,10 @@ impl Device for Recorder {
     fn release_zero(&mut self, wires: Range<Wire>) -> Result<(), RunError> {
         self.commands.push(Command::ReleaseZero(wires));
         Ok(())
+    }
+
+    fn clearing(&mut self) -> Option<&mut dyn ClearByMeasurement> {
+        None
     }
 }
 

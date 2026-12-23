@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 
-use bennett_exec::{BlockOp, Device, GateBlock, GateBlockKey, GateOp, RunError, Wire};
+use bennett_exec::{BlockOp, ClearByMeasurement, Device, GateBlock, GateBlockKey, GateOp, RunError, Wire};
 use bennett_ir::{FixedGate, Gate};
 use rangemap::RangeSet;
 
@@ -42,17 +42,28 @@ fn remove(live: &mut RangeSet<Wire>, wires: &Range<Wire>) {
     }
 }
 
-fn lower(gate: GateOp<&[Wire]>, live: &RangeSet<Wire>, ops: &mut Vec<BlockOp>) -> Result<Range<Wire>, RunError> {
+fn lower(
+    gate: GateOp<&[Wire]>,
+    live: &RangeSet<Wire>,
+    clearing: bool,
+    ops: &mut Vec<BlockOp>,
+) -> Result<Range<Wire>, RunError> {
     let scratch = scratch_range(live, (gate.controls.len() - 1) as u64)?;
     let ladder = gate.controls[1..].iter().enumerate().map(|(index, &control)| {
         let target = scratch.start + index as u64;
         let previous = if index == 0 { gate.controls[0] } else { target - 1 };
-        BlockOp::Gate(GateOp { kind: X, target, controls: vec![previous, control] })
+        (target, vec![previous, control])
     });
     ops.push(BlockOp::Allocate(scratch.clone()));
-    ops.extend(ladder.clone());
+    ops.extend(ladder.clone().map(|(target, controls)| BlockOp::Gate(GateOp { kind: X, target, controls })));
     ops.push(BlockOp::Gate(GateOp { kind: gate.kind, target: gate.target, controls: vec![scratch.end - 1] }));
-    ops.extend(ladder.rev());
+    for (target, controls) in ladder.rev() {
+        if clearing {
+            ops.extend([BlockOp::Clear(target), BlockOp::CorrectPhase { cleared: target, controls }]);
+        } else {
+            ops.push(BlockOp::Gate(GateOp { kind: X, target, controls }));
+        }
+    }
     ops.push(BlockOp::ReleaseZero(scratch.clone()));
     Ok(scratch)
 }
@@ -73,10 +84,10 @@ impl LoweredBlock {
         }
     }
 
-    fn new(block: &GateBlock, live: &RangeSet<Wire>) -> Result<Self, RunError> {
+    fn new(block: &GateBlock, live: &RangeSet<Wire>, clearing: bool) -> Result<Self, RunError> {
         let needs_lowering = block.ops().iter().any(|op| match op {
             BlockOp::Gate(gate) => !native(gate.borrowed()),
-            BlockOp::Allocate(_) | BlockOp::ReleaseZero(_) => false,
+            BlockOp::Allocate(_) | BlockOp::Clear(_) | BlockOp::CorrectPhase { .. } | BlockOp::ReleaseZero(_) => false,
         });
         if !needs_lowering {
             return Ok(Self::Native);
@@ -88,12 +99,12 @@ impl LoweredBlock {
         for op in block.ops() {
             match op {
                 BlockOp::Gate(gate) if !native(gate.borrowed()) => {
-                    let wires = lower(gate.borrowed(), &live, &mut ops)?;
+                    let wires = lower(gate.borrowed(), &live, clearing, &mut ops)?;
                     scratch.insert((wires.start, wires.end));
                     continue;
                 }
                 BlockOp::Allocate(wires) => insert(&mut live, wires),
-                BlockOp::Gate(_) => {}
+                BlockOp::Gate(_) | BlockOp::Clear(_) | BlockOp::CorrectPhase { .. } => {}
                 BlockOp::ReleaseZero(wires) => remove(&mut live, wires),
             }
             ops.push(op.clone());
@@ -105,6 +116,8 @@ impl LoweredBlock {
 /// Lowers controlled gates using temporary qubits, forwarding other commands to the inner device.
 pub struct LowerControls<D> {
     inner: D,
+    /// Whether the lowering clears its own scratch by measuring it.
+    clearing: bool,
     /// The allocated wires, as runs: a register costs one entry however many qubits it has.
     live: RangeSet<Wire>,
     blocks: HashMap<GateBlockKey, LoweredBlock>,
@@ -113,11 +126,23 @@ pub struct LowerControls<D> {
 impl<D> LowerControls<D> {
     /// Wrap a device before allocating any wires.
     pub fn new(inner: D) -> Self {
-        Self { inner, live: RangeSet::new(), blocks: HashMap::new() }
+        Self { inner, clearing: false, live: RangeSet::new(), blocks: HashMap::new() }
     }
 
     fn end_wires(&mut self, wires: Range<Wire>) {
         remove(&mut self.live, &wires);
+    }
+
+    /// Clear the lowering's scratch by measuring it, which halves its Toffolis, or refuse if the device does not
+    /// allow that.
+    pub fn clearing_by_measurement(mut self) -> Result<Self, RunError>
+    where
+        D: Device,
+    {
+        if self.inner.clearing().is_none() {
+            return Err(RunError::ClearingNotAllowed);
+        }
+        Ok(Self { clearing: true, ..self })
     }
 
     /// Inspect the inner device, for example to read its gate counts.
@@ -138,7 +163,7 @@ impl<D: Device> Device for LowerControls<D> {
             return self.inner.gate(gate);
         }
         let mut ops = Vec::new();
-        lower(gate, &self.live, &mut ops)?;
+        lower(gate, &self.live, self.clearing, &mut ops)?;
         for op in ops {
             op.send(&mut self.inner)?;
         }
@@ -165,6 +190,11 @@ impl<D: Device> Device for LowerControls<D> {
         Ok(())
     }
 
+    /// What the device says.
+    fn clearing(&mut self) -> Option<&mut dyn ClearByMeasurement> {
+        self.inner.clearing()
+    }
+
     fn repeat(&mut self, block: &GateBlock, times: u64) -> Result<(), RunError> {
         if times == 0 {
             return Ok(());
@@ -176,7 +206,7 @@ impl<D: Device> Device for LowerControls<D> {
         // Drop the obsolete definition before issuing the new one, so the inner device can prune it.
         self.blocks.remove(&key);
         self.blocks.retain(|key, _| key.is_live());
-        let lowered = LoweredBlock::new(block, &self.live)?;
+        let lowered = LoweredBlock::new(block, &self.live, self.clearing)?;
         let definition = match &lowered {
             LoweredBlock::Native => block,
             LoweredBlock::WithScratch { definition, .. } => definition,

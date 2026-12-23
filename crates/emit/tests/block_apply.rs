@@ -164,6 +164,11 @@ fn agree(case: &Case<'_>, mode: ApplyMode, context: &str) -> Option<u64> {
     assert_eq!(after.classical, before.classical, "{context}, {mode:?}: classical state");
     assert_eq!(after.quantum.wires, before.quantum.wires, "{context}, {mode:?}: wires");
     assert_eq!(after.quantum.amplitudes, before.quantum.amplitudes, "{context}, {mode:?}: amplitudes");
+    let main = module.function_named("main").expect("main");
+    let mut clearing = Executor::new(&module, main, &[], Options::default()).expect("start");
+    let outcome = clearing.run_emitted(&mut GateCompiler::quiet(mode).clearing_by_measurement());
+    assert_eq!(outcome, expected, "{context}, {mode:?}: outcome when clearing by measurement");
+    assert_eq!(clearing.snapshot(), after, "{context}, {mode:?}: state when clearing by measurement");
     largest
 }
 
