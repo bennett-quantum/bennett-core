@@ -59,7 +59,7 @@ mod tests {
                 let result = shift(&mut circuit, op, &input(0), &input(width as u64));
                 let block = circuit.finish(0, "variable shift").expect("valid gadget wires");
                 let stages: usize = (0..width.next_power_of_two().ilog2())
-                    .map(|index| if op == BinOp::Ashr { 2 * (width - 1) } else { 2 * width - (1 << index) })
+                    .map(|_| if op == BinOp::Ashr { width - 1 } else { width })
                     .sum();
                 let range_test = width - width.trailing_zeros() as usize - 1;
                 let toffolis = 2 * (stages + range_test + width);

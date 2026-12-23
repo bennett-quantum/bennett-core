@@ -238,14 +238,29 @@ impl Circuit {
             (_, Some(false)) => self.and(condition, yes),
             (_, Some(true)) => self.and(condition, yes.not()).not(),
             (None, None) if yes.same_value(no.not()) => self.xor(no, condition),
+            // An operand that is the condition itself is read only where its value is known.
+            (None, None) if yes.same_value(condition) => self.select(condition, ONE, no),
+            (None, None) if yes.same_value(condition.not()) => self.select(condition, ZERO, no),
+            (None, None) if no.same_value(condition) => self.select(condition, yes, ZERO),
+            (None, None) if no.same_value(condition.not()) => self.select(condition, yes, ONE),
             (None, None) => {
+                // `no XOR condition AND (yes XOR no)`
                 let wire = self.fresh();
+                self.with_difference(yes, no, |circuit, different| circuit.xor_into(wire, different, condition));
                 self.xor_into(wire, no, ONE);
-                self.xor_into(wire, yes, condition);
-                self.xor_into(wire, no, condition);
                 self.value(wire)
             }
         }
+    }
+
+    /// Emits `emit` with the XOR of two symbolic bits of different sources, held on the wire of `held`
+    /// meanwhile. `emit` may not use that wire otherwise.
+    pub(super) fn with_difference(&mut self, held: Bit, other: Bit, emit: impl FnOnce(&mut Self, Bit)) {
+        let (target, held_inverted) = held.wire().expect("a symbolic bit has a wire");
+        let (control, other_inverted) = other.wire().expect("a symbolic bit has a wire");
+        self.flip(target, vec![control]);
+        emit(self, Bit::produced(target, Generation::next()).with_flip(held_inverted ^ other_inverted));
+        self.flip(target, vec![control]);
     }
 
     /// Emits `emit` with the AND of `bits`, computed into fresh wires that are cleared again afterwards, so
@@ -367,6 +382,11 @@ impl Circuit {
         self.peak.is_some_and(|end| start.checked_add(end - self.start).is_some())
     }
 
+    /// The number of wires before the scratch wires.
+    pub(super) fn interface(&self) -> Wire {
+        self.start
+    }
+
     pub(super) fn peak_scratch(&self) -> Option<Wire> {
         self.peak.map(|end| end - self.start)
     }
@@ -397,5 +417,35 @@ impl Circuit {
             .chain(self.gates.into_iter().map(BlockOp::Gate))
             .chain([BlockOp::ReleaseZero(scratch)]);
         Ok(GateBlock::from_ops(name, ops))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::apply::gadget_tests::check;
+
+    #[test]
+    fn a_choice_between_two_bits_takes_one_toffoli_and_one_wire() {
+        // Every polarity of three bits, each on its own wire or on the wire of an earlier one.
+        for wires in [[0, 1, 2], [0, 0, 1], [0, 1, 0], [0, 1, 1], [0, 0, 0]] {
+            let args = wires.into_iter().max().expect("three bits") as usize + 1;
+            for flips in 0..8 {
+                let bits: [Bit; 3] = std::array::from_fn(|i| Bit::input(wires[i]).with_flip(flips >> i & 1 != 0));
+                let mut circuit = Circuit::new(args as Wire);
+                let result = vec![circuit.select(bits[0], bits[1], bits[2])];
+                let scratch = circuit.peak_scratch().expect("few wires");
+                let [yes_known, no_known, opposite] =
+                    [wires[0] == wires[1], wires[0] == wires[2], wires[1] == wires[2]];
+                let toffolis = usize::from(!opposite && !(yes_known && no_known));
+                assert!(scratch <= 1, "{wires:?} {flips}");
+                let block = circuit.finish(0, "select").expect("valid gadget wires");
+                for values in 0..1u128 << args {
+                    let value = |i: usize| values >> wires[i] & 1 ^ flips >> i & 1;
+                    let expected = if value(0) == 1 { value(1) } else { value(2) };
+                    check(&block, &result, &[(args, values)], expected, toffolis);
+                }
+            }
+        }
     }
 }

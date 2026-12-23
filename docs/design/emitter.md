@@ -525,26 +525,26 @@ uses a budget that allows every input to return.
 
 | Example and budget | Construction | One-qubit gates | Two-qubit gates | Toffolis | Peak qubits | Depth |
 |---|---|---:|---:|---:|---:|---:|
-| Ordinary loop, 31 | Control gates | 948 | 104 | 612 | 170 | 1,265 |
-| Ordinary loop, 31 | Step machine | 460 | 326 | 354 | 181 | 639 |
+| Ordinary loop, 31 | Control gates | 460 | 494 | 204 | 169 | 413 |
+| Ordinary loop, 31 | Step machine | 324 | 570 | 232 | 181 | 397 |
 | Unequal routes, 3 | Control gates | 3 | 0 | 0 | 14 | 1 |
 | Unequal routes, 3 | Step machine | 6 | 6 | 0 | 14 | 12 |
-| 2-bit shift, 14 | Control gates | 44 | 10 | 22 | 26 | 52 |
-| 2-bit shift, 14 | Step machine | 78 | 19 | 53 | 35 | 81 |
-| 3-bit shift, 19 | Control gates | 108 | 18 | 56 | 42 | 104 |
-| 3-bit shift, 19 | Step machine | 134 | 49 | 132 | 62 | 165 |
-| 4-bit shift, 24 | Control gates | 172 | 28 | 103 | 60 | 147 |
-| 4-bit shift, 24 | Step machine | 190 | 95 | 242 | 99 | 273 |
-| 5-bit shift, 29 | Control gates | 260 | 40 | 165 | 83 | 227 |
-| 5-bit shift, 29 | Step machine | 254 | 157 | 383 | 146 | 405 |
-| 6-bit shift, 34 | Control gates | 352 | 54 | 239 | 109 | 289 |
-| 6-bit shift, 34 | Step machine | 326 | 235 | 555 | 203 | 561 |
-| 8-bit shift, 44 | Control gates | 556 | 88 | 424 | 170 | 434 |
-| 8-bit shift, 44 | Step machine | 494 | 439 | 992 | 347 | 945 |
-| Nested shifts, 53 | Control gates | 288 | 106 | 357 | 139 | 405 |
-| Nested shifts, 53 | Step machine | 1,468 | 2,810 | 5,169 | 1,675 | 1,527 |
-| Draining shifts, 85 | Control gates | 868 | 248 | 847 | 310 | 1,039 |
-| Draining shifts, 85 | Step machine | 4,744 | 9,342 | 18,285 | 5,614 | 4,939 |
+| 2-bit shift, 14 | Control gates | 44 | 14 | 20 | 26 | 58 |
+| 2-bit shift, 14 | Step machine | 78 | 41 | 41 | 35 | 82 |
+| 3-bit shift, 19 | Control gates | 104 | 30 | 46 | 41 | 102 |
+| 3-bit shift, 19 | Step machine | 122 | 123 | 94 | 62 | 142 |
+| 4-bit shift, 24 | Control gates | 164 | 52 | 79 | 59 | 133 |
+| 4-bit shift, 24 | Step machine | 174 | 245 | 166 | 99 | 212 |
+| 5-bit shift, 29 | Control gates | 248 | 80 | 121 | 82 | 197 |
+| 5-bit shift, 29 | Step machine | 234 | 407 | 257 | 146 | 294 |
+| 6-bit shift, 34 | Control gates | 336 | 114 | 169 | 108 | 241 |
+| 6-bit shift, 34 | Step machine | 302 | 609 | 367 | 203 | 388 |
+| 8-bit shift, 44 | Control gates | 532 | 200 | 284 | 169 | 338 |
+| 8-bit shift, 44 | Step machine | 462 | 1,133 | 644 | 347 | 612 |
+| Nested shifts, 53 | Control gates | 256 | 270 | 215 | 138 | 293 |
+| Nested shifts, 53 | Step machine | 1,460 | 6,926 | 3,111 | 1,675 | 1,160 |
+| Draining shifts, 85 | Control gates | 832 | 648 | 547 | 309 | 769 |
+| Draining shifts, 85 | Step machine | 4,736 | 24,474 | 10,719 | 5,614 | 4,314 |
 
 Run `cargo test -p bennett-emit --test apply controlled_apply -- --nocapture` for the counts and
 boundary checks. The simulator compares amplitudes with direct evaluation at the return
@@ -580,8 +580,14 @@ needs no zero-test gates, and a power-of-two modulus needs no reduction gates.
 | 8 | 336 | 768 | 14 |
 | 64 | 24,192 | 49,152 | 126 |
 
-For a variable shift of an independent `w`-bit word by a `w`-bit amount, a logical stage
-at distance `d` uses `2w − d` Toffolis. An arithmetic right stage uses `2(w − 1)`.
+A choice between two bits, `c ? y : n`, is `n XOR c AND (y XOR n)`: one Toffoli and one wire. The
+difference `y XOR n` is held on the wire of `y` while the Toffoli reads it, and two CNOTs put it there and
+take it away. One is the least: the choice is not an affine function of its three bits, and X and
+CNOT alone compute only affine functions. An operand that is constant, or that is the condition or its complement, leaves an AND
+or an OR, also one Toffoli.
+
+For a variable shift of an independent `w`-bit word by a `w`-bit amount, a logical stage uses `w`
+Toffolis. An arithmetic right stage uses `w − 1`.
 If `t` is the number of trailing zero bits of `w`, the range comparison uses `w − t − 1`
 Toffolis, and clearing an out-of-range result uses `w`. The gadget doubles the sum of
 these costs to clear its work wires after copying the result.
@@ -659,9 +665,14 @@ The compiler charges a fixed allowance per applied call, independent of its
 step budget, for fact visits, copied slots and byte versions, factor checks,
 return steps, the bytes read and bits built or compared, and the gates built or
 scanned. The new proof compares the completed circuit with the existing
-lowering. It requires no increase in Toffolis, scratch or peak qubits. The
+lowering. A circuit that is no worse in Toffolis and in scratch and better in one wins. The
 interface stays the same, so a reduction in scratch also reduces the peak.
-It prefers a reduction in Toffolis or scratch. When both tie, it requires fewer
+If one has fewer Toffolis and the other less scratch, the smaller product of Toffolis and peak
+qubits (interface and scratch) wins. That product stands for the volume in space and time that
+resource estimates compare, there in physical qubits and days ([Gidney and Ekerå, "How to factor
+2048 bit RSA integers in 8 hours using 20 million noisy qubits"](https://arxiv.org/abs/1905.09749));
+it contains no chosen factor. For the inlined Shor oracle for 15 it is 1,552 × 37 = 57,424 in place against
+1,210 × 516 = 624,360 with control gates. When both counts tie, it requires fewer
 one- and two-qubit gates in total and no increase in isolated depth. The
 allowance also covers a replay with the other role for an ambiguous initial
 product. Exhausting it keeps the existing lowering.
@@ -696,7 +707,7 @@ When that comparison excludes zero and skipping its exit is needed for the proof
 emission also tries the prior control construction. For this structural candidate the comparison
 requires an improvement in at least one counted resource, with Toffolis, scratch, peak qubits,
 one- and two-qubit gates and isolated depth all equal or lower. It counts the complete
-compute, copy and reversal. The value proof uses the Toffoli and scratch priorities described above.
+compute, copy and reversal. The value proof uses the comparison described above.
 Each exit replay stops at its remaining budget. The replays use the initial residue or fresh
 symbolic residue bits. Inside the loop frame it follows only lossless conversions
 and unconditional transfers, since it has replaced the loop's computation.
@@ -881,7 +892,7 @@ Words wider than 128 bits (out fields can be) are compared bit by bit, never as 
 `modexp` of `examples/shor.c`, written as a device program (the block `{base, modulus, exponent,
 residue}`, the fixture's `powmod`), compiles at its measured budget of 100 steps to the register form's
 circuit: 962 one-qubit gates, 3,236 CNOTs, 1,552 Toffolis, 16 scratch wires (37 qubits with its interface).
-With one step less, an input ends at the budget, and the step machine's circuit has 74,162 Toffolis. With
+With one step less, an input ends at the budget, and the step machine's circuit has 66,648 Toffolis. With
 `powmod` inlined at clang `-O2`, the value proof gives the same in-place counts at the finishing budget of 99 steps.
 At 98 steps the step machine gives the budget fault for exponent 255. Tests
 (`crates/emit/tests/block_apply.rs`) compare the simulator's direct evaluation with this circuit on the
