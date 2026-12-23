@@ -427,9 +427,9 @@ fn collatz_eight_bit_budget_sweep_and_counts() {
                 let measured =
                     [counts.one_qubit, counts.two_qubit, counts.toffoli, counts.peak_qubits as u128, counts.depth];
                 let recorded = match mode {
-                    ApplyMode::Structured => [5_748, 24_222, 16_146, 12_178, 3_781],
+                    ApplyMode::Structured => [6_256, 28_232, 11_326, 5_938, 7_275],
                     ApplyMode::Automatic | ApplyMode::StepMachine | ApplyMode::OnReach => {
-                        [8_410, 53_269, 65_688, 26_888, 44_745]
+                        [13_698, 34_573, 13_194, 6_999, 7_009]
                     }
                 };
                 assert_eq!(measured, recorded);

@@ -384,16 +384,16 @@ The budgets measured on the device, at `-O0` and `-O2`: `negate` 17 and 17 steps
 program measures its fault register after every `apply` (`bq_faults_check`); with the counter's default synthetic
 bits that measurement can read a nonzero code, and then the program ends at that check, returning 4, after
 the `apply` before it and whatever the program printed until then. At seed 0 each program ends at its first
-check, before any result, after 8 gates for the thesis program, 575 for Grover and 5,758 for Shor at `-O0`; at
-seed 7 the thesis program prints its first shot and ends at its second check, after 16 gates. Whether and where
+check, before any result, after 4 gates for the thesis program, 539 for Grover and 5,758 for Shor at `-O0`; at
+seed 7 the thesis program prints its first shot and ends at its second check, after 8 gates. Whether and where
 the synthetic bits stop a program depends on the seed, so the test counts alongside a simulation (`--count-outcomes simulated`, `CountingAlongside`), whose outcomes are
 the state's: each program runs to its end with the output checks of the simulator's runs, and the test asserts
 the counts below and each seed's printed result. Measured, the same at `-O0` and `-O2` with every seed:
 
 | Program | Each `apply`'s circuit | Whole run |
 |---|---|---|
-| Thesis program (`negate`, 8 shots) | definite, 0 Toffolis, 1 scratch qubit | 40 one-qubit, 24 two-qubit, 0 Toffolis, peak 8 qubits |
-| Grover over a C predicate (`is_marked`, 12 iterations) | definite, 156 Toffolis, 175 scratch qubits | 682 one-qubit, 4,680 two-qubit, 2,016 Toffolis, peak 189 qubits |
+| Thesis program (`negate`, 8 shots) | definite, 0 Toffolis, no scratch qubit | 24 one-qubit, 8 two-qubit, 0 Toffolis, peak 7 qubits |
+| Grover over a C predicate (`is_marked`, 12 iterations) | definite, 108 Toffolis, 59 scratch qubits | 778 one-qubit, 4,728 two-qubit, 1,440 Toffolis, peak 73 qubits |
 | Shor for 15 (`modexp`, 3, 1 and 3 attempts with seeds 1, 2 and 3) | in place, 1,552 Toffolis, 16 scratch qubits | per attempt 978 one-qubit, 3,276 two-qubit, 1,552 Toffolis; peak 33 qubits |
 
 At both levels Shor's `modexp` has the register form's in-place cost. At `-O2` clang inlines

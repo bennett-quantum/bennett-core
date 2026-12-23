@@ -536,9 +536,9 @@ Depth counts layers of gates on disjoint qubits.
 
 | Construction | One-qubit gates | Two-qubit gates | Toffolis | Peak qubits | Depth |
 |---|---:|---:|---:|---:|---:|
-| Step machine (1,145 ticks after 3 definite steps) | 8,410 | 53,269 | 65,688 | 26,888 | 44,745 |
-| Saved decisions (128 decisions after 3 definite steps) | 5,748 | 24,222 | 16,146 | 12,178 | 3,781 |
-| C Collatz, saved decisions (127 loop decisions at `B = 1,151`) | 11,332 | 29,889 | 16,106 | 12,335 | 6,582 |
+| Step machine (1,145 ticks after 3 definite steps) | 13,698 | 34,573 | 13,194 | 6,999 | 7,009 |
+| Saved decisions (128 decisions after 3 definite steps) | 6,256 | 28,232 | 11,326 | 5,938 | 7,275 |
+| C Collatz, saved decisions (127 loop decisions at `B = 1,151`) | 11,008 | 28,705 | 11,256 | 5,903 | 7,680 |
 
 Run `cargo test -p bennett-emit --test apply collatz_eight_bit_budget_sweep_and_counts -- --ignored --exact --nocapture`
 to repeat the sweep and counts.

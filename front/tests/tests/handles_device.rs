@@ -392,15 +392,10 @@ fn the_thesis_program_runs_on_the_device() {
     for counted in &counts {
         assert!(results(&counted.console).iter().all(|line| correlated(line)), "{counted:?}");
     }
-    // Measured: negate is a definite circuit of no Toffoli and one scratch qubit; the whole run 40 one-qubit and 24
-    // two-qubit gates, at most 8 qubits live.
-    let row = |seed, console| Row {
-        seed,
-        apply: (0, 1, Construction::Definite),
-        applies: 8,
-        totals: (40, 24, 0, 8),
-        console,
-    };
+    // Measured: negate is a definite circuit of no Toffoli and no scratch qubit; the whole run 24 one-qubit and 8
+    // two-qubit gates, at most 7 qubits live.
+    let row =
+        |seed, console| Row { seed, apply: (0, 0, Construction::Definite), applies: 8, totals: (24, 8, 0, 7), console };
     let shots = |q: [u8; 8]| -> String {
         q.iter().enumerate().map(|(k, q)| format!("shot {k}: q = {q}, r = {}\n", 1 - q)).collect()
     };
@@ -440,13 +435,13 @@ fn grover_over_a_c_predicate_runs_on_the_device() {
     for counted in &counts {
         assert_eq!(results(&counted.console), expected, "{counted:?}");
     }
-    // Measured: is_marked is a definite circuit of 156 Toffolis on 175 scratch qubits; the whole run 682 one-qubit,
-    // 4,680 two-qubit and 2,016 Toffoli gates, at most 189 qubits live.
+    // Measured: is_marked is a definite circuit of 108 Toffolis on 59 scratch qubits; the whole run 778 one-qubit,
+    // 4,728 two-qubit and 1,440 Toffoli gates, at most 73 qubits live.
     let row = |seed| Row {
         seed,
-        apply: (156, 175, Construction::Definite),
+        apply: (108, 59, Construction::Definite),
         applies: 12,
-        totals: (682, 4_680, 2_016, 189),
+        totals: (778, 4_728, 1_440, 73),
         console: "iterations 12, measured 235, is_marked = 1\n".to_string(),
     };
     assert_rows("grover", &counts, &[row(1), row(2), row(3)]);
