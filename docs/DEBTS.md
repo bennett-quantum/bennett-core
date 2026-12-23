@@ -165,9 +165,6 @@ The handle interface's front end ([The declaration check](design/front.md#the-de
   qubits) already stops at a load without a proved address bound. Listing the inputs
   is no route, since it costs as much as the search. Route: bounds on loop passes from ranges and known bits along the emitted
   order, with the database image as definite data.
-- **Waiting at joins can take more scratch.** Of the step machine's two circuits the one with fewer Toffolis is kept. On the
-  SQLite predicate over 16 rows that is 39,904 scratch qubits instead of 39,489, for 68,715 Toffolis instead of
-  617,284. Route: none planned; it is the order in which costs are compared.
 - **The modular value proof enumerates up to eight independent exponent qubits.** Wider inputs, or
   recurrences that cannot be followed with exact value transfers and fixed-address memory operations,
   use the existing lowering. Route: reuse common facts along edges without enumerating the entire
