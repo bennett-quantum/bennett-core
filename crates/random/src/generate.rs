@@ -936,7 +936,10 @@ impl<'a> Body<'a> {
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::program;
+    use rand::SeedableRng;
+    use rand_chacha::ChaCha8Rng;
+
+    use super::{Body, FLAVOURS, Return, Value, modular_program, program, split};
     use crate::check::{Status, budgets, check};
 
     #[test]
@@ -1024,5 +1027,88 @@ mod tests {
         // Results, budgets that end inputs and other faults each have a good share.
         let all: usize = cut.iter().sum();
         assert!(cut.iter().all(|&part| part * 50 > all), "{cut:?}");
+    }
+
+    /// The texts one kind of statement gives in 300 draws, after a value of 8 and one of 3 bits.
+    fn drawn(statement: impl Fn(&mut Body<'_>)) -> Vec<String> {
+        let one = |number| {
+            let mut rng = ChaCha8Rng::seed_from_u64(9);
+            rng.set_stream(number);
+            let mut body = Body::new(&mut rng, Vec::new(), Return::Integer(8), FLAVOURS[2]);
+            body.values = [("%a", 8), ("%b", 3)].map(|(name, width)| Value { name: name.to_owned(), width }).into();
+            statement(&mut body);
+            body.text
+        };
+        (0..300).map(one).collect()
+    }
+
+    /// Each kind of statement has all its forms, in at least 1 of 100 draws. A form that is no longer drawn hides the
+    /// errors of its circuits, and a run says nothing of it.
+    #[test]
+    fn each_kind_of_statement_is_drawn_in_all_its_forms() {
+        let has = |texts: &[String], forms: &[&[&str]]| {
+            for form in forms {
+                let count = texts.iter().filter(|text| form.iter().all(|word| text.contains(word))).count();
+                assert!(count >= 3, "{count} of 300 with {form:?}, as in\n{}", texts[0]);
+            }
+        };
+        has(&drawn(|body| body.branch(0)), &[&["br %"], &["br %", "    br b4("], &["fault unreachable"]]);
+        has(&drawn(|body| body.switch(0)), &[&["switch i8", "0: "], &["switch i3", "1: "], &["2: "], &["3: "]]);
+        has(
+            &drawn(|body| body.repeat(0)),
+            &[&["icmp uge", "add i"], &["icmp eq", "lshr"], &["icmp sgt", "sub i"], &["zext i8", "i64 %"]],
+        );
+        has(
+            &drawn(|body| body.scan("%a", 8)),
+            &[&["load i8"], &["load i16", "shl i64"], &["store i8"], &["store i16"]],
+        );
+        has(&drawn(|body| body.spread()), &[&["mul i8", "add i8"]]);
+        has(
+            &drawn(|body| body.stop()),
+            &[
+                &["fault unreachable"],
+                &["fault out_of_memory"],
+                &["effect 65"],
+                &["alloca 4096"],
+                &["stackrestore 8"],
+                &["exit i8 3"],
+                &["load i16"],
+                &["load i8"],
+            ],
+        );
+        let plain =
+            drawn(|body| body.stop()).iter().filter(|text| text.contains("ret ") && !text.contains("= load")).count();
+        assert!(plain > 100, "{plain} of 300 only return");
+        has(
+            &drawn(|body| body.arithmetic()),
+            &[
+                &["= add"],
+                &["= sub"],
+                &["= and"],
+                &["= or"],
+                &["= xor"],
+                &["= mul"],
+                &["= shl"],
+                &["= lshr"],
+                &["= ashr"],
+            ],
+        );
+        has(&drawn(|body| body.arithmetic()), &[&["= udiv"], &["= urem"], &["= sdiv"], &["= srem"], &["= select"]]);
+        // The passes of a loop: a small number, a part of the input, or all of it.
+        let limits = drawn(|body| {
+            let (limit, short) = body.limit(8);
+            body.text += &format!("{limit} {short}");
+        });
+        has(&limits, &[&["1 true"], &["2 true"], &["3 true"], &["and i8", "true"], &["false"]]);
+        let params = drawn(|body| body.text = format!("{:?}", body.join_params()));
+        has(&params, &[&["[8]"], &["[4]"], &["[16]"], &["[8, 8]"], &["[4, 16]"]]);
+        let widths = drawn(|body| body.text = format!("{:?} {}", split(body.rng, 3), body.names));
+        has(&widths, &[&["[8] "], &["[2] "], &["[1, "], &[", 1] "], &["[2, 3"]]);
+        let modular = drawn(|body| body.text = modular_program(body.rng));
+        has(
+            &modular,
+            &[&["br %low, update, latch"], &["br %low, latch(%old), update"], &["br %empty, finish(%old), pass"]],
+        );
+        assert!(modular.iter().filter(|text| !text.contains("%low")).count() >= 6);
     }
 }

@@ -12,8 +12,9 @@ use std::sync::mpsc::sync_channel;
 use std::time::Instant;
 
 use bennett_emit::{ApplyMode, Construction};
+use bennett_exec::GateBlock;
 
-use crate::check::{Checked, Counts, Status, budgets, check};
+use crate::check::{Checked, Counts, Status, budgets, check, check_with};
 use crate::generate::program;
 
 /// Failing programs printed in full.
@@ -48,11 +49,20 @@ fn line(status: &Status) -> String {
 
 /// The `check` command: one line for each circuit of one program, the budget and the mode as its key.
 pub fn one(text: &str, number: u64, budget: Option<u64>) -> Result<bool, String> {
+    one_with(text, number, budget, |_| None)
+}
+
+fn one_with(
+    text: &str,
+    number: u64,
+    budget: Option<u64>,
+    replace: impl Fn(&GateBlock) -> Option<GateBlock>,
+) -> Result<bool, String> {
     let module = bennett_ir::load(text).map_err(|error| error.to_string())?;
     let chosen = budget.map_or_else(|| budgets(&module, number), |budget| Ok(vec![budget]))?;
     let mut good = true;
     for budget in chosen {
-        for row in check(&module, budget)?.rows {
+        for row in check_with(&module, budget, &replace)?.rows {
             println!("{budget}.{:?}\t{}", row.mode, line(&row.status));
             if let Status::Wrong(part, text, ..) = &row.status {
                 println!("  {part:?} {text}");
@@ -100,6 +110,8 @@ pub fn run(seed: u64, numbers: Range<u64>, out: Option<&Path>, jobs: Option<usiz
             });
         }
         drop(sender);
+        // Dropped with this closure, so that after an error no thread waits to send.
+        let results = results;
         // The lines go out in the programs' order; a program waits here only for slower ones before it.
         let mut waiting = BTreeMap::new();
         for number in numbers.clone() {
@@ -233,9 +245,12 @@ impl Summary {
 
 #[cfg(test)]
 mod tests {
-    use bennett_emit::Construction;
+    use std::cell::Cell;
 
-    use super::{Done, Summary, one, run};
+    use bennett_emit::Construction;
+    use bennett_exec::GateBlock;
+
+    use super::{Done, Summary, one, one_with, run};
     use crate::check::{Checked, Counts, MODES, Part, Row, Status};
     use crate::generate::program;
 
@@ -325,5 +340,15 @@ mod tests {
         assert_eq!(one(&text, 0, None), Ok(true));
         assert_eq!(one(&text, 0, Some(9)), Ok(true));
         assert!(one("no program", 0, None).is_err());
+        // One wrong circuit among right ones, the first or the last, makes the answer false.
+        for wrong in [0, 1] {
+            let seen = Cell::new(0);
+            let replace = |_: &GateBlock| {
+                seen.set(seen.get() + 1);
+                (seen.get() == wrong + 1).then(|| GateBlock::from_ops("empty", []))
+            };
+            assert_eq!(one_with(&text, 0, Some(9), replace), Ok(false));
+            assert_eq!(seen.get(), 2);
+        }
     }
 }
