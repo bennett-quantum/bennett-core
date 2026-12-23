@@ -80,7 +80,7 @@ The reasons record conditional handling and current debts. Native differential t
 `crates/random` generates device programs that `apply` a function to at most eight qubits, compiles each `apply` at several step
 budgets in the modes `Automatic` and `StepMachine`, and compares every circuit with direct evaluation on
 every input: the result, the fault code, unchanged inputs, zero scratch, and destinations that do not start at zero.
-Run it on a change of the gate emitter; it is not part of `scripts/check.sh`.
+Run it on a change of the gate emitter; `scripts/check.sh` runs only the tool's own tests.
 
 ```sh
 cargo run --release -p bennett-random -- run --seed 1 --count 5000 --out new.tsv

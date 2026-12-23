@@ -28,7 +28,7 @@ The C runtimes are vendored. Cargo downloads its dependencies.
 
 `scripts/check.sh` runs the tree guards and the four checks:
 
-1. `cargo test --locked`
+1. `cargo test --locked`, and the tests of the random-program tool (`-p bennett-random`)
 2. `cargo clippy --locked --all-targets -- -D warnings` (and the two further Clippy runs in the script)
 3. `cargo fmt --check`
 4. `front/test.sh`
