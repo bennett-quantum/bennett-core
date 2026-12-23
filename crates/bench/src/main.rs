@@ -328,6 +328,25 @@ entry:
     }
 
     #[test]
+    fn the_destination_starts_at_zero_and_at_alternate_bits() {
+        let (mut circuit, direct) = compiled(PROGRAM, 1, ApplyMode::Automatic).expect("a circuit").remove(0);
+        let circuit = &mut circuit.0;
+        let ops = circuit.compiled.block.ops().to_vec();
+        let [result, fault] = [0, 1].map(|field: usize| circuit.interface.outputs[field].start);
+        // Each error acts only on destinations that start so: bit 0 is 0; bit 0 is 1 and bit 1 is 0; bit 2 is 1.
+        for error in [
+            vec![flip(fault, &[]), flip(fault, &[result])],
+            vec![flip(fault, &[result]), flip(fault, &[result, result + 1])],
+            vec![flip(fault, &[result + 2])],
+        ] {
+            let mut changed = ops.clone();
+            changed.splice(1..1, error);
+            circuit.compiled.block = GateBlock::from_ops("changed", changed);
+            check::check(circuit, &direct).expect_err("a wrong circuit");
+        }
+    }
+
+    #[test]
     fn a_step_machine_reports_its_ticks_and_other_constructions_none() {
         // Without the branch on the input there is nothing to dispatch.
         let straight = PROGRAM.replace("br %small, good, bad", "br good");
