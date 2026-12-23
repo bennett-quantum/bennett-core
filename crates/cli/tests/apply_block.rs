@@ -284,7 +284,7 @@ fn the_openqasm_file_replays_to_the_direct_evaluation() {
     let replay = Replay::run(&lines).expect("the writer's statements");
     assert_eq!(replay.registers.iter().map(|(_, width)| *width).take(3).collect::<Vec<_>>(), [2, 2, 5]);
     assert!(largest_difference(&replay.state, &expected) < 1e-12, "{:?}\n{expected:?}", replay.state);
-    assert_eq!(replay.gates, [8, 8, 2], "{file}");
+    assert_eq!(replay.gates, [6, 6, 2], "{file}");
 
     let counted = bennett(&["--device", "count", "--count-outcomes", "simulated", COHERENT]);
     let counted = text(&counted);
