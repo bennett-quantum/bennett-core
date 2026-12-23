@@ -454,7 +454,7 @@ fn control_and_step_machine_counts() {
         3,
         &[Argument::Value(3)],
         ORDINARY_LOOP_STEPS,
-        [[392, 432, 192, 117, 457], [100, 198, 78, 61, 140]],
+        [[392, 432, 192, 117, 457], [128, 138, 64, 54, 151]],
     );
     count_routes("meeting routes", MEETING_ROUTES, 1, &[], 3, [[3, 0, 0, 14, 1], [6, 6, 0, 14, 12]]);
     for (width, recorded) in [
@@ -473,7 +473,7 @@ fn control_and_step_machine_counts() {
         5,
         &[],
         NESTED_SHIFTS_STEPS,
-        [[256, 264, 215, 135, 291], [80, 62, 38, 49, 78]],
+        [[256, 264, 215, 135, 291], [80, 58, 40, 49, 76]],
     );
     count_routes(
         "draining shifts",

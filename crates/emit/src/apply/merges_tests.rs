@@ -4,6 +4,7 @@ use bennett_exec::Wire;
 
 use super::bits::{Bit, Circuit, ONE, ZERO};
 use super::merges::{Facts, Held, Merges, Value};
+use super::replay::Replay;
 use super::truth::{Table, Tables};
 
 /// The guards of three routes and two other bits.
@@ -193,5 +194,21 @@ fn a_late_choice_gives_the_same_value() {
             [found, bit(GUARDS[1]), bit(GUARDS[2]), bit(A), bit(B)].map(|bit| tables.bit(bit)[0]);
         let expected = two | !(one & !b | !one & a);
         assert_eq!((found ^ expected) & tables.assignments()[0], 0, "inner first: {inner_first}");
+    }
+}
+
+/// `B` is 0 on the second route, where its guard makes it so. The replay sees it, and nothing is left to choose.
+#[test]
+fn a_replay_gives_the_constants_of_a_route() {
+    for (inputs, expected) in [(None, 1), (Replay::new(0..INPUTS), 0)] {
+        let mut circuit = Circuit::new(INPUTS);
+        let zero_there = circuit.and(bit(B), bit(GUARDS[1]).not());
+        let before = toffolis(&circuit);
+        let mut merges = Merges::new(inputs);
+        let routes = merges.routes(vec![Some(bit(GUARDS[0])), Some(bit(GUARDS[1]))]);
+        let merged = merges.merge(routes, vec![one(ZERO), one(zero_there)]);
+        let read = merges.word(&mut circuit, &merged)[0];
+        assert_eq!(toffolis(&circuit) - before, expected);
+        assert_eq!(read.is_zero(), expected == 0);
     }
 }

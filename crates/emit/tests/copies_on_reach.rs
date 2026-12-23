@@ -846,5 +846,5 @@ meet(i8 %m, i4 %n):
     ret 1
 }";
     let costs = check(source, 4, 15, |_| Ok(1));
-    assert_eq!(costs, [[20, 12]; 3]);
+    assert_eq!(costs, [[12, 7]; 3]);
 }

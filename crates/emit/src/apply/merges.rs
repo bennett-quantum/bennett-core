@@ -7,6 +7,7 @@ use imbl::ordmap::{DiffItem, OrdMap};
 
 use super::bits::{Bit, Circuit, ONE, Word, ZERO};
 use super::identity::{Identity, Source};
+use super::replay::Replay;
 
 /// A bit of a program point's state. It has a meaning only for the inputs at that point.
 #[derive(Clone, Copy, Debug)]
@@ -179,11 +180,16 @@ struct Merge {
 
 #[derive(Clone, Default)]
 pub(super) struct Merges {
+    pub(super) replay: Option<Replay>,
     routes: Vec<Routes>,
     merges: Vec<Merge>,
 }
 
 impl Merges {
+    pub(super) fn new(replay: Option<Replay>) -> Self {
+        Self { replay, ..Self::default() }
+    }
+
     pub(super) fn routes(&mut self, guards: Vec<Option<Bit>>) -> RoutesId {
         self.routes_with(guards, Vec::new())
     }
@@ -272,7 +278,7 @@ impl Merges {
                 }
             }
             if pending.len() == waiting {
-                let bit = self.routes[routes.0 as usize].choose(circuit, &bits);
+                let bit = self.routes[routes.0 as usize].choose(circuit, &bits, self.replay.as_mut());
                 self.merges[merge as usize].chosen.insert(index, bit);
                 pending.pop();
             }
@@ -319,13 +325,23 @@ impl Terms {
 impl Routes {
     /// `bits[route]` for the inputs of each route, and anything for an input that takes none of them. It takes
     /// one Toffoli for each different qubit value after the first, or for each one if some route has a literal.
-    fn choose(&mut self, circuit: &mut Circuit, bits: &[Bit]) -> Bit {
+    fn choose(&mut self, circuit: &mut Circuit, bits: &[Bit], mut replay: Option<&mut Replay>) -> Bit {
         if bits[1..].iter().all(|bit| bit.same_value(bits[0])) {
             return bits[0];
         }
         // Where a route knows a bit, a constant or a source known there can stand for it. The cheapest of these
         // choices counts, and the first of them, so that a value keeps its source where it can.
-        let known: Vec<_> = bits.iter().enumerate().map(|(route, &bit)| self.known(route, bit)).collect();
+        let known: Vec<_> = bits
+            .iter()
+            .enumerate()
+            .map(|(route, &bit)| {
+                let bit = self.known(route, bit);
+                match (&mut replay, self.guards[route]) {
+                    (Some(replay), Some(guard)) => replay.known(circuit, bit, guard),
+                    (_, _) => bit,
+                }
+            })
+            .collect();
         let plain = Terms::new(bits);
         let through: Vec<_> = plain.sources.values().map(|&(source, _)| self.through(source, bits, &known)).collect();
         let choices = [plain].into_iter().chain(through.iter().chain([&known]).map(|bits| Terms::new(bits)));

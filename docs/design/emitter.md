@@ -614,7 +614,15 @@ common supersequence of the inputs' paths, which is NP-hard to find for many inp
 
 With at most eight input qubits the gates are replayed on every input. A point, a branch, a switch edge or a call
 target that no input takes is dropped, in every order and whether calls are planned or copied on reach. The only edge
-left still tells its inputs what the condition was. With more input qubits, a loop without a bound that the known bits
+left still tells its inputs what the condition was.
+
+The replay also shows which bits have the same value for every input at a point. A step reads such a bit as a constant
+(`Memory::read`), so an addition, a product or a test takes gates only for the bits that differ there. A
+merge reads a route's bit as a constant if all inputs of that route agree on it. No other input can notice: the
+gates of a step and the choice of a merge have a meaning only for the inputs at the point. This is the analysis of
+**Widths** below without its trial emission: the tables are there already, one for each gate emitted.
+
+With more input qubits, a loop without a bound that the known bits
 show is followed until the budget: on one clock that is at most one pass for each step, but waiting inputs can go
 through nested loops once for each combination of passes. So neither order may write much more than the other needs.
 The work, in bits written as [below](#two-ways-to-copy-calls), has a limit that starts at the size of the module's

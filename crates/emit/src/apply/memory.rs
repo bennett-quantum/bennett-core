@@ -10,7 +10,8 @@ use imbl::ordmap::{DiffItem, OrdMap};
 use super::allowance::record;
 use super::bits::{Bit, Circuit, Word, ZERO, constant, definite};
 use super::merges::{Held, Merges, RoutesId, Value};
-use super::truth::{Table, Tables, assigned};
+use super::replay::Replay;
+use super::truth::Table;
 use super::{ApplyInput, Argument, arithmetic};
 
 pub(super) const DISPATCH_REQUIRED: &str = "private memory in the step machine";
@@ -85,7 +86,6 @@ pub(super) struct Memory<'a> {
     pub(super) bytes: Bytes,
     pub(super) merges: Merges,
     counts: MemoryCounts,
-    proof: Option<AddressProof>,
 }
 
 impl<'a> Memory<'a> {
@@ -94,9 +94,8 @@ impl<'a> Memory<'a> {
             base: input.memory,
             declarations: &input.module.data,
             bytes: Bytes::new(),
-            merges: Merges::default(),
+            merges: Merges::new(Replay::new(register_wires(input.args))),
             counts: MemoryCounts::default(),
-            proof: AddressProof::new(register_wires(input.args)),
         }
     }
 
@@ -106,7 +105,7 @@ impl<'a> Memory<'a> {
         for (address, byte) in bytes {
             self.bytes.insert(address, Value::now(byte));
         }
-        self.proof = AddressProof::new(inputs);
+        self.merges.replay = Replay::new(inputs);
     }
 
     /// The current bits of each field `(address, bits)`, in order: the fields' values as the private memory
@@ -129,20 +128,23 @@ impl<'a> Memory<'a> {
 
     /// The values `word` has on the inputs with `guard` set, if the gates can be replayed on every input.
     pub(super) fn possible(&mut self, circuit: &Circuit, word: &[Bit], guard: Bit) -> Option<BTreeSet<u128>> {
-        match self.proof.as_mut()?.values_under(circuit, word, guard) {
-            Ok(values) => values,
-            Err(_) => Some(BTreeSet::new()),
-        }
+        self.merges.replay.as_mut()?.values(circuit, word, guard)
+    }
+
+    /// Reads `held`: the bit itself, or its value if the replay gives the same for every input with `guard` set.
+    pub(super) fn read(&mut self, circuit: &mut Circuit, held: Held, guard: Bit) -> Bit {
+        let bit = self.merges.read(circuit, held);
+        self.merges.replay.as_mut().map_or(bit, |replay| replay.known(circuit, bit, guard))
     }
 
     /// The inputs with `guard` set, if the gates can be replayed on every input.
     pub(super) fn inputs(&mut self, circuit: &Circuit, guard: Bit) -> Option<Table> {
-        self.proof.as_mut()?.active(circuit, guard).unwrap_or_else(|_| Some(Table::default()))
+        self.merges.replay.as_mut()?.inputs(circuit, guard)
     }
 
     /// The bits the replay writes for each gate.
     pub(super) fn replay_bits(&self) -> u64 {
-        self.proof.as_ref().map_or(0, |_| record::<Table>(1))
+        self.merges.replay.as_ref().map_or(0, |_| record::<Table>(1))
     }
 
     pub(super) fn counts(&self) -> MemoryCounts {
@@ -156,7 +158,9 @@ impl<'a> Memory<'a> {
     // A speculative exit uses arbitrary symbolic residue wires. Address replay
     // cannot evaluate those wires, so it may only use the symbolic address bounds.
     pub(super) fn fork_for_exit(&self) -> Self {
-        Self { counts: MemoryCounts::default(), proof: None, ..self.clone() }
+        let mut fork = Self { counts: MemoryCounts::default(), ..self.clone() };
+        fork.merges.replay = None;
+        fork
     }
 
     fn access(
@@ -170,7 +174,13 @@ impl<'a> Memory<'a> {
         let address = if let Some(address) = definite(address) {
             address as u64
         } else {
-            self.proof.as_mut().ok_or(AccessError::Address)?.constant_under(circuit, address, guard)?
+            let values = self.possible(circuit, address, guard).ok_or(AccessError::Address)?;
+            let mut values = values.into_iter();
+            match (values.next(), values.next()) {
+                (Some(address), None) => address as u64,
+                (Some(_), Some(_)) => return Err(AccessError::Address),
+                (None, _) => return Err(AccessError::Inactive),
+            }
         };
         Ok((address, base.read(address, width).map_err(AccessError::Fault)?))
     }
@@ -367,9 +377,7 @@ impl<'a> Memory<'a> {
         width: Width,
         last: u64,
     ) -> Result<(Vec<u64>, bool), AccessError> {
-        if let Some(proof) = &mut self.proof
-            && let Some(values) = proof.values_under(circuit, address, guard)?
-        {
+        if let Some(values) = self.possible(circuit, address, guard) {
             let addresses: Vec<_> = values.into_iter().map(|value| value as u64).collect();
             let outside = addresses.last().is_some_and(|&address| address > last);
             return Ok((addresses.into_iter().take_while(|&address| address <= last).collect(), outside));
@@ -441,60 +449,4 @@ pub(super) fn register_wires(args: &[Argument]) -> impl Iterator<Item = Wire> + 
         Argument::Register(wires) => wires.clone(),
         Argument::Value(_) => 0..0,
     })
-}
-
-// Replay forward gates in parallel over every assignment of a small interface.
-// This can prove an address constant only on the inputs executing its access.
-#[derive(Clone)]
-struct AddressProof {
-    tables: Tables,
-    read_gates: usize,
-}
-
-impl AddressProof {
-    fn new(wires: impl IntoIterator<Item = Wire>) -> Option<Self> {
-        Some(Self { tables: Tables::new(wires)?, read_gates: 0 })
-    }
-
-    fn active(&mut self, circuit: &Circuit, guard: Bit) -> Result<Option<Table>, AccessError> {
-        if !circuit.fits() {
-            return Ok(None);
-        }
-        for gate in &circuit.forward_gates()[self.read_gates..] {
-            // Gate replay follows the physical operands and changes to those wires.
-            self.tables.flip(gate.target, &gate.controls);
-        }
-        self.read_gates = circuit.forward_len();
-        let (guard, assignments) = (self.tables.bit(guard), self.tables.assignments());
-        let mask = std::array::from_fn(|word| guard[word] & assignments[word]);
-        if mask == Table::default() {
-            return Err(AccessError::Inactive);
-        }
-        Ok(Some(mask))
-    }
-
-    fn values_under(
-        &mut self,
-        circuit: &Circuit,
-        word: &[Bit],
-        guard: Bit,
-    ) -> Result<Option<BTreeSet<u128>>, AccessError> {
-        let Some(mask) = self.active(circuit, guard)? else { return Ok(None) };
-        let tables: Vec<_> = word.iter().map(|&bit| self.tables.bit(bit)).collect();
-        let mut values = BTreeSet::new();
-        for assignment in assigned(&mask) {
-            values.insert(tables.iter().enumerate().fold(0, |value, (bit, table)| {
-                value | u128::from(table[assignment / 64] >> (assignment % 64) & 1) << bit
-            }));
-        }
-        Ok(Some(values))
-    }
-
-    fn constant_under(&mut self, circuit: &Circuit, word: &[Bit], guard: Bit) -> Result<u64, AccessError> {
-        let mask = self.active(circuit, guard)?.ok_or(AccessError::Address)?;
-        word.iter().enumerate().try_fold(0, |acc, (bit, &value)| {
-            let one = self.tables.known(value, mask).ok_or(AccessError::Address)?;
-            Ok(acc | u64::from(one) << bit)
-        })
-    }
 }

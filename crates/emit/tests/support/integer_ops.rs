@@ -115,7 +115,7 @@ done(i3 %result):
             memory: None,
             scratch_start: 14,
         };
-        let compiled = compile_apply_with(input.clone(), ApplyMode::Automatic).expect("emit the countdown");
+        let compiled = compile_apply_with(input.clone(), ApplyMode::Structured).expect("emit the countdown");
         assert_eq!(compiled.construction, Construction::SavedDecisions { decisions: 1 + (budget - 4) / 6 });
         super::check(&compiled, 6, 8, |x| executor_result(&input, 3, &[(x & 7) as u64, (x >> 3) as u64]));
     }

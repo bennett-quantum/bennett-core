@@ -179,6 +179,7 @@ fn drive<'a>(
         taken: Taken::new(),
         remaining: start.remaining,
         steps: Steps::NONE,
+        enabled: start.enabled,
         copies: Copies::default(),
         zeros: BTreeMap::new(),
     };
@@ -222,6 +223,7 @@ fn drive<'a>(
         }
         machine.circuit.sources.round(rounds - 1);
         machine.steps = state.steps.clone();
+        machine.enabled = enabled;
         machine.step(point, enabled, state)?;
     }
     Ok(Emitted { copies: machine.copies, rounds, cost: [0, 0] })
@@ -239,6 +241,8 @@ struct Machine<'m, 'a, 'b> {
     remaining: u64,
     /// The steps that the inputs at the current point took before.
     steps: Steps,
+    /// The bit that is set for the inputs at the current point.
+    enabled: Bit,
     copies: Copies,
     /// The words of the slots at entry, by width.
     zeros: BTreeMap<usize, Value>,
@@ -530,19 +534,23 @@ impl<'a> Machine<'_, 'a, '_> {
             (_, Some(constant)) => (left, constant),
             (Some(constant), None) => (right, constant),
             (None, None) => {
-                let [left, right] = [left, right].map(|bit| self.memory.merges.read(self.circuit, bit));
+                let [left, right] = [left, right].map(|bit| self.read(bit));
+                if let Some(result) = [(left, right), (right, left)]
+                    .into_iter()
+                    .find_map(|(bit, other)| other.literal().map(|constant| masked(op, Held::Now(bit), constant)))
+                {
+                    return result;
+                }
                 let result = arithmetic::binary(self.circuit, op, &[left], &[right]).expect("a bitwise operation");
                 return Held::Now(result[0]);
             }
         };
-        // The constant that decides the result alone is 0 for an AND and 1 for an OR.
-        if op == BinOp::Xor {
-            bit.with_flip(constant)
-        } else if constant == (op == BinOp::Or) {
-            Held::Now(Bit::Constant(constant))
-        } else {
-            bit
-        }
+        masked(op, bit, constant)
+    }
+
+    /// The bit itself, or its value if every input at the current point has the same.
+    fn read(&mut self, bit: Held) -> Bit {
+        self.memory.read(self.circuit, bit, self.enabled)
     }
 
     /// The inputs whose access succeeded, and its value. The others stop.
@@ -577,7 +585,7 @@ impl<'a> Machine<'_, 'a, '_> {
     fn call(&mut self, point: Point, enabled: Bit, state: State) {
         let called = self.program.call(point, |target| {
             let bits = bits(self.program, &self.memory.merges, point, &state, target);
-            bits.into_iter().map(|bit| state.facts.apply(self.memory.merges.read(self.circuit, bit))).collect()
+            bits.into_iter().map(|bit| state.facts.apply(self.memory.read(self.circuit, bit, self.enabled))).collect()
         });
         match called {
             Call::None => {}
@@ -615,8 +623,8 @@ impl<'a> Machine<'_, 'a, '_> {
         if !self.program.frame_fits(child) {
             return self.fault(enabled, Fault::StackOverflow);
         }
-        let stack = state.frames.stack().map(|[current, _]| self.memory.merges.word(self.circuit, current));
-        let stack = stack.map(|current| {
+        let stack = state.frames.stack().is_some().then(|| {
+            let [current, _] = self.stack(&state);
             let (top, failed) = self.program.reserve_frame(self.circuit, child, &current);
             enabled = self.check(enabled, &mut state.facts, failed, Fault::StackOverflow);
             Value::now(top)
@@ -642,11 +650,7 @@ impl<'a> Machine<'_, 'a, '_> {
             Terminator::Jump(target) => self.jump(point, enabled, state, target),
             Terminator::Branch { cond, if_true, if_false } => {
                 let condition = self.word(point, &state, cond)[0];
-                let known = condition.literal().or_else(|| {
-                    let values = self.memory.possible(self.circuit, &[condition], enabled)?;
-                    (values.len() == 1).then(|| values.contains(&1))
-                });
-                if let Some(value) = known {
+                if let Some(value) = condition.literal() {
                     self.assume(point, &mut state, cond, value);
                     self.jump(point, enabled, state, if value { if_true } else { if_false });
                 } else {
@@ -779,13 +783,14 @@ impl<'a> Machine<'_, 'a, '_> {
 
     fn stack(&mut self, state: &State) -> [Word; 2] {
         let stack = state.frames.stack().expect(STACK);
-        stack.each_ref().map(|pointer| self.memory.merges.word(self.circuit, pointer))
+        let stack = stack.each_ref().map(|pointer| self.memory.merges.bits(pointer).collect::<Vec<_>>());
+        stack.map(|bits| bits.into_iter().map(|bit| self.read(bit)).collect())
     }
 
     /// The operand's value, chosen now.
     fn word(&mut self, point: Point, state: &State, operand: &Operand) -> Word {
         let bits = self.bits(point, state, operand);
-        bits.into_iter().map(|bit| state.facts.apply(self.memory.merges.read(self.circuit, bit))).collect()
+        bits.into_iter().map(|bit| state.facts.apply(self.read(bit))).collect()
     }
 
     fn bits(&self, point: Point, state: &State, operand: &Operand) -> Vec<Held> {
@@ -800,6 +805,18 @@ impl<'a> Machine<'_, 'a, '_> {
             }
             Operand::Slot(_) | Operand::Const(_) => Value::new(self.bits(point, state, operand)),
         }
+    }
+}
+
+/// The bitwise operation of `bit` and a constant.
+fn masked(op: BinOp, bit: Held, constant: bool) -> Held {
+    // The constant that decides the result alone is 0 for an AND and 1 for an OR.
+    if op == BinOp::Xor {
+        bit.with_flip(constant)
+    } else if constant == (op == BinOp::Or) {
+        Held::Now(Bit::Constant(constant))
+    } else {
+        bit
     }
 }
 

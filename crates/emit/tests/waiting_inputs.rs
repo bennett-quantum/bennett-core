@@ -132,7 +132,36 @@ fn routes_of_different_length_meet_in_every_pass() {
     let toffolis = check(PASSES, &[4], |x| {
         Ok((0..4).fold(x[0], |sum, bit| if x[0] >> bit & 1 == 1 { ((sum * 3 + 7) & 255) ^ 9 } else { sum }))
     });
-    assert_eq!(toffolis, 130);
+    assert_eq!(toffolis, 120);
+}
+
+/// Inputs below 2 have three 0 bits, so their product and sum are wires. The Toffolis left are the tests of the two
+/// branches, twice each for their inverse, and one for the copy of the result.
+#[test]
+fn a_bit_that_is_the_same_for_every_input_at_a_point_is_a_constant() {
+    let source = "func @f(i4 %x) -> i8 {
+entry:
+    %w = zext i4 %x to i8
+    %small = icmp ult i4 %x, 2
+    br %small, square, other
+square:
+    %s = mul i8 %w, %w
+    %t = add i8 %s, %w
+    br last(%t)
+last(i8 %u):
+    ret %u
+other:
+    %odd = trunc i4 %x to i1
+    br %odd, done(i8 1), even
+even:
+    br next
+next:
+    br done(i8 0)
+done(i8 %r):
+    ret %r
+}";
+    let toffolis = check(source, &[4], |x| Ok(if x[0] < 2 { x[0] * x[0] + x[0] } else { x[0] & 1 }));
+    assert_eq!(toffolis, 4 + 2 + 1);
 }
 
 /// A division by zero, a refused effect and a return follow a meeting of inputs with different numbers of steps.
@@ -283,7 +312,8 @@ entry:
     %w = zext i2 %x to i8
     %more_runs = zext i2 %x to i3
     %long = add i3 %more_runs, 3
-    br outer(i2 0, i8 1)
+    %start = add i8 %w, 1
+    br outer(i2 0, %start)
 outer(i2 %i, i8 %a):
     %mine = icmp eq i2 %i, %x
     %runs = select i3 %mine, %long, 1
@@ -302,8 +332,8 @@ done:
     %r = add i8 %d, %w
     ret %r
 }";
-    let toffolis = check(source, &[2], |x| Ok(((0..6 + x[0]).fold(1, |a, _| (a * 3 + 7) & 255) + x[0]) & 255));
-    assert_eq!(toffolis, 262);
+    let toffolis = check(source, &[2], |x| Ok(((0..6 + x[0]).fold(x[0] + 1, |a, _| (a * 3 + 7) & 255) + x[0]) & 255));
+    assert_eq!(toffolis, 116);
 }
 
 /// Only the copy out is dearer on one clock, where inputs return at two different steps and each group needs its own.
@@ -466,7 +496,7 @@ fn an_interpreter_runs_each_instruction_once() {
             let add_if_odd = |value: u64| if value & 1 == 1 { value + 3 } else { value };
             Ok(add_if_odd(add_if_odd(x[0]) >> 1))
         });
-        assert_eq!(toffolis, 12, "{form}");
+        assert_eq!(toffolis, 10, "{form}");
     }
 }
 
@@ -510,8 +540,8 @@ done:
         }
         Ok(count)
     });
-    // A circuit for each input would take fewer.
-    assert_eq!(toffolis, 341);
+    // The circuit in which inputs wait at joins, and nothing keeps them apart.
+    assert_eq!(toffolis, 89);
 }
 
 /// Interpreters of random programs, with jumps back, a jump through a table and a stack in memory: twelve instructions

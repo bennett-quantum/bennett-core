@@ -733,7 +733,7 @@ out:
     let main = module.function_named("main").expect("main");
     let mut executor = Executor::new(&module, main, &[], Options::default()).expect("start");
     let mut reports = Vec::new();
-    executor.run_emitted(&mut GateCompiler::new(ApplyMode::Automatic, |_: &str, circuit: &CompiledApply| {
+    executor.run_emitted(&mut GateCompiler::new(ApplyMode::Structured, |_: &str, circuit: &CompiledApply| {
         reports.push((circuit.construction, circuit.memory));
     }));
     assert_eq!(reports, [(Construction::SavedDecisions { decisions: 4 }, MemoryCounts::default())]);

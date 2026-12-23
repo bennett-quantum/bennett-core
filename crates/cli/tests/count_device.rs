@@ -79,11 +79,10 @@ fn counts_print_consumed_outcomes_in_order() {
 #[test]
 fn executes_and_reports_applied_loop_circuits() {
     let fixture = "../../crates/cli/tests/fixtures/count-device.bn";
-    let selected = [
-        ("auto", "saved decisions (4 decisions)", "one proved loop with fixed continuation and exit charges"),
-        ("step-machine", "step machine (17 ticks)", "step machine requested for a qubit-dependent jump"),
-    ];
-    for (mode, construction, reason) in selected {
+    // Automatic mode compiles the call both ways, and here the step machine is the cheaper.
+    for mode in ["auto", "step-machine"] {
+        let construction = "step machine (17 ticks)";
+        let reason = "step machine requested for a qubit-dependent jump";
         let args = [fixture, "--entry", "applied_countdown", "--arg", "19", "--apply-circuit", mode];
         let counted = count(&args);
         let simulated = Command::new(env!("CARGO_BIN_EXE_bennett"))

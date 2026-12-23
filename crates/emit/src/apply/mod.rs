@@ -29,6 +29,7 @@ mod products;
 #[cfg_attr(not(feature = "profile"), path = "unprofiled.rs")]
 mod profile;
 mod ranges;
+mod replay;
 mod returns;
 mod saved;
 mod selectors;
