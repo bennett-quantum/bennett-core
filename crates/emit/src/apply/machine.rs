@@ -31,7 +31,6 @@ pub(super) fn run<'a>(
     start: (Point, Bit),
     remaining: u64,
 ) -> Result<(Copies, u64), Stop> {
-    let prune = program.copies_on_reach();
     let mut counted = circuit.forward_len();
     let mut toffolis = 0;
     let state = State {
@@ -39,15 +38,8 @@ pub(super) fn run<'a>(
         bytes: std::mem::take(&mut memory.bytes),
         facts: Facts::default(),
     };
-    let mut machine = Machine {
-        circuit,
-        program,
-        memory,
-        prune,
-        next: Arrivals::new(),
-        copies: Copies::default(),
-        zeros: BTreeMap::new(),
-    };
+    let mut machine =
+        Machine { circuit, program, memory, next: Arrivals::new(), copies: Copies::default(), zeros: BTreeMap::new() };
     machine.go(start.0, start.1, state);
     let mut ticks = 0;
     for _ in 0..remaining {
@@ -82,7 +74,6 @@ struct Machine<'m, 'a, 'b> {
     program: &'m mut Program<'a>,
     /// Between steps its bytes are of no point: every state has its own.
     memory: &'m mut Memory<'b>,
-    prune: bool,
     next: Arrivals,
     copies: Copies,
     /// The words of the slots at entry, by width.
@@ -134,7 +125,7 @@ impl<'a> Machine<'_, 'a, '_> {
     }
 
     fn step(&mut self, point: Point, enabled: Bit, mut state: State) -> Result<(), Stop> {
-        if self.prune && self.memory.possible(self.circuit, &[], enabled).is_some_and(|values| values.is_empty()) {
+        if self.memory.possible(self.circuit, &[], enabled).is_some_and(|values| values.is_empty()) {
             return Ok(());
         }
         let target = self.program.indirect_target(point).map(|target| self.word(point, &state, target));
@@ -431,7 +422,7 @@ impl<'a> Machine<'_, 'a, '_> {
             Terminator::Branch { cond, if_true, if_false } => {
                 let condition = self.word(point, &state, cond)[0];
                 let known = condition.literal().or_else(|| {
-                    let values = self.prune.then(|| self.memory.possible(self.circuit, &[condition], enabled))??;
+                    let values = self.memory.possible(self.circuit, &[condition], enabled)?;
                     (values.len() == 1).then(|| values.contains(&1))
                 });
                 if let Some(value) = known {
@@ -486,9 +477,7 @@ impl<'a> Machine<'_, 'a, '_> {
     }
 
     fn switch(&mut self, point: Point, enabled: Bit, state: &State, selector: &[Bit], mut edges: Edges<'a>) {
-        if self.prune
-            && let Some(values) = self.memory.possible(self.circuit, selector, enabled)
-        {
+        if let Some(values) = self.memory.possible(self.circuit, selector, enabled) {
             edges.cases.retain(|case| values.contains(&case.value));
             if edges.cases.len() == values.len() {
                 edges.default = None;
