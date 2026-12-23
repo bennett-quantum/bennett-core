@@ -30,10 +30,13 @@ In the order the maintainer confirmed on 2026-12-22; its first step, Collatz, [i
 See [the stop](docs/records/2026-11-29-stop.md) and [the branches settled](docs/records/2026-11-30-settled-branches.md) for archived branch findings.
 
 1. **Cheaper circuits** (the goal since 2026-12-23), measured on SQLite in gates. One apply of the query of Grover over
-   16 rows has 12,267 Toffolis and 4,983 scratch qubits, checked on all 16 inputs; two such applies are one oracle
-   call. On 2026-12-22 [the first circuit](docs/records/2026-12-22-sqlite-in-gates.md) had 3,697,047 and 1,226,517. The
+   16 rows, built from this tree's sources, has 1,497 Toffolis and 1,012 scratch qubits, checked on all 16 inputs; two
+   such applies are one oracle call. The emitter runs every input at compile time to find what is the same for all of
+   them, which works up to eight input qubits, so this figure says nothing yet about a large table. On 2026-12-22
+   [the first circuit](docs/records/2026-12-22-sqlite-in-gates.md) had 3,697,047 and 1,226,517. The
    [scoreboard](docs/records/2026-12-23-measure.md#scoreboard) has a row for each step, `scripts/bench.py` measures
-   the next one, and the [profiler](docs/design/emitter.md#where-the-gates-come-from) says where its gates come from.
+   the next one, and the [profiler](docs/design/emitter.md#where-the-gates-come-from) says where its gates come
+   from.
    Then the rows for 64 and 512 with a derived lower bound.
 2. **The introductory documents,** written as a manual and not as a reference: a new `README.md`; `docs/MODEL.md`,
    the model from zero in two pages and the one place it is stated; `docs/ARCHITECTURE.md`, the path of a program
