@@ -8,7 +8,7 @@ use bennett_ir::Width;
 use num_complex::Complex64;
 use rand::{Rng, RngCore};
 
-use super::{Config, QuantumState, pick};
+use super::{Config, QuantumState, QubitRef, pick};
 
 /// A generator that always gives the same 64 bits.
 struct Constant(u64);
@@ -54,6 +54,21 @@ fn a_draw_on_the_boundary_between_two_outcomes_belongs_to_the_second() {
     // The draw one step below the boundary is the first outcome's.
     let (mut state, column) = two_equal_outcomes();
     assert_eq!(state.measure_bits(&[(column, 1)], &mut Constant(half - (1 << 11))), vec![0]);
+}
+
+/// Measured in the X basis a qubit that is 0 gives 1 for the lower half of the draws, whatever the norm of the state.
+#[test]
+fn a_draw_on_the_boundary_of_a_clearing_belongs_to_outcome_zero() {
+    let half = 1u64 << 63;
+    for (word, outcome) in [(0, true), (half - (1 << 11), true), (half, false), (u64::MAX, false)] {
+        let mut state = QuantumState::default();
+        let handle = state.allocate(Width::new(1).expect("a width"));
+        let column = state.resolve(handle).expect("live");
+        let zero = BTreeMap::from([(Config::from(vec![0u64; column + 1]), Complex64::new(2.0, 0.0))]);
+        state.replace_amplitudes(zero.clone());
+        assert_eq!(state.measure_x_and_reset(QubitRef { column, bit: 0 }, &mut Constant(word)), outcome, "{word:#x}");
+        assert_eq!(state.amplitudes(), &zero);
+    }
 }
 
 /// A weight below half the rounding unit of one half: added to one half it leaves the running sum unchanged.
