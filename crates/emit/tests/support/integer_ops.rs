@@ -193,6 +193,39 @@ fn division_and_remainder_match_the_executor_at_each_budget() {
 }
 
 #[test]
+fn signed_constant_division_matches_the_executor_at_each_budget() {
+    let args = [Argument::Register(0..8)];
+    for (operation, divisor) in [("sdiv", 24), ("sdiv", -24), ("srem", -8)] {
+        let module = load(&format!(
+            "memory 1024\nfunc @f(i8 %x) -> i8 {{\nentry:\n    \
+             %result = {operation} i8 %x, {divisor}\n    ret %result\n}}"
+        ))
+        .expect("valid signed constant arithmetic");
+        for budget in 0..=3 {
+            let input = ApplyInput {
+                module: &module,
+                callee: module.function_named("f").expect("callee"),
+                args: &args,
+                out: 8..16,
+                fault: 16..21,
+                budget,
+                entry_fault: None,
+                stack_available: 0,
+                memory: None,
+                scratch_start: 21,
+            };
+            for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+                let compiled = compile_apply_with(input.clone(), mode).expect("emit signed constant arithmetic");
+                let (gates, layout) = gates(&compiled, 8, 13);
+                let states = (0..256).flat_map(|value| [(value, 0), (value, 0x1555)]);
+                bits::check_states(&gates, layout, states, |value| executor_result(&input, 8, &[value as u64]))
+                    .expect("signed constant arithmetic, budget, XOR destination and scratch");
+            }
+        }
+    }
+}
+
+#[test]
 fn final_quotient_trial_counts_only_the_borrow() {
     let module = load(
         r#"

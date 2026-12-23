@@ -257,6 +257,19 @@ the quotient if the signs differ, or negates the remainder if the dividend was n
 The result uses the declared width, so the signed minimum divided by minus one wraps
 back to the signed minimum.
 
+For a signed quotient by a fixed divisor, the emitter divides the unsigned magnitudes and
+restores the quotient's sign. With divisor magnitude `2^k d` and odd `d`, the quotient
+gadget drops the low `k` magnitude bits before division and uses just the bit width of
+`d` for the trial subtraction. A divisor magnitude of `2^k` needs no trial subtraction.
+The maximum possible dividend magnitude bounds both the dividend bits read by the
+gadget and the quotient width. Dividing by 1 forwards the dividend. Dividing by −1
+uses two's complement negation at the declared width.
+
+For signed remainder by a fixed power of two `2^k`, the low `k` bits come directly
+from the dividend. Every higher bit is the conjunction of the dividend's sign and the
+test that at least one of the low bits is set. This uses at most `2k − 1` Toffolis before
+the whole apply's reversal when `k ≥ 1`, including the zero test's local reversal.
+
 For unsigned remainder, a known modulus makes
 bits above its maximum residue definite zero. A power-of-two modulus takes only the
 low bits. When the dividend's upper bound equals a known modulus, the comparison

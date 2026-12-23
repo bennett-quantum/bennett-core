@@ -147,7 +147,13 @@ pub(super) fn calculate(circuit: &mut Circuit, op: BinOp, dividend: &[Bit], divi
     match op {
         BinOp::Udiv => quotient(circuit, dividend, divisor),
         BinOp::Urem => reduce(circuit, dividend, divisor),
-        BinOp::Sdiv => signed(circuit, dividend, divisor, true),
+        BinOp::Sdiv => {
+            if let Some(value) = definite(divisor).filter(|&value| value != 0) {
+                signed_constant_quotient(circuit, dividend, signed_value(value, divisor.len()))
+            } else {
+                signed(circuit, dividend, divisor, true)
+            }
+        }
         BinOp::Srem => {
             if let Some(bounds) = RemainderBounds::constant_divisor(op, dividend, divisor) {
                 signed_constant_remainder(circuit, dividend, &bounds)
@@ -200,11 +206,62 @@ fn signed(circuit: &mut Circuit, dividend: &[Bit], divisor: &[Bit], quotient: bo
     })
 }
 
+fn signed_constant_quotient(circuit: &mut Circuit, dividend: &[Bit], divisor: i128) -> Word {
+    match divisor {
+        1 => return dividend.to_vec(),
+        -1 => return negate_if(circuit, dividend, ONE),
+        _ => {}
+    }
+
+    let magnitude = divisor.unsigned_abs();
+    let dividend_maximum = maximum_signed_magnitude(dividend);
+    let quotient_bits = bits(dividend_maximum / magnitude);
+    if quotient_bits == 0 {
+        return vec![ZERO; dividend.len()];
+    }
+
+    let dividend_sign = dividend[dividend.len() - 1];
+    let sign = dividend_sign.with_flip(divisor < 0);
+    let width = quotient_bits + usize::from(!sign.is_zero());
+    let significant = bits(dividend_maximum);
+    let shift = magnitude.trailing_zeros() as usize;
+    let odd = magnitude >> shift;
+    let mut result = circuit.clean_word(width, |circuit| {
+        // Unsigned division by 2^shift * odd first drops the low shift bits
+        // of the magnitude. Restoring needs only the bits of the odd factor.
+        let numerator = negate_if(circuit, &dividend[..significant], dividend_sign);
+        let shifted = &numerator[shift..];
+        let mut quotient =
+            if odd == 1 { shifted.to_vec() } else { restore(circuit, shifted, &constant(odd, bits(odd)), true) };
+        quotient.truncate(quotient_bits);
+        quotient.resize(width, ZERO);
+        negate_if(circuit, &quotient, sign)
+    });
+    let high = if sign.is_zero() { ZERO } else { result[width - 1] };
+    result.resize(dividend.len(), high);
+    result
+}
+
 fn signed_constant_remainder(circuit: &mut Circuit, dividend: &[Bit], bounds: &RemainderBounds) -> Word {
+    let sign = dividend[dividend.len() - 1];
+    if bounds.modulus.is_power_of_two() {
+        // The remainder has the dividend's low bits. It is negative exactly
+        // when the dividend is negative and at least one of those bits is set.
+        let low = &dividend[..bounds.modulus.trailing_zeros() as usize];
+        let extension = if sign.is_zero() {
+            ZERO
+        } else {
+            let nonzero = is_zero(circuit, low).not();
+            circuit.and(sign, nonzero)
+        };
+        let mut result = low.to_vec();
+        result.resize(dividend.len(), extension);
+        return result;
+    }
+
     let width = bounds.width();
     let significant = bits(bounds.dividend);
     let divisor = constant(bounds.modulus, bits(bounds.modulus));
-    let sign = dividend[dividend.len() - 1];
     let mut result = circuit.clean_word(width, |circuit| {
         let magnitude = negate_if(circuit, &dividend[..significant], sign);
         let mut remainder = restore(circuit, &magnitude, &divisor, false);
@@ -406,6 +463,76 @@ mod tests {
             assert!(same_word(&fold(BinOp::Srem, &dividend, &divisor).expect("zero remainder"), &vec![ZERO; width]));
             assert!(fold(BinOp::Sdiv, &dividend, &constant(0, width)).is_none());
         }
+    }
+
+    #[test]
+    fn signed_constant_quotients_round_toward_zero() {
+        for width in [1, 4, 8, 64, 128] {
+            let mask = u128::MAX >> (128 - width);
+            let minimum = i128::MIN >> (128 - width);
+            let input = (0..width as u64).map(Bit::input).collect::<Word>();
+            for divisor in [minimum, minimum + 1, -24, -4, -3, -1, 1, 3, 4, 24] {
+                if divisor == 0 || signed_value(divisor.cast_unsigned() & mask, width) != divisor {
+                    continue;
+                }
+                let mut circuit = Circuit::new(width as u64);
+                let result = calculate(&mut circuit, BinOp::Sdiv, &input, &constant(divisor.cast_unsigned(), width));
+                let toffolis = circuit.forward_gates().iter().filter(|gate| gate.controls.len() == 2).count();
+                if width == 64 && divisor == 24 {
+                    // 61 magnitude bits after the shift and a 2-bit odd divisor.
+                    let trials = 3 * 61 * 2 - 2;
+                    let negations = (2 * 64 - 3) + (2 * 60 - 3);
+                    assert_eq!(toffolis, 2 * (trials + negations));
+                }
+                let block = circuit.finish(0, "constant signed quotient").expect("valid gadget wires");
+                let limit = mask.min(31);
+                for value in (0..=limit).chain(mask - limit..=mask).chain([minimum.cast_unsigned() & mask]) {
+                    let expected = signed_value(value, width).wrapping_div(divisor).cast_unsigned() & mask;
+                    check(&block, &result, &[(width, value)], expected, toffolis);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bounded_signed_constant_quotients_extend_the_result() {
+        for divisor in [3i128, -3, 64] {
+            let input = (0..4).map(Bit::input).chain([ZERO; 4]).collect::<Word>();
+            let mut circuit = Circuit::new(4);
+            let result = calculate(&mut circuit, BinOp::Sdiv, &input, &constant(divisor.cast_unsigned(), 8));
+            let toffolis = circuit.forward_gates().iter().filter(|gate| gate.controls.len() == 2).count();
+            let block = circuit.finish(0, "bounded constant signed quotient").expect("valid gadget wires");
+            let high = if divisor < 0 { result[3] } else { ZERO };
+            assert!(same_word(&result[4..], &[high; 4]));
+            for value in 0..16 {
+                let expected = (value as i128 / divisor).cast_unsigned() & 255;
+                check(&block, &result, &[(4, value)], expected, toffolis);
+            }
+        }
+    }
+
+    #[test]
+    fn signed_power_of_two_remainders_extend_only_nonzero_negative_results() {
+        let width = 8;
+        let input = (0..width as u64).map(Bit::input).collect::<Word>();
+        for (divisor, low_bits) in [(2i128, 1), (-8, 3), (-128, 7)] {
+            let mut circuit = Circuit::new(width as u64);
+            let result = calculate(&mut circuit, BinOp::Srem, &input, &constant(divisor.cast_unsigned(), width));
+            let block = circuit.finish(0, "power-of-two signed remainder").expect("valid gadget wires");
+            assert!(same_word(&result[..low_bits], &input[..low_bits]));
+            for value in 0..256 {
+                let expected = signed_value(value, width).wrapping_rem(divisor).cast_unsigned() & 255;
+                check(&block, &result, &[(width, value)], expected, 2 * low_bits - 1);
+            }
+        }
+
+        let mut circuit = Circuit::new(4);
+        let mut input = (0..4).map(Bit::input).collect::<Word>();
+        input.resize(width, ZERO);
+        let result = calculate(&mut circuit, BinOp::Srem, &input, &constant(8, width));
+        assert!(same_word(&result[..3], &input[..3]));
+        assert!(same_word(&result[3..], &[ZERO; 5]));
+        assert_eq!(circuit.forward_len(), 0);
     }
 
     #[test]
