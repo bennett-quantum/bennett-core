@@ -4,7 +4,9 @@
 
 **2026-12-23 was a day of cheaper circuits.** The measure is SQLite in gates: one `apply` of the query of Grover
 over 16 rows, compiled from the C sources of the tree. An oracle call is two such applies. The code of the day ends
-at `32422ae`. Every circuit named here was run on every input and compared with direct evaluation.
+at `32422ae`. Every circuit named here was run on every input and compared with direct evaluation. All of
+`scripts/check.sh` passes on `32435d1`, which is that code with the figures of this page, and on `70d4f3a`, the
+head before the cases.
 
 | After | Landing | Toffolis | Scratch qubits |
 |---|---|---:|---:|
@@ -45,9 +47,6 @@ ten benchmark programs.
 
 **Not finished:**
 
-- **The full check.** `34058a7` is the last head on which all of `scripts/check.sh` passed. The run on `70d4f3a`,
-  with every landing but the cases, started at 13:36, and one on `32422ae` follows. Neither had given a verdict when
-  this was written. The benchmark passed on both.
 - **Inlining, held back.** The local branch `step2`, not pushed, compiles the C units so that LLVM may inline their
   functions. Before products were copied it took the 16 rows from 1,175 Toffolis to 976. But SQLite's stack grows
   from 126,784 to 276,224 bytes, and a test that returns today then stops with `stack_overflow`. [The
@@ -56,8 +55,6 @@ ten benchmark programs.
   (`151b2a2..ad9bf25`), over the whole workspace, after 76 minutes, and the second run of clearing by measurement,
   at 57 of 71 mutants. The run of the loop constants (`6a45329`) had judged 29 of 53 when its record was written.
   The known bits, the cases and the copied products have had none.
-- **The front suite on the cases.** Their author did not run `front/test.sh` on the final version. The full check
-  does.
 
 ### How to measure
 
@@ -98,19 +95,17 @@ On `3399d320`, `cargo test` had 915 passed, 0 failed and 17 ignored. `front/test
 
 ## Next steps
 
-Items 1 to 4 are a proposal of 2026-12-23. The rest is in the order the maintainer confirmed on 2026-12-22; its first step,
+Items 1 to 3 are a proposal of 2026-12-23. The rest is in the order the maintainer confirmed on 2026-12-22; its first step,
 Collatz, [is done](docs/records/2026-12-22-collatz.md), and its [width analysis](docs/records/2026-12-22-widths.md)
 has a derived limit. See [the stop](docs/records/2026-11-29-stop.md) and [the branches
 settled](docs/records/2026-11-30-settled-branches.md) for archived branch findings.
 
-1. **The verdict of the full check** above, if it is still open. If it is red, find the landing after `34058a7` that
-   did it.
-2. **The corpora on the final commit:** the C torture corpus and the others in `corpora`. Their last records are
+1. **The corpora on the final commit:** the C torture corpus and the others in `corpora`. Their last records are
    from November, before every change of this day.
-3. **Two questions for the maintainer:**
+2. **Two questions for the maintainer:**
    - Do figures that depend on the replay count toward the headline, or only those without it?
    - Should `step2` be merged although it needs more stack?
-4. **Cheaper circuits.** In this order:
+3. **Cheaper circuits.** In this order:
    1. Close the gap between the two columns above, and compute the values of [addresses made from the
       input](docs/DEBTS.md#gate-emitter), so that no benchmark program is refused without the replay.
    2. Let values that are not live together [share a slot of the frame](docs/DEBTS.md#device-and-simulator). Then
@@ -120,21 +115,21 @@ settled](docs/records/2026-11-30-settled-branches.md) for archived branch findin
       16-bit load.
    4. Decide for each loop, and not for all at once, whether inputs stay apart.
    5. Derive a lower bound for the 64 and 512 rows, so that the figures have something to be compared with.
-5. **The introductory documents,** written as a manual and not as a reference: a new `README.md`; `docs/MODEL.md`,
+4. **The introductory documents,** written as a manual and not as a reference: a new `README.md`; `docs/MODEL.md`,
    the model from zero in two pages and the one place it is stated; `docs/ARCHITECTURE.md`, the path of a program
    from C to gates; `docs/GLOSSARY.md`; and the thirteen [disagreeing passages](docs/records/2026-12-01-contradictions.md)
    settled from the code and its tests.
-6. **What the removal owes:** the two shapes' comparison programs; the restatement and ports of `o19-port4` with
+5. **What the removal owes:** the two shapes' comparison programs; the restatement and ports of `o19-port4` with
    tests that check what they claim; the 157 class-P ports ([question 8](docs/records/2026-12-01-decisions.md#question-8)).
-7. **Three decided changes:** strict mode at the handle `apply` ([question 7](docs/records/2026-12-01-decisions.md#question-7)), the device's memory size ([question 9](docs/records/2026-12-01-decisions.md#question-9),
+6. **Three decided changes:** strict mode at the handle `apply` ([question 7](docs/records/2026-12-01-decisions.md#question-7)), the device's memory size ([question 9](docs/records/2026-12-01-decisions.md#question-9),
    with the runtime's arena and stack), the notice ([question 12](docs/records/2026-12-01-decisions.md#question-12)).
-8. **The proof plan for claim 12,** then the second paper ([question 3](docs/records/2026-12-01-decisions.md#question-3), [question 4](docs/records/2026-12-01-decisions.md#question-4) and [question 12](docs/records/2026-12-01-decisions.md#question-12)).
-9. **Proofs on demand** in the emitter ([question 2](docs/records/2026-12-01-decisions.md#question-2)).
-10. **The limits:** the constants table with its scanner gaps closed (S1–S7); outside the emitter, M1, B13, B16, the
+7. **The proof plan for claim 12,** then the second paper ([question 3](docs/records/2026-12-01-decisions.md#question-3), [question 4](docs/records/2026-12-01-decisions.md#question-4) and [question 12](docs/records/2026-12-01-decisions.md#question-12)).
+8. **Proofs on demand** in the emitter ([question 2](docs/records/2026-12-01-decisions.md#question-2)).
+9. **The limits:** the constants table with its scanner gaps closed (S1–S7); outside the emitter, M1, B13, B16, the
    stand-in's `strtok_r` and the column bound (they passed review), then the memory allowance (B12) checked inside a
    gate too, without refusing a program `main` runs; the test tolerances, none wider than its derivation; the
    emitter's caps (B3 to B11) by [question 11's unit](docs/records/2026-12-22-decisions.md#question-11), no row worse than `main`.
-11. **[Front and runtime debts](docs/DEBTS.md)**, in their order.
+10. **[Front and runtime debts](docs/DEBTS.md)**, in their order.
 
 ## Where to look
 
