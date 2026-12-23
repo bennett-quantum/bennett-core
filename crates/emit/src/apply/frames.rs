@@ -6,6 +6,7 @@ use bennett_ir::Slot;
 
 use super::bits::Word;
 use super::calls::Program;
+use super::cases::Cases;
 use super::memory::Bytes;
 use super::merges::{Facts, Merges, RoutesId, Value};
 use super::steps::Steps;
@@ -17,6 +18,8 @@ pub(super) struct State {
     pub(super) bytes: Bytes,
     pub(super) facts: Facts,
     pub(super) steps: Steps,
+    /// Without a replay: what the inputs that wait here can hold.
+    pub(super) cases: Option<Cases>,
 }
 
 /// The innermost frame. States share the frames they have in common.
@@ -47,6 +50,15 @@ impl Frames {
     /// Enters a frame, with its stack pointer if the program tracks it.
     pub(super) fn enter(self, slots: Vec<Value>, stack: Option<Value>) -> Self {
         Self(Rc::new(Frame { slots, stack: stack.map(|top| [top.clone(), top]), caller: Some(self) }))
+    }
+
+    /// The values of all slots, and the stack pointers.
+    pub(super) fn visit(&self, visit: &mut impl FnMut(&Value)) {
+        let mut frame = Some(self);
+        while let Some(Self(current)) = frame {
+            current.slots.iter().chain(current.stack.iter().flatten()).for_each(&mut *visit);
+            frame = current.caller.as_ref();
+        }
     }
 
     pub(super) fn caller(&self) -> Option<&Self> {

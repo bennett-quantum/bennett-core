@@ -11,8 +11,8 @@ mod schedule;
 mod values;
 
 pub use apply::{
-    ApplyError, ApplyInput, ApplyMemory, ApplyMode, Argument, BlockApplyInput, BlockField, CompiledApply, Construction,
-    MemoryCounts, compile_apply, compile_apply_with, compile_block_apply, compile_block_apply_with,
+    ApplyError, ApplyInput, ApplyMemory, ApplyMode, ApplyOptions, Argument, BlockApplyInput, BlockField, CompiledApply,
+    Construction, MemoryCounts, compile_apply, compile_apply_with, compile_block_apply, compile_block_apply_with,
 };
 #[cfg(feature = "profile")]
 pub use apply::{Profile, Source, Visit, take_profiles};

@@ -2,7 +2,9 @@
 //! emitted next"). Each program runs by direct evaluation and through its circuits from the same superposition, at
 //! every budget up to two more than the longest input needs, so each input stops by itself, in time and too late.
 
-use bennett_emit::{ApplyInput, ApplyMode, Argument, Construction, compile_apply_with};
+use std::fmt::Debug;
+
+use bennett_emit::{ApplyInput, ApplyMode, ApplyOptions, Argument, Construction, compile_apply_with};
 use bennett_exec::{BlockOp, Executor, Options, Outcome};
 use bennett_ir::{Fault, ValidModule, load};
 use rand::{Rng, SeedableRng};
@@ -47,7 +49,11 @@ fn module(source: &str, widths: &[u32]) -> ValidModule {
 }
 
 /// The registers of every input, the output and the fault code, and the Toffolis of the circuit in the given mode.
-fn run(module: &ValidModule, budget: u64, mode: Option<ApplyMode>) -> (Vec<Vec<u64>>, usize) {
+fn run<M: Copy + Debug + Into<ApplyOptions>>(
+    module: &ValidModule,
+    budget: u64,
+    mode: Option<M>,
+) -> (Vec<Vec<u64>>, usize) {
     let main = module.function_named("main").expect("main");
     let options = Options { machine_meaning: true, ..Options::default() };
     let mut executor = Executor::new(module, main, &[budget], options).expect("start");
@@ -69,11 +75,22 @@ fn run(module: &ValidModule, budget: u64, mode: Option<ApplyMode>) -> (Vec<Vec<u
 /// Checks every input at every budget: it stops at the budget or gives `expected`. Returns the Toffolis of
 /// the step machine's circuit at the largest budget.
 fn check(source: &str, widths: &[u32], expected: impl Fn(&[u64]) -> Result<u64, Fault>) -> usize {
+    let wide = ApplyMode::StepMachine.without_replay();
+    check_in(&[ApplyMode::Automatic.into(), ApplyMode::OnReach.into(), wide], source, widths, expected)
+}
+
+/// The same, in the step machine and the given modes.
+fn check_in(
+    modes: &[ApplyOptions],
+    source: &str,
+    widths: &[u32],
+    expected: impl Fn(&[u64]) -> Result<u64, Fault>,
+) -> usize {
     let module = module(source, widths);
     let mut late = Vec::new();
     // Two more budgets after the first at which every input is in time.
     for budget in 0.. {
-        let (direct, _) = run(&module, budget, None);
+        let (direct, _) = run(&module, budget, None::<ApplyMode>);
         assert_eq!(direct.len(), 1 << widths.iter().sum::<u32>());
         let mut stopped = 0;
         for state in &direct {
@@ -86,7 +103,7 @@ fn check(source: &str, widths: &[u32], expected: impl Fn(&[u64]) -> Result<u64, 
             }
         }
         let mut last = 0;
-        for mode in [ApplyMode::Automatic, ApplyMode::OnReach, ApplyMode::StepMachine] {
+        for &mode in modes.iter().chain(&[ApplyMode::StepMachine.into()]) {
             let (emitted, toffolis) = run(&module, budget, Some(mode));
             assert_eq!(emitted, direct, "{mode:?}, B = {budget}");
             last = toffolis;
@@ -398,6 +415,74 @@ done:
     assert!(rounds(source, 12, budget) < budget, "one round for each step");
 }
 
+/// Ten input qubits, too many to replay. The two ends of the search depend on the key, but in each case they have a
+/// value, so every address is one of a few and the loop ends after four passes. The halving is proved by no rule.
+#[test]
+fn a_binary_search_ends_without_a_replay() {
+    let keys = [3, 40, 41, 200, 460, 700, 701, 900, 1000];
+    let data: String =
+        keys.iter().flat_map(|key: &u16| key.to_le_bytes()).map(|byte| format!("\\x{byte:02x}")).collect();
+    let source = format!(
+        "data 512 = \"{data}\"
+func @f(i10 %x) -> i8 {{
+entry:
+    %key = zext i10 %x to i16
+    br head(i64 0, i64 {})
+head(i64 %low, i64 %high):
+    %more = icmp ult i64 %low, %high
+    br %more, look, done
+look:
+    %sum = add i64 %low, %high
+    %middle = lshr i64 %sum, 1
+    %offset = shl i64 %middle, 1
+    %place = add i64 %offset, 512
+    %held = load i16 %place
+    %less = icmp ult i16 %held, %key
+    br %less, right, head(%low, %middle)
+right:
+    %after = add i64 %middle, 1
+    br head(%after, %high)
+done:
+    %found = trunc i64 %low to i8
+    ret %found
+}}",
+        keys.len()
+    );
+    let toffolis = check(&source, &[10], |x| Ok(keys.iter().filter(|&&key| u64::from(key) < x[0]).count() as u64));
+    assert_eq!(toffolis, 144);
+}
+
+/// Each branch doubles the number of cases, and none is ever dropped. What they may write is limited, so they become one
+/// long before there are 2^24, and the program is compiled as if nothing were known.
+#[test]
+fn choices_that_multiply_the_cases_are_forgotten() {
+    let mut source = "func @f(i24 %x) -> i8 {\nentry:\n    br b0(".to_owned();
+    source += &["i8 0"; 24].join(", ");
+    source += ")\n";
+    for bit in 0..24 {
+        let values = |last: &str| {
+            let value = |at| if at == bit { last.to_owned() } else { format!("%v{bit}_{at}") };
+            (0..24).map(value).collect::<Vec<_>>().join(", ")
+        };
+        let params: Vec<_> = (0..24).map(|at| format!("i8 %v{bit}_{at}")).collect();
+        let next = if bit == 23 { "done".to_owned() } else { format!("b{}", bit + 1) };
+        let [yes, no] = ["i8 9", "i8 6"].map(values);
+        source += &format!(
+            "b{bit}({}):\n    %s{bit} = lshr i24 %x, {bit}\n    %c{bit} = trunc i24 %s{bit} to i1\n    \
+             br %c{bit}, {next}({yes}), {next}({no})\n",
+            params.join(", ")
+        );
+    }
+    let params: Vec<_> = (0..24).map(|at| format!("i8 %w{at}")).collect();
+    source += &format!("done({}):\n    %t0 = add i8 %w0, 0\n", params.join(", "));
+    for at in 1..24 {
+        source += &format!("    %t{at} = add i8 %t{}, %w{at}\n", at - 1);
+    }
+    source += "    ret %t23\n}";
+    // One round for each instruction.
+    assert_eq!(rounds(&source, 24, 200), 95);
+}
+
 /// The number of passes is the input itself. The replay shows when the last input is through, so the circuit has no pass
 /// after that, and an ample budget is not asked about.
 #[test]
@@ -447,7 +532,7 @@ end(i8 %r):
 }";
     let module = module(source, &[3]);
     let stopped = |budget| {
-        let (states, _) = run(&module, budget, None);
+        let (states, _) = run(&module, budget, None::<ApplyMode>);
         states.iter().filter(|state| state[2] == Fault::Budget.code()).count()
     };
     let enough = (1..).find(|&budget| stopped(budget) == 0).expect("every input stops");
@@ -492,7 +577,9 @@ fn an_interpreter_runs_each_instruction_once() {
          over:\n    %to = add i64 %at, 1\n    br next(%to, %value)",
     ];
     for form in forms {
-        let toffolis = check(&INTERPRETER.replace("SKIP", form), &[4], |x| {
+        // Without a replay an address computed from qubits has no bound.
+        let modes = [ApplyMode::Automatic.into(), ApplyMode::OnReach.into()];
+        let toffolis = check_in(&modes, &INTERPRETER.replace("SKIP", form), &[4], |x| {
             let add_if_odd = |value: u64| if value & 1 == 1 { value + 3 } else { value };
             Ok(add_if_odd(add_if_odd(x[0]) >> 1))
         });
@@ -629,7 +716,7 @@ stop:
         let module = module(&source, &[4]);
         // Twelve instructions of at most 18 steps, and budgets that stop some of them.
         for budget in (seed % 45..200).step_by(45).chain([230]) {
-            let (direct, _) = run(&module, budget, None);
+            let (direct, _) = run(&module, budget, None::<ApplyMode>);
             for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
                 let (emitted, _) = run(&module, budget, Some(mode));
                 assert_eq!(emitted, direct, "seed {seed}, {mode:?}, B = {budget}\n{source}");

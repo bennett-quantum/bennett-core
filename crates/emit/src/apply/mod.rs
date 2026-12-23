@@ -6,6 +6,7 @@ mod arithmetic;
 mod bits;
 mod block;
 mod calls;
+mod cases;
 mod choice;
 mod controls;
 mod definite;
@@ -119,6 +120,29 @@ pub enum ApplyMode {
     /// Use the step machine, and copy a called function only where execution reaches the call, with no
     /// constants proved for it. The other modes fall back to this when planning every copy costs more.
     OnReach,
+}
+
+impl ApplyMode {
+    /// This choice without evaluating the gates on every input, which a compilation otherwise does with at most eight
+    /// input qubits. The circuit is then what the same program gives with more of them.
+    pub fn without_replay(self) -> ApplyOptions {
+        ApplyOptions { mode: self, replay: false }
+    }
+}
+
+/// How to compile an `apply`. An [`ApplyMode`] alone allows the replay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ApplyOptions {
+    /// The constructions the compiler may consider.
+    pub mode: ApplyMode,
+    /// Evaluate the gates on every input while they are emitted, if there are at most eight input qubits.
+    pub replay: bool,
+}
+
+impl From<ApplyMode> for ApplyOptions {
+    fn from(mode: ApplyMode) -> Self {
+        Self { mode, replay: true }
+    }
 }
 
 /// Gates and the instruction charges of the construction.
@@ -261,7 +285,10 @@ pub fn compile_apply(input: ApplyInput<'_>) -> Result<CompiledApply, ApplyError>
 }
 
 /// Compile an applied function with the requested choice of control constructions.
-pub fn compile_apply_with(input: ApplyInput<'_>, mode: ApplyMode) -> Result<CompiledApply, ApplyError> {
+pub fn compile_apply_with(
+    input: ApplyInput<'_>,
+    options: impl Into<ApplyOptions>,
+) -> Result<CompiledApply, ApplyError> {
     check_interface(&input)?;
     let wires = Layout::new(&input);
     let args = wires.arguments(input.args);
@@ -272,7 +299,7 @@ pub fn compile_apply_with(input: ApplyInput<'_>, mode: ApplyMode) -> Result<Comp
         scratch_start: wires.scratch_start(),
         ..input
     };
-    compile_local(input, &wires, mode, None, &EntryBytes::default())
+    compile_local(input, &wires, options.into(), None, &EntryBytes::default())
 }
 
 /// Compile an `apply` to a block (`docs/HANDLES.md`, section 6), trying the same constructions as
@@ -284,7 +311,10 @@ pub fn compile_block_apply(input: BlockApplyInput<'_>) -> Result<CompiledApply, 
 /// Compile an `apply` to a block with the requested choice of control constructions: the applied function
 /// runs on its block's address, its private memory starts with the image and the *in* fields' qubits in their
 /// bytes, a return gives the *out* fields' bytes, and every copy out is controlled by the control list.
-pub fn compile_block_apply_with(input: BlockApplyInput<'_>, mode: ApplyMode) -> Result<CompiledApply, ApplyError> {
+pub fn compile_block_apply_with(
+    input: BlockApplyInput<'_>,
+    options: impl Into<ApplyOptions>,
+) -> Result<CompiledApply, ApplyError> {
     block::check(&input)?;
     // The out fields come first, in list order, so that the copy writes one contiguous local range.
     let mut ordered: Vec<Range<Wire>> = input.outs.iter().map(|field| field.wires.clone()).collect();
@@ -326,7 +356,7 @@ pub fn compile_block_apply_with(input: BlockApplyInput<'_>, mode: ApplyMode) -> 
         memory: Some(input.memory),
         scratch_start: wires.scratch_start(),
     };
-    compile_local(local, &wires, mode, Some(parts), &entry)
+    compile_local(local, &wires, options.into(), Some(parts), &entry)
 }
 
 /// Compile an applied call whose wires are already local to `wires`; `entry` is what the applied function's
@@ -334,10 +364,13 @@ pub fn compile_block_apply_with(input: BlockApplyInput<'_>, mode: ApplyMode) -> 
 fn compile_local(
     input: ApplyInput<'_>,
     wires: &Layout,
-    mode: ApplyMode,
+    ApplyOptions { mode, replay }: ApplyOptions,
     block: Option<BlockParts>,
     entry: &EntryBytes<'_>,
 ) -> Result<CompiledApply, ApplyError> {
+    let emit = |input, wires, mode, block, program: &mut _, slots| {
+        emit(input, wires, ApplyOptions { mode, replay }, block, program, slots)
+    };
     let planned = |limit| {
         let plan = |mode, rival| {
             let (mut program, slots) = Program::check(&input, entry, Allowance::new(limit), None)?;
@@ -401,7 +434,7 @@ fn compile_local(
     // Loading the module has already written this much. Doubling keeps the two routes within eight times what the
     // cheaper one needs, the least any factor gives (`docs/design/emitter.md`, "Two ways to copy calls").
     let mut limit = allowance::loaded(input.module);
-    let replayed = match &block {
+    let few_inputs = match &block {
         Some(block) => Tables::new(block.inputs.iter().copied()),
         None => Tables::new(memory::register_wires(input.args)),
     }
@@ -415,7 +448,7 @@ fn compile_local(
         match on_reach(Some(limit)) {
             Err(Stop::Spent) => limit = limit.saturating_mul(2),
             // With a replay some input needs what was refused, and a plan would need it too.
-            Err(Stop::Refused(error)) if replayed => return Err(error),
+            Err(Stop::Refused(error)) if replay && few_inputs => return Err(error),
             Err(Stop::Refused(_)) => return planned(None).map_err(unlimited),
             Err(stop @ Stop::LeftOut(_)) => return Err(unlimited(stop)),
             Ok(compiled) => return Ok(compiled),
@@ -426,7 +459,7 @@ fn compile_local(
 fn emit(
     input: ApplyInput<'_>,
     wires: &Layout,
-    mode: ApplyMode,
+    ApplyOptions { mode, replay }: ApplyOptions,
     block: Option<BlockParts>,
     program: &mut Program<'_>,
     mut slots: Vec<Word>,
@@ -449,8 +482,12 @@ fn emit(
         program.extract_at_return(extraction);
         block_inputs = inputs;
     }
+    if !replay {
+        memory.merges.replay = None;
+    }
     let values_checkpoint = circuit.checkpoint();
-    let values_entry = if try_modular && input.entry_fault.is_none() && input.budget > 2 {
+    // The proof follows every exponent.
+    let values_entry = if replay && try_modular && input.entry_fault.is_none() && input.budget > 2 {
         modular_values::Entry::capture(&input, program, &slots, &memory, &block_inputs, &mut modular_work)
     } else {
         None
@@ -628,9 +665,10 @@ fn emit(
                                 if let Some(plan) = saved {
                                     let checkpoint = circuit.checkpoint();
                                     let mut loop_memory = memory.clone();
-                                    circuit.evaluate(
-                                        memory::register_wires(input.args).chain(block_inputs.iter().copied()),
-                                    );
+                                    if replay {
+                                        let registers = memory::register_wires(input.args);
+                                        circuit.evaluate(registers.chain(block_inputs.iter().copied()));
+                                    }
                                     let run = plan.run(
                                         &mut circuit,
                                         program,

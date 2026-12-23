@@ -481,7 +481,7 @@ fn control_and_step_machine_counts() {
         2 * DRAINING_SHIFTS_WIDTH,
         &[],
         DRAINING_SHIFTS_STEPS,
-        [[832, 682, 513, 309, 747], [636, 338, 142, 197, 157]],
+        [[832, 682, 513, 309, 747], [222, 110, 91, 95, 107]],
     );
 }
 

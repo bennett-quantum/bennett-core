@@ -613,12 +613,12 @@ the pointers agree. The parameters are those on which the selector of a switch i
 second circuit adds the addresses of its loads and stores, and a third the conditions of its branches.
 
 A pointer can also be computed from qubits without a branch, as in `p + 2 * (a & 1)`. So when a pass ends and such a
-parameter is not constant, its inputs are parted by its value: the replay gives the values, one comparison each marks
+parameter is not constant, its inputs are parted by its value: the replay or the cases below give the values, one comparison each marks
 the inputs, and the last value needs none. In each part the parameter is the constant, and by the comparison every value
 in the part's state still holds. This is done only if the parameter was constant in the pass before. A
 parameter that depends on qubits when the loop is entered is data, and a part for each of its values would be a circuit for
 each input, which is no way to compile a program. For the passes in the definite prefix `Passes` keeps which parameters were
-constant. Without a replay nothing is parted by value, and only constants that different routes bring keep inputs apart.
+constant.
 
 Waiting is not always better. If each input has one long run of an inner loop, each in another pass of the outer loop,
 then every pass is as long as its longest run, while on one clock the long runs overlap. The best order is a shortest
@@ -635,8 +635,34 @@ merge reads a route's bit as a constant if all inputs of that route agree on it.
 gates of a step and the choice of a merge have a meaning only for the inputs at the point. This is the analysis of
 **Widths** below without its trial emission: the tables are there already, one for each gate emitted.
 
-With more input qubits, a loop without a bound that the known bits
-show is followed until the budget: on one clock that is at most one pass for each step, but waiting inputs can go
+With more input qubits there is no replay, and the machine follows **cases** instead (`cases.rs`). A program point has a
+list of them, and every input there is in one. A bit has its value in each case, or is unknown there: that is its column.
+Nothing is enumerated over the input qubits. The cases come from the program and its definite data:
+
+- The machine starts with one case, in which the qubits are unknown. A step computes the columns of its
+  wires by following its gates, as the replay does, so the instructions have no second meaning here.
+- Where routes meet, the cases of all of them are listed, with the columns of the bits that the state there holds. Cases
+  that agree in every column are one.
+- A branch, a switch edge, a call target or a check drops the cases whose known values do not take it. A test of an
+  unknown bit drops none, so both edges get all the cases.
+- A merge that chooses by a word (a load by its address, a `select` by its condition) has in each case the value chosen
+  there, if the word is known. If it is not, only what all choices agree on is known.
+
+Points, constants, and the candidates of an address then follow as with the replay, from the cases in place of the inputs.
+Each case also has the least and the most steps its inputs have taken, for the budget. The words of a case
+belong together, and that is what ends a binary search: in each case the two ends are numbers, and the pass after the
+last has no case left. No rule about halving is needed. An address computed from input qubits is unknown in
+every case, and has only the bound its known bits give.
+
+Choices that do not depend on each other multiply the cases, so what they write has a limit. The columns, two bits for each case,
+may take as many bits as the module's instructions and the gates written so far. Past that, all cases at a point
+become one, which keeps the values they agree on. So the cases write at most what the module and its circuit take, up to the one step
+or meeting that passes the limit, and no number is chosen.
+
+`ApplyMode::without_replay` compiles a small program in this way too, and `bennett-bench count --without-replay` prints its
+counts. They show what a program gets when its input is wider.
+
+A loop whose end the cases do not know is followed until the budget: on one clock that is at most one pass for each step, but waiting inputs can go
 through nested loops once for each combination of passes. So neither order may write much more than the other needs.
 The work, in bits written as [below](#two-ways-to-copy-calls), has a limit that starts at the size of the module's
 instructions and doubles until one of the orders finishes; waiting is tried first at each size. If waiting finishes, the

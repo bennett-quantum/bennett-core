@@ -64,10 +64,14 @@ struct CountArgs {
     /// Compile with the step machine even where a cheaper construction applies.
     #[arg(long)]
     step_machine: bool,
+    /// Compile without evaluating gates on every input, as for more than eight input qubits.
+    #[arg(long)]
+    without_replay: bool,
 }
 
 fn count(args: &CountArgs) -> Result<(), String> {
     let mode = if args.step_machine { ApplyMode::StepMachine } else { ApplyMode::Automatic };
+    let options = if args.without_replay { mode.without_replay() } else { mode.into() };
     println!("{}", table::HEADER);
     for file in &args.files {
         let name = file.file_stem().ok_or("a program needs a name")?.to_string_lossy().into_owned();
@@ -103,7 +107,7 @@ fn count(args: &CountArgs) -> Result<(), String> {
             );
             Ok(())
         };
-        capture::emit(&module, &direct, mode, &mut keep).map_err(|error| format!("{name}: {error}"))?;
+        capture::emit(&module, &direct, options, &mut keep).map_err(|error| format!("{name}: {error}"))?;
     }
     Ok(())
 }

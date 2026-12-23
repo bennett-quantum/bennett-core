@@ -27,6 +27,11 @@ impl Steps {
         self.least
     }
 
+    /// Bounds the number by what is known otherwise.
+    pub(super) fn bound(&mut self, [least, most]: [u64; 2]) {
+        (self.least, self.most) = (self.least.max(least), self.most.min(most));
+    }
+
     pub(super) fn next(&self) -> Self {
         Self { since: self.since + 1, least: self.least + 1, most: self.most + 1, ..self.clone() }
     }

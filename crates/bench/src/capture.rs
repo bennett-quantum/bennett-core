@@ -5,7 +5,9 @@ use std::ops::Range;
 use std::path::Path;
 use std::time::Instant;
 
-use bennett_emit::{ApplyMode, CompiledApply, Construction, CountingDevice, LowerControls, compile_block_apply_with};
+use bennett_emit::{
+    ApplyOptions, CompiledApply, Construction, CountingDevice, LowerControls, compile_block_apply_with,
+};
 use bennett_exec::{
     ApplyCompiler, ApplyInput, ApplyReport, BlockApplyInput, BlockField, BlockOp, Executor, GateBlock, Options,
     RunError, Snapshot, Wire,
@@ -282,14 +284,15 @@ fn with_budget(module: &ValidModule, budget: u64) -> Result<ValidModule, String>
 pub fn emit(
     module: &ValidModule,
     direct: &[Direct],
-    mode: ApplyMode,
+    options: impl Into<ApplyOptions>,
     keep: &mut dyn FnMut(Emitted, Given) -> Result<(), String>,
 ) -> Result<(), String> {
+    let options = options.into();
     let module = with_budget(module, direct.iter().map(|direct| direct.budget).max().unwrap_or(0))?;
     visit(&module, direct.len(), &mut |input| {
         let (interface, given) = (Interface::of(&input), Given::of(&input));
         let started = Instant::now();
-        let compiled = compile_block_apply_with(input, mode).map_err(|error| error.to_string())?;
+        let compiled = compile_block_apply_with(input, options).map_err(|error| error.to_string())?;
         keep(Emitted { compiled, interface, started, finished: Instant::now() }, given)
     })
 }

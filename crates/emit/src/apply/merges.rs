@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+use bennett_exec::Wire;
 use imbl::ordmap::{DiffItem, OrdMap};
 
 use super::bits::{Bit, Circuit, ONE, Word, ZERO};
@@ -174,6 +175,8 @@ struct Merge {
     /// The value on each route.
     values: Box<[Value]>,
     width: usize,
+    /// Bits, by index and route, that have the same value for every input of the route.
+    known: BTreeMap<(u32, usize), bool>,
     /// The bits read so far.
     chosen: BTreeMap<u32, Bit>,
 }
@@ -183,6 +186,8 @@ pub(super) struct Merges {
     pub(super) replay: Option<Replay>,
     routes: Vec<Routes>,
     merges: Vec<Merge>,
+    /// The merged bits that a wire holds, and whether complemented.
+    names: BTreeMap<Wire, Vec<(u32, u32, bool)>>,
 }
 
 impl Merges {
@@ -211,8 +216,32 @@ impl Merges {
         let id = u32::try_from(self.merges.len()).expect("fewer than 2^32 merges");
         let width = self.width(first);
         debug_assert!(values.iter().all(|value| self.width(value) == width));
-        self.merges.push(Merge { routes, values: values.into(), width, chosen: BTreeMap::new() });
+        self.merges.push(Merge {
+            routes,
+            values: values.into(),
+            width,
+            known: BTreeMap::new(),
+            chosen: BTreeMap::new(),
+        });
         Value::Merged(id)
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.merges.len()
+    }
+
+    /// The value on each route of a merge.
+    pub(super) fn values(&self, merge: u32) -> &[Value] {
+        &self.merges[merge as usize].values
+    }
+
+    /// Notes that a bit of a merge has the same `value` for every input that comes by `route`.
+    pub(super) fn learn(&mut self, (merge, index): (u32, u32), route: usize, value: bool) {
+        self.merges[merge as usize].known.insert((index, route), value);
+    }
+
+    pub(super) fn names(&self, wire: Wire) -> &[(u32, u32, bool)] {
+        self.names.get(&wire).map_or(&[], Vec::as_slice)
     }
 
     pub(super) fn width(&self, value: &Value) -> usize {
@@ -265,21 +294,26 @@ impl Merges {
         let mut pending = vec![(merge, index)];
         while let Some(&(merge, index)) = pending.last() {
             let waiting = pending.len();
-            let Merge { routes, values, chosen, .. } = &self.merges[merge as usize];
+            let Merge { routes, values, known, chosen, .. } = &self.merges[merge as usize];
             if chosen.contains_key(&index) {
                 pending.pop();
                 continue;
             }
             let mut bits = Vec::with_capacity(values.len());
-            for value in values {
-                match self.bit(value, index as usize) {
-                    Held::Now(bit) => bits.push(bit),
-                    Held::Later { merge, index, .. } => pending.push((merge, index)),
+            let known: Vec<_> = (0..values.len()).map(|route| known.get(&(index, route)).copied()).collect();
+            for (value, known) in values.iter().zip(&known) {
+                match (self.bit(value, index as usize), known) {
+                    (Held::Now(bit), _) => bits.push(bit),
+                    (Held::Later { .. }, &Some(value)) => bits.push(Bit::Constant(value)),
+                    (Held::Later { merge, index, .. }, None) => pending.push((merge, index)),
                 }
             }
             if pending.len() == waiting {
-                let bit = self.routes[routes.0 as usize].choose(circuit, &bits, self.replay.as_mut());
+                let bit = self.routes[routes.0 as usize].choose(circuit, &bits, &known, self.replay.as_mut());
                 self.merges[merge as usize].chosen.insert(index, bit);
+                if let (None, Some((wire, inverted))) = (bit.literal(), bit.wire()) {
+                    self.names.entry(wire).or_default().push((merge, index, inverted));
+                }
                 pending.pop();
             }
         }
@@ -325,7 +359,13 @@ impl Terms {
 impl Routes {
     /// `bits[route]` for the inputs of each route, and anything for an input that takes none of them. It takes
     /// one Toffoli for each different qubit value after the first, or for each one if some route has a literal.
-    fn choose(&mut self, circuit: &mut Circuit, bits: &[Bit], mut replay: Option<&mut Replay>) -> Bit {
+    fn choose(
+        &mut self,
+        circuit: &mut Circuit,
+        bits: &[Bit],
+        constants: &[Option<bool>],
+        mut replay: Option<&mut Replay>,
+    ) -> Bit {
         if bits[1..].iter().all(|bit| bit.same_value(bits[0])) {
             return bits[0];
         }
@@ -335,7 +375,7 @@ impl Routes {
             .iter()
             .enumerate()
             .map(|(route, &bit)| {
-                let bit = self.known(route, bit);
+                let bit = constants[route].map_or_else(|| self.known(route, bit), Bit::Constant);
                 match (&mut replay, self.guards[route]) {
                     (Some(replay), Some(guard)) => replay.known(circuit, bit, guard),
                     (_, _) => bit,
@@ -450,7 +490,7 @@ impl Routes {
 }
 
 /// Changes `target` from `old` to `new` where `guard` is set, for one Toffoli.
-fn change(circuit: &mut Circuit, target: bennett_exec::Wire, guard: Bit, new: Bit, old: Bit) {
+fn change(circuit: &mut Circuit, target: Wire, guard: Bit, new: Bit, old: Bit) {
     let new = if new.same_value(guard) {
         ONE
     } else if new.same_value(guard.not()) {

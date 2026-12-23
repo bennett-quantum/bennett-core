@@ -10,6 +10,7 @@ use bennett_ir::{BinOp, BlockId, CastOp, Fault, Inst, Operand, Predicate, Slot, 
 use super::allowance::{self, Stop};
 use super::bits::{Bit, Checkpoint, Circuit, Word, ZERO, constant, definite};
 use super::calls::{Call, Program};
+use super::cases::{self, Cases, Name};
 use super::definite::Fact;
 use super::frames::{Frames, State};
 use super::memory::{Access, AccessError, Memory};
@@ -162,7 +163,10 @@ fn drive<'a>(
         bytes: std::mem::take(&mut memory.bytes),
         facts: Facts::default(),
         steps: Steps::NONE,
+        cases: None,
     };
+    memory.cases = memory.merges.replay.is_none().then(Cases::default);
+    memory.step = cases::Step::default();
     let mut machine = Machine {
         circuit,
         program,
@@ -179,10 +183,12 @@ fn drive<'a>(
     };
     let mut apart = machine.order.around(machine.program, start.point);
     apart.retain(|&slot| start.varied.contains(&machine.program.slot(start.point, slot)));
-    for (enabled, state) in machine.part(&apart, start.enabled, state) {
+    machine.part(&apart, start.enabled, state, &mut |machine, enabled, mut state| {
+        state.cases = machine.memory.cases.clone();
         machine.wait(start.point, enabled, state);
-    }
+    });
     let (mut rounds, mut last) = (0, None);
+    let (loaded, mut followed) = (allowance::loaded(machine.program.module()), 0);
     while let Some((_, (point, routes))) = machine.waiting.pop_first() {
         // Each gate is there twice, forward and inverse.
         let gates = &machine.circuit.forward_gates()[counted..];
@@ -198,12 +204,25 @@ fn drive<'a>(
             return Err(End::Limit);
         }
 
+        followed += machine.memory.step.written();
         let (enabled, mut state) = machine.meet(routes);
+        if let Some(cases) = &mut state.cases {
+            followed += cases.written();
+            // Following the cases may write as much as the module and the gates, and no more.
+            if followed > loaded + written {
+                cases.forget();
+            }
+        }
+        machine.memory.cases = state.cases.take();
         if let Some(inputs) = machine.memory.inputs(machine.circuit, enabled) {
             if inputs == Table::default() {
                 continue;
             }
             machine.taken.step(&mut state.steps, &inputs);
+        }
+        if let Some(cases) = &machine.memory.cases {
+            machine.memory.step = cases::Step::new(machine.circuit, cases, enabled);
+            state.steps.bound(cases.steps());
         }
         let least = state.steps.least();
         if least >= start.remaining {
@@ -250,52 +269,66 @@ impl<'a> Machine<'_, 'a, '_> {
         }
         self.circuit.sources.work("meeting");
         let (mut guards, mut frames, mut bytes, mut facts) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        let mut steps = Vec::new();
+        let (mut steps, mut cases) = (Vec::new(), Vec::new());
         for (guard, state) in routes {
             guards.push(guard);
             frames.push(state.frames);
             bytes.push(state.bytes);
             facts.push(state.facts);
             steps.push(state.steps);
+            cases.extend(state.cases);
         }
         let enabled = guards.iter().fold(ZERO, |enabled, &route| self.circuit.xor(enabled, route));
         let common = Facts::common(&facts);
+        let merges = self.memory.merges.len();
+        let known = facts.clone();
         let routes = self.memory.merges.routes_with(guards.into_iter().map(Some).collect(), facts);
         let frames = Frames::merge(&mut self.memory.merges, routes, &frames);
         let steps = self.meetings.meet(routes, steps);
-        (enabled, State { frames, bytes: self.memory.merge(routes, &bytes), facts: common, steps })
+        let bytes = self.memory.merge(routes, &bytes);
+        let merges = merges..self.memory.merges.len();
+        let cases = (!cases.is_empty()).then(|| {
+            let named = Cases::names(&self.memory.merges, &cases, merges.clone());
+            let mut live = BTreeSet::new();
+            let mut visit = |value: &Value| {
+                let bits = self.memory.merges.bits(value).filter_map(Name::of);
+                live.extend(bits.filter(|name| named.contains(name)));
+            };
+            frames.visit(&mut visit);
+            bytes.values().for_each(visit);
+            Cases::meet(&mut self.memory.merges, &cases, |route, bit| known[route].apply(bit), merges, &live)
+        });
+        (enabled, State { frames, bytes, facts: common, steps, cases })
     }
 
     /// Lets the inputs with `enabled` set, which took a step, wait at `point`.
     fn go(&mut self, point: Point, enabled: Bit, mut state: State) {
         state.steps = self.steps.next();
+        state.cases = self.memory.cases.as_ref().map(Cases::next);
         self.wait(point, enabled, state);
     }
 
     fn wait(&mut self, point: Point, enabled: Bit, state: State) {
-        if !enabled.is_zero() {
+        if !enabled.is_zero() && !state.cases.as_ref().is_some_and(Cases::nobody) {
             let at = (&*self.program, &self.memory.merges);
             let place = self.order.place(at, point, &state.frames, state.steps.least());
             self.waiting.entry(place).or_insert_with(|| (point, Vec::new())).1.push((enabled, state));
         }
     }
 
-    /// Parts the inputs with `enabled` set by their values of `slots`, which are then constants for each part. They
-    /// stay together if the replay cannot give the values.
-    fn part(&mut self, slots: &[Slot], enabled: Bit, state: State) -> Vec<(Bit, State)> {
-        slots.iter().fold(vec![(enabled, state)], |parts, &slot| {
-            parts.into_iter().flat_map(|(enabled, state)| self.part_by(slot, enabled, state)).collect()
-        })
-    }
-
-    fn part_by(&mut self, slot: Slot, enabled: Bit, state: State) -> Vec<(Bit, State)> {
+    /// Gives `then` the inputs with `enabled` set, parted by their values of `slots`, which are then constants for each
+    /// part. They stay together if neither a replay nor the cases give the values.
+    fn part(&mut self, slots: &[Slot], enabled: Bit, state: State, then: &mut dyn FnMut(&mut Self, Bit, State)) {
+        let Some((&slot, others)) = slots.split_first() else { return then(self, enabled, state) };
         if enabled.is_zero() || self.memory.merges.constant(state.frames.slot(slot)).is_some() {
-            return vec![(enabled, state)];
+            return self.part(others, enabled, state, then);
         }
         let word = self.memory.merges.word(self.circuit, state.frames.slot(slot));
         let word: Word = word.into_iter().map(|bit| state.facts.apply(bit)).collect();
-        let Some(values) = self.memory.possible(self.circuit, &word, enabled) else { return vec![(enabled, state)] };
-        let (mut rest, mut parts) = (enabled, Vec::new());
+        let Some(values) = self.memory.possible(self.circuit, &word, enabled) else {
+            return self.part(others, enabled, state, then);
+        };
+        let mut rest = enabled;
         let last = values.last().copied();
         for value in values {
             let here = constant(value, word.len());
@@ -310,9 +343,27 @@ impl<'a> Machine<'_, 'a, '_> {
             let mut state = state.clone();
             state.facts.assume_word(&word, value);
             state.frames.set(slot, Value::now(here));
-            parts.push((inputs, state));
+            self.only(&word, |held| held == value, |machine| machine.part(others, inputs, state, then));
         }
-        parts
+    }
+
+    /// Does `then` for the inputs where `word` has a value that `keep` allows.
+    fn only(&mut self, word: &[Bit], keep: impl Fn(u128) -> bool, then: impl FnOnce(&mut Self)) {
+        let all = self.memory.cases.clone();
+        self.memory.restrict(self.circuit, word, keep);
+        then(self);
+        self.memory.cases = all;
+    }
+
+    /// Writes a value that the step computed.
+    fn set(&mut self, state: &mut State, slot: Slot, value: Value) {
+        self.memory.keep(self.circuit, &value);
+        state.frames.set(slot, value);
+    }
+
+    fn set_stack(&mut self, state: &mut State, pointer: Value) {
+        self.memory.keep(self.circuit, &pointer);
+        state.frames.set_stack(pointer);
     }
 
     /// The inputs with `enabled` set that could take the current step. The others stop at the budget.
@@ -338,6 +389,7 @@ impl<'a> Machine<'_, 'a, '_> {
         if failed.is_zero() {
             return enabled;
         }
+        self.memory.restrict(self.circuit, &[failed], |failed| failed == 0);
         facts.assume(failed, false);
         let stopped = self.circuit.and(enabled, failed);
         self.fault(stopped, fault);
@@ -355,7 +407,7 @@ impl<'a> Machine<'_, 'a, '_> {
         };
         let next = point.next();
         if let Some((dst, value)) = self.wiring(point, &state, inst) {
-            state.frames.set(dst, value);
+            self.set(&mut state, dst, value);
             self.go(next, enabled, state);
             return Ok(());
         }
@@ -366,7 +418,7 @@ impl<'a> Machine<'_, 'a, '_> {
                 let loaded = self.memory.load(self.circuit, &address, enabled, *width);
                 std::mem::swap(&mut self.memory.bytes, &mut state.bytes);
                 if let Some((enabled, value)) = self.accessed(point, enabled, &mut state.facts, "load", loaded)? {
-                    state.frames.set(*dst, value);
+                    self.set(&mut state, *dst, value);
                     self.go(next, enabled, state);
                 }
             }
@@ -387,13 +439,13 @@ impl<'a> Machine<'_, 'a, '_> {
                 let (top, failed) = stack::reserve(self.circuit, &current, &size, floor, true);
                 let enabled = self.check(enabled, &mut state.facts, failed, Fault::StackOverflow);
                 let top = Value::now(top);
-                state.frames.set(*dst, top.clone());
-                state.frames.set_stack(top);
+                self.set(&mut state, *dst, top.clone());
+                self.set_stack(&mut state, top);
                 self.go(next, enabled, state);
             }
             Inst::StackSave { dst } => {
                 let [current, _] = state.frames.stack().expect(STACK).clone();
-                state.frames.set(*dst, current);
+                self.set(&mut state, *dst, current);
                 self.go(next, enabled, state);
             }
             Inst::StackRestore { pointer } => {
@@ -401,7 +453,7 @@ impl<'a> Machine<'_, 'a, '_> {
                 let [current, top] = self.stack(&state);
                 let failed = stack::bad_restore(self.circuit, &current, &top, &pointer);
                 let enabled = self.check(enabled, &mut state.facts, failed, Fault::BadStackRestore);
-                state.frames.set_stack(Value::now(pointer));
+                self.set_stack(&mut state, Value::now(pointer));
                 self.go(next, enabled, state);
             }
             Inst::Call { .. } | Inst::CallIndirect { .. } => self.call(point, enabled, state),
@@ -438,7 +490,7 @@ impl<'a> Machine<'_, 'a, '_> {
                 };
                 match self.program.copy(point.copy).frame.step(self.circuit, read, point, None)? {
                     Step::Write(next, dst, word) => {
-                        state.frames.set(dst, Value::now(word));
+                        self.set(&mut state, dst, Value::now(word));
                         self.go(next, enabled, state);
                     }
                     Step::CheckedTransfer(next, writes, _, faults) => {
@@ -446,7 +498,7 @@ impl<'a> Machine<'_, 'a, '_> {
                             self.check(enabled, &mut state.facts, failed, fault)
                         });
                         for (slot, word) in writes {
-                            state.frames.set(slot, Value::now(word));
+                            self.set(&mut state, slot, Value::now(word));
                         }
                         self.go(next, enabled, state);
                     }
@@ -481,7 +533,9 @@ impl<'a> Machine<'_, 'a, '_> {
                     None => {
                         let values = [if_false, if_true].map(|choice| self.value(point, state, choice));
                         let routes = self.memory.merges.routes(vec![None, Some(condition)]);
-                        self.memory.merges.merge(routes, values.into())
+                        let merged = self.memory.merges.merge(routes, values.into());
+                        self.memory.chosen(self.circuit, &[condition], [(0, 0), (1, 1)], &merged);
+                        merged
                     }
                 };
                 (*dst, value)
@@ -597,8 +651,15 @@ impl<'a> Machine<'_, 'a, '_> {
                     match child {
                         Ok(child) => {
                             let mut state = state.clone();
-                            state.facts.assume_word(&address, u128::from(target));
-                            self.enter(point, take, state, child, args);
+                            let value = u128::from(target);
+                            state.facts.assume_word(&address, value);
+                            self.only(
+                                &address,
+                                |address| address == value,
+                                |machine| {
+                                    machine.enter(point, take, state, child, args);
+                                },
+                            );
                         }
                         Err(fault) => self.fault(take, fault),
                     }
@@ -621,7 +682,9 @@ impl<'a> Machine<'_, 'a, '_> {
             let [current, _] = self.stack(&state);
             let (top, failed) = self.program.reserve_frame(self.circuit, child, &current);
             enabled = self.check(enabled, &mut state.facts, failed, Fault::StackOverflow);
-            Value::now(top)
+            let top = Value::now(top);
+            self.memory.keep(self.circuit, &top);
+            top
         });
         let args: Vec<_> = args.iter().map(|arg| self.value(point, &state, arg)).collect();
         let frame = &self.program.copy(child).frame;
@@ -654,7 +717,8 @@ impl<'a> Machine<'_, 'a, '_> {
                         let mut state = state.clone();
                         self.assume(point, &mut state, cond, value);
                         state.facts.assume(yes, value);
-                        self.jump(point, take, state, target);
+                        let taken = |bit| (bit == 1) == value;
+                        self.only(&[condition], taken, |machine| machine.jump(point, take, state, target));
                     }
                 }
             }
@@ -709,6 +773,7 @@ impl<'a> Machine<'_, 'a, '_> {
             Some(default) => Some((None, default)),
             None => edges.cases.pop().map(|case| (Some(case.value), &case.target)),
         };
+        let tested: BTreeSet<_> = edges.cases.iter().map(|case| case.value).collect();
         let mut unmatched = enabled;
         for case in edges.cases {
             let take = self.equal(enabled, selector, case.value);
@@ -716,14 +781,18 @@ impl<'a> Machine<'_, 'a, '_> {
             unmatched = self.circuit.xor(unmatched, take);
             let mut state = state.clone();
             state.facts.assume_word(selector, case.value);
-            self.jump(point, take, state, &case.target);
+            self.only(selector, |value| value == case.value, |machine| machine.jump(point, take, state, &case.target));
         }
         if let Some((value, target)) = last {
             let mut state = state.clone();
             if let Some(value) = value {
                 state.facts.assume_word(selector, value);
             }
-            self.jump(point, unmatched, state, target);
+            self.only(
+                selector,
+                |value| !tested.contains(&value),
+                |machine| machine.jump(point, unmatched, state, target),
+            );
         }
     }
 
@@ -770,9 +839,9 @@ impl<'a> Machine<'_, 'a, '_> {
         for (slot, value) in incoming {
             state.frames.set(slot, value);
         }
-        for (enabled, state) in self.part(&apart, enabled, state) {
-            self.go(Point { copy: point.copy, ..Point::entry(target.block) }, enabled, state);
-        }
+        self.part(&apart, enabled, state, &mut |machine, enabled, state| {
+            machine.go(Point { copy: point.copy, ..Point::entry(target.block) }, enabled, state);
+        });
     }
 
     fn stack(&mut self, state: &State) -> [Word; 2] {

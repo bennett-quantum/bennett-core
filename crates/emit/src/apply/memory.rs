@@ -9,6 +9,7 @@ use imbl::ordmap::{DiffItem, OrdMap};
 
 use super::allowance::record;
 use super::bits::{Bit, Circuit, Word, ZERO, constant, definite};
+use super::cases::{self, Cases};
 use super::merges::{Held, Merges, RoutesId, Value};
 use super::replay::Replay;
 use super::selectors;
@@ -87,6 +88,9 @@ pub(super) struct Memory<'a> {
     pub(super) bytes: Bytes,
     pub(super) merges: Merges,
     counts: MemoryCounts,
+    /// Without a replay: the cases of the inputs being stepped, and the gates of the step in each of them.
+    pub(super) cases: Option<Cases>,
+    pub(super) step: cases::Step,
 }
 
 impl<'a> Memory<'a> {
@@ -97,6 +101,8 @@ impl<'a> Memory<'a> {
             bytes: Bytes::new(),
             merges: Merges::new(Replay::new(register_wires(input.args))),
             counts: MemoryCounts::default(),
+            cases: None,
+            step: cases::Step::default(),
         }
     }
 
@@ -127,15 +133,48 @@ impl<'a> Memory<'a> {
         word
     }
 
-    /// The values `word` has on the inputs with `guard` set, if the gates can be replayed on every input.
+    /// The values `word` can have on the inputs with `guard` set, if the replay or the cases give them.
     pub(super) fn possible(&mut self, circuit: &Circuit, word: &[Bit], guard: Bit) -> Option<BTreeSet<u128>> {
-        self.merges.replay.as_mut()?.values(circuit, word, guard)
+        match &self.cases {
+            Some(cases) => self.step.values(circuit, &self.merges, cases, word),
+            None => self.merges.replay.as_mut()?.values(circuit, word, guard),
+        }
     }
 
-    /// Reads `held`: the bit itself, or its value if the replay gives the same for every input with `guard` set.
+    /// Reads `held`: the bit itself, or its value if it is known to be the same for every input with `guard` set.
     pub(super) fn read(&mut self, circuit: &mut Circuit, held: Held, guard: Bit) -> Bit {
+        if let Some(cases) = &self.cases {
+            return self.step.read(circuit, &mut self.merges, cases, held);
+        }
         let bit = self.merges.read(circuit, held);
         self.merges.replay.as_mut().map_or(bit, |replay| replay.known(circuit, bit, guard))
+    }
+
+    /// Notes what the step computed for `value`.
+    pub(super) fn keep(&mut self, circuit: &Circuit, value: &Value) {
+        if let Some(cases) = &mut self.cases {
+            self.step.keep(circuit, &self.merges, cases, value);
+        }
+    }
+
+    /// Notes what `merged` is: it chooses among its values by the value of `selector`, as `routes` says.
+    pub(super) fn chosen(
+        &mut self,
+        circuit: &Circuit,
+        selector: &[Bit],
+        routes: impl IntoIterator<Item = (u128, usize)>,
+        merged: &Value,
+    ) {
+        if let Some(cases) = &mut self.cases {
+            self.step.chosen(circuit, &self.merges, cases, selector, &routes.into_iter().collect(), merged);
+        }
+    }
+
+    /// Leaves the cases where `word` can have a value that `keep` allows.
+    pub(super) fn restrict(&mut self, circuit: &Circuit, word: &[Bit], keep: impl Fn(u128) -> bool) {
+        if let Some(cases) = &mut self.cases {
+            self.step.restrict(circuit, &self.merges, cases, word, keep);
+        }
     }
 
     /// The inputs with `guard` set, if the gates can be replayed on every input.
@@ -219,13 +258,15 @@ impl<'a> Memory<'a> {
         let common = constants.into_iter().max_by_key(|&(_, count)| count).map(|(constant, _)| constant);
         let mut rest = None;
         let mut others = Vec::new();
-        let mut marked = Vec::new();
+        let (mut marked, mut taken) = (Vec::new(), Vec::new());
         for (index, (candidate, value, constant)) in candidates.into_iter().enumerate() {
             let wanted = common.map_or(index != 0, |common| constant != Some(common));
             marked.push((candidate, wanted));
             if wanted {
                 others.push(value);
+                taken.push((u128::from(candidate), others.len()));
             } else {
+                taken.push((u128::from(candidate), 0));
                 rest.get_or_insert(value);
             }
         }
@@ -238,7 +279,9 @@ impl<'a> Memory<'a> {
                 let guards = std::iter::once(None).chain(matches.into_iter().map(Some)).collect();
                 let values = std::iter::once(rest).chain(others).collect();
                 let routes = self.merges.routes(guards);
-                self.merges.merge(routes, values)
+                let merged = self.merges.merge(routes, values);
+                self.chosen(circuit, address, taken, &merged);
+                merged
             }
         };
         self.account(circuit, scratch, gates);
@@ -279,7 +322,7 @@ impl<'a> Memory<'a> {
         let faults = choices.status(circuit, address);
         let always_faults = choices.valid.is_empty();
         let data: Vec<_> = data.collect();
-        let candidates = choices.valid.len();
+        let candidates: Vec<_> = choices.valid.iter().map(|&(candidate, _)| candidate).collect();
         let mut written = BTreeMap::<u64, Vec<(usize, Value)>>::new();
         let mut selected = Vec::new();
         for (index, (candidate, _)) in choices.valid.into_iter().enumerate() {
@@ -290,19 +333,25 @@ impl<'a> Memory<'a> {
         }
         self.account(circuit, scratch, gates);
         let mut routes = BTreeMap::new();
-        for (&address, writes) in &written {
+        for (&changed, writes) in &written {
             let (stores, mut values): (Vec<_>, Vec<_>) = writes.iter().cloned().unzip();
             // A byte that every candidate covers loses its old value.
-            let keeps = stores.len() < candidates;
+            let keeps = stores.len() < candidates.len();
             if keeps {
-                values.insert(0, self.byte(address));
+                values.insert(0, self.byte(changed));
             }
+            let taken = candidates.iter().enumerate().map(|(index, &candidate)| {
+                let route = stores.iter().position(|&store| store == index);
+                (u128::from(candidate), route.map_or(0, |route| route + usize::from(keeps)))
+            });
+            let taken: Vec<_> = taken.collect();
             let routes = *routes.entry(stores).or_insert_with_key(|stores| {
                 let guards = stores.iter().map(|&store| Some(selected[store]));
                 self.merges.routes(keeps.then_some(None).into_iter().chain(guards).collect())
             });
             let byte = self.merges.merge(routes, values);
-            self.bytes.insert(address, byte);
+            self.chosen(circuit, address, taken, &byte);
+            self.bytes.insert(changed, byte);
         }
         Ok(Access { value: (), faults, always_faults })
     }
