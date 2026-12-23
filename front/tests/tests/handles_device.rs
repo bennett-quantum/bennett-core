@@ -509,14 +509,14 @@ fn shor_for_15_runs_on_the_device() {
         let attempts = check_shor_console(counted.outcome, &counted.console, exponent);
         assert_eq!(attempts, counted.applies.len(), "{counted:?}");
     }
-    // Measured at both levels: every modexp the in-place circuit of 1,552 Toffolis on 16 scratch qubits; each attempt
-    // 978 one-qubit, 3,276 two-qubit and 1,552 Toffoli gates; at most 33 qubits live (the 8-, 4- and 5-qubit
+    // Measured at both levels: every modexp the in-place circuit of 1,388 Toffolis on 16 scratch qubits; each attempt
+    // 978 one-qubit, 3,440 two-qubit and 1,388 Toffoli gates; at most 33 qubits live (the 8-, 4- and 5-qubit
     // registers and the 16 scratch qubits).
     let row = |seed, console: String| {
         let n = console.lines().count();
         let attempts = n as u128;
-        let totals = (978 * attempts, 3_276 * attempts, 1_552 * attempts, 33);
-        Row { seed, apply: (1_552, 16, Construction::ModularInPlace { passes: 8 }), applies: n, totals, console }
+        let totals = (978 * attempts, 3_440 * attempts, 1_388 * attempts, 33);
+        Row { seed, apply: (1_388, 16, Construction::ModularInPlace { passes: 8 }), applies: n, totals, console }
     };
     let retry = "attempt 1: y = 0, period 0 - no factor, retry\nattempt 2: y = 0, period 0 - no factor, retry\n";
     let rows = [
@@ -569,7 +569,8 @@ int main(void) {
     );
     let o1 = [&["-O1"][..], &CLANG_O2_FLAGS[1..]].concat();
     let front = front();
-    for initial in ["1", "7"] {
+    // From 7 more products repeat: 16 Toffolis fewer on the way and on the way back.
+    for (initial, toffolis) in [("1", 1_388), ("7", 1_356)] {
         let mut reference = None;
         for (level, base_flags) in [("O0", CLANG_FLAGS), ("O1", o1.as_slice()), ("O2", CLANG_O2_FLAGS)] {
             for form in ["noinline", "always_inline"] {
@@ -616,7 +617,7 @@ int main(void) {
                 assert_eq!(actual.amplitudes.len(), 256, "{label}");
                 assert_eq!(actual.amplitudes, expected.amplitudes, "{label}");
                 assert!(actual.amplitudes.iter().all(|(values, _)| values[2] == 0), "{label}");
-                assert_eq!(circuits, [(1_552, 16, Construction::ModularInPlace { passes: 8 })], "{label}");
+                assert_eq!(circuits, [(toffolis, 16, Construction::ModularInPlace { passes: 8 })], "{label}");
 
                 let mut counter = LowerControls::new(CountingDevice::new(seeded_bits(SEEDS[0])));
                 let mut compiler = GateCompiler::new(ApplyMode::Automatic, |_: &str, _: &CompiledApply| {});

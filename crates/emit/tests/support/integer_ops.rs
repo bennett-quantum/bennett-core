@@ -255,7 +255,7 @@ entry:
     counter.allocate(0..29).expect("interface qubits");
     compiled.send(&mut counter).expect("count quotient gates");
     let counts = counter.counts();
-    assert_eq!((counts.two_qubit, counts.toffoli, counts.peak_qubits), (2_331, 772, 520));
+    assert_eq!((counts.two_qubit, counts.toffoli, counts.peak_qubits), (2_365, 738, 520));
 }
 
 #[test]

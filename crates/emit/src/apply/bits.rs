@@ -6,6 +6,8 @@ use std::panic::Location;
 use bennett_exec::{BlockOp, GateBlock, GateOp, Wire};
 use bennett_ir::{FixedGate, Gate};
 
+use crate::reuse::Holders;
+
 use super::ApplyError;
 
 pub(super) use super::identity::Bit;
@@ -420,6 +422,11 @@ impl Circuit {
 
     pub(super) fn scratch_end(&self) -> Option<Wire> {
         self.next
+    }
+
+    /// To read this circuit's gates from the first on.
+    pub(super) fn holders(&self) -> Holders {
+        Holders::new(self.start..Wire::MAX)
     }
 
     pub(super) fn forward_gates(&self) -> &[GateOp] {

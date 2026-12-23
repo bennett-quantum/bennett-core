@@ -68,6 +68,22 @@ fn check(source: &str, width: u32, budget: u64, expected: impl Fn(u64) -> Result
         .collect()
 }
 
+/// What control gates, saved decisions or an in-place loop make of each apply, if the planner finds one of them.
+fn constructions(source: &str, width: u32, budget: u64) -> Vec<Construction> {
+    let module = module(source, width);
+    let mut constructions = Vec::new();
+    let main = module.function_named("main").expect("main");
+    let options = Options { machine_meaning: true, ..Options::default() };
+    let outcome =
+        Executor::new(&module, main, &[budget], options).expect("start").run_emitted(&mut |input: ApplyInput<'_>| {
+            let compiled = compile_apply_with(input, ApplyMode::Structured)?;
+            constructions.push(compiled.construction);
+            Ok(compiled.block)
+        });
+    assert_eq!(outcome, Outcome::Returned(None));
+    constructions
+}
+
 /// `@big` calls the next of 32 levels twice at each level, so it has more call paths than a planner can copy.
 fn big() -> String {
     let mut text = String::from("func @big(i8 %a) -> i8 {\nentry:\n    %r = call @t0(%a)\n    ret %r\n}\n");
@@ -457,7 +473,8 @@ entry:
     );
     let large = check(&source, 4, 45, |x| Ok(x / 3));
     assert_eq!(small[0], large[0]);
-    assert!(large[0][0] < large[2][0]);
+    let constructions = constructions(&source, 4, 45);
+    assert!(matches!(constructions[..], [Construction::SavedDecisions { .. }]), "{constructions:?}");
 }
 
 /// An apply without memory is replayed too, and its budget of 0 enters nothing.
@@ -695,18 +712,8 @@ entry:
     ret 0
 }";
     let costs = check(source, 4, 17, |_| Err(Fault::Budget));
-    assert_eq!(costs, [[12, 6]; 3]);
-    let module = module(source, 4);
-    let mut constructions = Vec::new();
-    let main = module.function_named("main").expect("main");
-    let options = Options { machine_meaning: true, ..Options::default() };
-    let outcome =
-        Executor::new(&module, main, &[17], options).expect("start").run_emitted(&mut |input: ApplyInput<'_>| {
-            let compiled = compile_apply_with(input, ApplyMode::Structured)?;
-            constructions.push(compiled.construction);
-            Ok(compiled.block)
-        });
-    assert_eq!(outcome, Outcome::Returned(None));
+    assert_eq!(costs, [[6, 6]; 3]);
+    let constructions = constructions(source, 4, 17);
     assert!(matches!(constructions[..], [Construction::Controlled { .. }]), "{constructions:?}");
 }
 

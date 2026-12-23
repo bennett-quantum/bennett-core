@@ -6,110 +6,33 @@
 //! input. It replaces the first write by a measurement and each write by its phase correction, in place.
 
 use std::collections::HashMap;
-use std::collections::hash_map::Entry;
 use std::ops::Range;
 
 use bennett_exec::{BlockOp, GateBlock, GateOp, RunError, Wire};
 use bennett_ir::{FixedGate, Gate};
 
+use crate::values::{Wires, ZERO};
+
 const X: Gate = Gate::Fixed(FixedGate::X);
-
-/// A function of the state at the start of the circuit, by number. Equal numbers are equal functions, so a wire that
-/// holds [`ZERO`] holds 0 on every input. (Different numbers can be equal functions too: then a wire is not cleared.)
-type Value = u32;
-
-const ZERO: Value = 0;
-const ONE: Value = 1;
-
-/// The values seen so far: 0, 1, what each interface wire held at the start, and XORs of a value and a product of two.
-struct Values {
-    /// The XOR each value stands for, `None` for the others.
-    xors: Vec<Option<[Value; 3]>>,
-    numbers: HashMap<[Value; 3], Value>,
-}
-
-impl Values {
-    fn new() -> Self {
-        Self { xors: vec![None; 2], numbers: HashMap::new() }
-    }
-
-    fn push(&mut self, xor: Option<[Value; 3]>) -> Result<Value, RunError> {
-        let value = Value::try_from(self.xors.len())
-            .map_err(|_| RunError::Device("applied circuit has too many gates to clear by measurement"))?;
-        self.xors.push(xor);
-        Ok(value)
-    }
-
-    /// `old` XOR the product of `a` and `b`. The same product twice in a row cancels.
-    fn xor(&mut self, old: Value, a: Value, b: Value) -> Result<Value, RunError> {
-        let (a, b) = (a.min(b), a.max(b));
-        if let Some([before, c, d]) = self.xors[old as usize]
-            && (a, b) == (c, d)
-        {
-            return Ok(before);
-        }
-        let xor = [old, a, b];
-        if let Some(&value) = self.numbers.get(&xor) {
-            return Ok(value);
-        }
-        let value = self.push(Some(xor))?;
-        self.numbers.insert(xor, value);
-        Ok(value)
-    }
-}
-
-/// A wire while the list is read.
-#[derive(Clone, Copy)]
-struct State {
-    value: Value,
-    /// The first write since a gate last read the wire or it last held 0, and whether a Toffoli has written it from
-    /// then on.
-    run: Option<(usize, bool)>,
-}
-
-/// The wires while the list is read: scratch, which starts at 0, by its place, and the interface by its name.
-struct Wires {
-    scratch: Range<Wire>,
-    inside: Vec<State>,
-    outside: HashMap<Wire, State>,
-}
-
-impl Wires {
-    fn state(&mut self, wire: Wire, values: &mut Values) -> Result<&mut State, RunError> {
-        if self.scratch.contains(&wire) {
-            return Ok(&mut self.inside[(wire - self.scratch.start) as usize]);
-        }
-        Ok(match self.outside.entry(wire) {
-            Entry::Occupied(state) => state.into_mut(),
-            Entry::Vacant(place) => place.insert(State { value: values.push(None)?, run: None }),
-        })
-    }
-}
 
 /// The first and last gate of each run in `gates` that holds a Toffoli, in the order of the first gates. Clearing a
 /// run without one would add a measurement and save nothing.
 fn runs(gates: &[GateOp], scratch: Range<Wire>) -> Result<Vec<(usize, usize)>, RunError> {
-    let mut values = Values::new();
-    let zero = State { value: ZERO, run: None };
-    let inside = vec![zero; (scratch.end - scratch.start) as usize];
-    let mut wires = Wires { scratch, inside, outside: HashMap::new() };
+    let mut wires = Wires::new(scratch);
+    // The first write of each wire since a gate last read it or it last held 0, and whether a Toffoli has written it
+    // from then on.
+    let mut open = HashMap::<Wire, (usize, bool)>::new();
     let mut runs = Vec::new();
     for (index, gate) in gates.iter().enumerate() {
-        let mut product = [ONE; 2];
-        for (factor, &wire) in product.iter_mut().zip(&gate.controls) {
-            let state = wires.state(wire, &mut values)?;
-            state.run = None;
-            *factor = state.value;
+        for wire in &gate.controls {
+            open.remove(wire);
         }
-        let old = wires.state(gate.target, &mut values)?.value;
-        let value = values.xor(old, product[0], product[1])?;
-        let state = wires.state(gate.target, &mut values)?;
-        state.value = value;
-        let (first, toffoli) = state.run.unwrap_or((index, false));
-        state.run = Some((first, toffoli || gate.controls.len() == 2));
-        if value == ZERO
-            && let Some((first, true)) = state.run.take()
-            && wires.scratch.contains(&gate.target)
+        let toffoli = gate.controls.len() == 2;
+        let run = open.entry(gate.target).or_insert((index, false));
+        run.1 |= toffoli;
+        if wires.read(gate)?.new == ZERO
+            && let Some((first, true)) = open.remove(&gate.target)
+            && wires.is_scratch(gate.target)
         {
             runs.push((first, index));
         }

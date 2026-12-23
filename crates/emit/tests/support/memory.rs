@@ -1716,11 +1716,11 @@ fn storing_and_merging_a_bit_of_either_polarity_costs_no_toffolis() {
                     };
                     bits::check_states(&gates, layout, (0..8).flat_map(|x| [(x, 0), (x, 0x15a5)]), expected)
                         .expect("preserve inputs and clear the scratch");
-                    // The eight ANDs of the result: storing, loading, inverting and merging the bit cost nothing.
+                    // The eight bits of the result are one AND: storing, loading, inverting and merging the bit cost nothing.
                     let toffolis = gates.iter().filter(|gate| gate.controls.len() == 2).count();
                     assert_eq!(
                         (toffolis, layout.scratch),
-                        (16, 8),
+                        (2, 8),
                         "store inverted {invert_store}, read inverted {invert_read}, guarded {guarded}, {mode:?}"
                     );
                 }

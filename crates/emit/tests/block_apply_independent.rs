@@ -564,7 +564,7 @@ fn a_varying_address_in_the_block_is_refused_by_name() {
 fn shor_block_keeps_the_measured_circuit_counts() {
     let shor = include_str!("fixtures/shor_powmod_15.bn");
     let data = format!("{}\n{}", words(128, [7, 15, 0, 0]), words(160, [1, 0, 8, 16, 1, 2, 0, 8, 24, 2]));
-    for (budget, toffolis) in [(99, 528), (100, 1552), (101, 1552)] {
+    for (budget, toffolis) in [(99, 416), (100, 1388), (101, 1388)] {
         let source = format!(
             "{shor}
 {data}
@@ -615,7 +615,7 @@ entry:
                             counts.zero_released_qubits,
                             counts.depth
                         ),
-                        (962, 3236, 37, 16, 3695),
+                        (962, 3400, 37, 16, 3745),
                         "B={budget}",
                     );
                 }

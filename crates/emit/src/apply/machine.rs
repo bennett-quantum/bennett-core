@@ -5,7 +5,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use bennett_exec::GateOp;
 use bennett_ir::{BinOp, BlockId, CastOp, Fault, Inst, Operand, Predicate, Slot, Target, Terminator};
 
 use super::allowance::{self, Stop};
@@ -130,17 +129,18 @@ pub(super) fn run<'a>(
     Ok((emitted.copies, emitted.rounds))
 }
 
-/// Toffolis since `start`, twice for those before the copy out, which is emitted once, and scratch qubits.
+/// Toffolis of the finished circuit since `start`, twice for those before the copy out, which is emitted once, and
+/// scratch qubits.
 fn cost(circuit: &Circuit, start: &Checkpoint, copy_out: &Checkpoint) -> [usize; 2] {
-    let since = |checkpoint| toffolis(&circuit.forward_gates()[circuit.before(checkpoint).len()..]);
+    let gates = circuit.forward_gates();
+    let (start, copy_out) = (circuit.before(start).len(), circuit.before(copy_out).len());
+    let mut holders = circuit.holders();
+    holders.toffolis(&gates[..start]);
+    let [forward, copies] = [start..copy_out, copy_out..gates.len()].map(|part| holders.toffolis(&gates[part]));
     [
-        since(start) + since(start) - since(copy_out),
+        forward.saturating_mul(2).saturating_add(copies),
         circuit.peak_scratch().map_or(usize::MAX, |scratch| scratch as usize),
     ]
-}
-
-fn toffolis(gates: &[GateOp]) -> usize {
-    gates.iter().filter(|gate| gate.controls.len() == 2).count()
 }
 
 fn drive<'a>(
@@ -154,7 +154,9 @@ fn drive<'a>(
 ) -> Result<Emitted, End> {
     let rival = [rival, program.rival()].into_iter().flatten().min();
     let mut counted = circuit.forward_len();
-    let (mut spent, mut written) = (0, 0u64);
+    let mut holders = circuit.holders();
+    holders.toffolis(circuit.forward_gates());
+    let (mut spent, mut written) = (0usize, 0u64);
     let state = State {
         frames: Frames::placed(program, start.slots, start.point.copy),
         bytes: std::mem::take(&mut memory.bytes),
@@ -184,7 +186,7 @@ fn drive<'a>(
     while let Some((_, (point, routes))) = machine.waiting.pop_first() {
         // Each gate is there twice, forward and inverse.
         let gates = &machine.circuit.forward_gates()[counted..];
-        spent += 2 * toffolis(gates);
+        spent = spent.saturating_add(holders.toffolis(gates).saturating_mul(2));
         written += gates.iter().map(|gate| 2 * allowance::gate(gate) + machine.memory.replay_bits()).sum::<u64>();
         written += allowance::record::<(Place, Point, Bit, State)>(routes.len());
         counted = machine.circuit.forward_len();

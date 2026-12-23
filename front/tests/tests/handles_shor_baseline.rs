@@ -93,9 +93,10 @@ struct Case {
     hand_runs: &'static [Totals],
 }
 
-/// The benchmark (measured). The old register form's C rows were the same circuits: 1,552 Toffolis, isolated
-/// peak 37, scratch 16, depth 3,695 (15) and 9,240, 40, 19, 22,459 (21); hand-built depths 4,015 and 24,059. Per
-/// attempt a whole run costs 978 + 3,276 + 1,552 gates (15) and 5,138 + 19,085 + 9,240 (21) with the emitted
+/// The benchmark (measured). The emitted circuits: 1,388 Toffolis, isolated peak 37, scratch 16, depth 3,745 (15)
+/// and 8,388, 40, 19, 22,679 (21). The hand-built ones compute again what a wire already holds: 1,552 and 9,240
+/// Toffolis, depths 4,015 and 24,059. Per
+/// attempt a whole run costs 978 + 3,440 + 1,388 gates (15) and 5,138 + 19,937 + 8,388 (21) with the emitted
 /// circuit, 978 + 3,596 + 1,552 and 5,138 + 20,685 + 9,240 with the hand-built one; the seeds take 1, 3 and 3
 /// attempts (15) and 1 and 2 (21). Seeds are chosen for few attempts: each attempt keeps its released residue
 /// register as columns, which multiplies the simulated configurations by 4 or 6.
@@ -105,10 +106,10 @@ const TABLE: [Case; 2] = [
         modulus: 15,
         base: 7,
         width: 4,
-        emitted: Circuit { toffolis: 1_552, isolated_peak: 37, scratch: 16, depth: 3_695 },
+        emitted: Circuit { toffolis: 1_388, isolated_peak: 37, scratch: 16, depth: 3_745 },
         hand: Circuit { toffolis: 1_552, isolated_peak: 37, scratch: 16, depth: 4_015 },
         seeds: &[2, 1, 3],
-        emitted_runs: &[(978, 3_276, 1_552, 33), (2_934, 9_828, 4_656, 33), (2_934, 9_828, 4_656, 33)],
+        emitted_runs: &[(978, 3_440, 1_388, 33), (2_934, 10_320, 4_164, 33), (2_934, 10_320, 4_164, 33)],
         hand_runs: &[(978, 3_596, 1_552, 33), (2_934, 10_788, 4_656, 33), (2_934, 10_788, 4_656, 33)],
     },
     Case {
@@ -116,10 +117,10 @@ const TABLE: [Case; 2] = [
         modulus: 21,
         base: 2,
         width: 5,
-        emitted: Circuit { toffolis: 9_240, isolated_peak: 40, scratch: 19, depth: 22_459 },
+        emitted: Circuit { toffolis: 8_388, isolated_peak: 40, scratch: 19, depth: 22_679 },
         hand: Circuit { toffolis: 9_240, isolated_peak: 40, scratch: 19, depth: 24_059 },
         seeds: &[2, 1],
-        emitted_runs: &[(5_138, 19_085, 9_240, 37), (10_276, 38_170, 18_480, 37)],
+        emitted_runs: &[(5_138, 19_937, 8_388, 37), (10_276, 39_874, 16_776, 37)],
         hand_runs: &[(5_138, 20_685, 9_240, 37), (10_276, 41_370, 18_480, 37)],
     },
 ];

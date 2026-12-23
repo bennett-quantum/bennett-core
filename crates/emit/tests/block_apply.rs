@@ -1069,7 +1069,7 @@ fn shor_for_15_costs_what_the_register_form_costs() {
     let register = register_form();
     let block = block.expect("measured");
     println!("| Shor 15 registers | {:?} | scratch {} |", register.gates, register.scratch);
-    assert_eq!(register.gates[2], 1_552, "the register form's Toffolis");
+    assert_eq!(register.gates[2], 1_388, "the register form's Toffolis");
     assert_eq!(block.gates[2], register.gates[2], "Toffolis");
     assert_eq!(block.scratch, register.scratch, "scratch");
 }
@@ -1464,7 +1464,7 @@ fn shor_for_15_inlined_uses_the_in_place_circuit_at_its_measured_budget() {
         } else {
             assert!(faults.is_empty());
             assert_eq!(cost.construction, Construction::ModularInPlace { passes: 8 });
-            assert_eq!((cost.gates, cost.scratch), ([962, 3236, 1552], 16));
+            assert_eq!((cost.gates, cost.scratch), ([962, 3400, 1388], 16));
             if budget == measured {
                 println!(
                     "| Shor 15 inlined block | budget {budget} | {:?} | scratch {} | {} |",
@@ -1763,7 +1763,7 @@ fn shor_for_15_inlined_registers_reach_the_in_place_cost() {
     };
     let measured = Measured::of(&compile_apply(input.clone()).expect("register oracle circuit"));
     assert_eq!(measured.construction, Construction::ModularInPlace { passes: 8 });
-    assert_eq!((measured.gates, measured.scratch), ([962, 3236, 1552], 16));
+    assert_eq!((measured.gates, measured.scratch), ([962, 3400, 1388], 16));
     let short = compile_apply(ApplyInput { budget: 96, ..input }).expect("short-budget register oracle");
     assert!(!matches!(short.construction, Construction::ModularInPlace { .. }));
 }

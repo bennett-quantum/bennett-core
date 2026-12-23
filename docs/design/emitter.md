@@ -169,7 +169,8 @@ the replaced gate read. So the runs of other wires remain runs, and all are repl
 
 **How a run is found.** The pass assumes nothing about how the list was built. It numbers the functions of the initial
 state that wires hold. Scratch starts at 0. A write gives its target the number of the triple (old number, the two controls'
-numbers), except that the product written last, written again, gives back the number before it. Equal numbers are therefore equal functions, and a wire with
+numbers), except that the product written last, written again, gives back the number before it, and that a copy has the
+number of what it copies. Equal numbers are therefore equal functions, and a wire with
 the number of 0 holds 0 on every input. A run ends where a write gives a scratch wire that number and starts at the first write
 after the wire was last read or last 0. The test is one-sided: a wire that is 0 for a reason the numbers do not show
 keeps its gates. The interface (arguments, results, fault register, controls) is never cleared. A run without a Toffoli keeps its
@@ -1198,6 +1199,27 @@ state as it was before the `apply`. Either `--allow-region-faults` or `--machine
 on, for programs that read their fault registers on purpose (`examples/device/fault.bn`). Programs from `front` are
 always run with the stop in the tests. The stop is the simulator's ("The simulator's own stops and reports",
 below); the program's meaning is the fault code in the register.
+
+### Products that a wire already holds
+
+A program computes the same thing in many places: every load decodes its address, and inputs that are apart compute the
+same step twice. Each time the emitter takes a fresh wire and new Toffolis. The last step of the emission reads the finished gate
+list and makes a CNOT of every Toffoli whose product another wire holds at that moment (`crates/emit/src/reuse.rs`): for
+`t ^= a b` and a wire `h ≠ t` with `h = a b`, `t ^= h` does the same.
+
+Which wires hold a product is read off the list by the numbering of values that the
+[clearing by measurement](#clearing-by-measurement) uses (`crates/emit/src/values.rs`). It rests on structure, the same operation on operands with
+the same numbers, and never on a table over the inputs, so it works for any number of input qubits. Equal numbers are equal
+functions of the state at the start, for scratch that starts at 0. A wire that has been written again has another number, so a
+product is copied only while it is there. No gate moves, no wire is added and every wire holds after every gate what it
+held before, so the scratch, the peak and the proofs about the circuit stay. Toffolis can only go. The inverse half meets
+the same values in reverse order and copies at least where the forward half did. It can find one more, for a product that a wire
+got by another way later in the forward half. So twice the forward half is a bound on the cost, never too low. The depth can move either way, since a copy waits for the wire it
+reads.
+
+The step machine compares its schedules, and stops when it is dearer than a circuit that is there already, by the Toffolis that are
+left after this step (`Holders::toffolis`, fed with the gates as they come). The products are not shared earlier, where the
+wire of the copy could be saved too: most repeats read other wires with equal values, not the same wires.
 
 ### Where the gates come from
 

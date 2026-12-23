@@ -381,7 +381,7 @@ fn modular_proof_checks_the_zero_exit_only_when_reachable() {
 
 #[test]
 fn a_definitely_nonzero_exponent_keeps_the_controlled_circuit_when_it_fits() {
-    for (base, operations, scratch, toffolis) in [(2, 6, 0, 0), (7, 1482, 164, 240)] {
+    for (base, operations, scratch, toffolis) in [(2, 6, 0, 0), (7, 1482, 164, 128)] {
         let source = nonzero_exponent_pair(SOURCE);
         let source = source.replace("finish(i8 1), head(i8 1, i8 7,", &format!("finish(i8 99), head(i8 1, i8 {base},"));
         let module = control_example(&source, 3, "");

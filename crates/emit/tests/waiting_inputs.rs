@@ -333,7 +333,7 @@ done:
     ret %r
 }";
     let toffolis = check(source, &[2], |x| Ok(((0..6 + x[0]).fold(x[0] + 1, |a, _| (a * 3 + 7) & 255) + x[0]) & 255));
-    assert_eq!(toffolis, 116);
+    assert_eq!(toffolis, 112);
 }
 
 /// Only the copy out is dearer on one clock, where inputs return at two different steps and each group needs its own.

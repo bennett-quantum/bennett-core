@@ -6,7 +6,9 @@ mod clearing;
 mod compiler;
 mod count;
 mod lower;
+mod reuse;
 mod schedule;
+mod values;
 
 pub use apply::{
     ApplyError, ApplyInput, ApplyMemory, ApplyMode, Argument, BlockApplyInput, BlockField, CompiledApply, Construction,

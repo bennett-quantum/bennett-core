@@ -4,6 +4,8 @@ use std::ops::Range;
 
 use bennett_exec::{GateBlock, Wire};
 
+use crate::reuse::reuse_products;
+
 use super::bits::Circuit;
 use super::{ApplyError, ApplyInput, Argument};
 
@@ -86,7 +88,13 @@ impl Layout {
         circuit.fits_at(self.physical_scratch)
     }
 
+    /// The whole circuit on its physical wires, without the products a wire already holds.
     pub(super) fn finish(&self, circuit: Circuit, forward: usize, name: &str) -> Result<GateBlock, ApplyError> {
+        // More values than can be numbered need more gates than there are wire numbers.
+        reuse_products(self.placed(circuit, forward, name)?).map_err(|_| ApplyError::WireSpace)
+    }
+
+    fn placed(&self, circuit: Circuit, forward: usize, name: &str) -> Result<GateBlock, ApplyError> {
         if !self.fits(&circuit) {
             return Err(ApplyError::WireSpace);
         }
