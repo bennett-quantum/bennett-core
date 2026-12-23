@@ -38,6 +38,12 @@ layer's debts and refusals went with it.
 - Extra gates where a call ignores a target address proved on its route, a stored exponent selects a dearer
   multiplier, or an impossible switch case adds to the next conditional. In-place updates beyond the modular loop
   need a device form for a function and its inverse. No cost claim for the controlled `p` ([decision](DECISIONS.md)).
+- [Clearing by measurement](design/emitter.md#clearing-by-measurement) (off by default): the emitter chooses its construction and schedule by
+  the cost without the option, a cleared wire stays allocated to the end of the circuit, conditional corrections on the same
+  qubits are not merged, and the depth takes a measurement to be instant. Routes: cost the schedules with the option; hand cleared
+  wires back inside the block; collect the corrections of a run by their operands; a latency stated by the device.
+- [A product that a wire already holds](design/emitter.md#products-that-a-wire-already-holds) is copied into a wire of its own, and the depth can rise.
+  Route: read the wire that holds it, which needs it to stay untouched as long, and so the choice before scratch is assigned.
 
 **Device and simulator.**
 - A released register's qubits stay in the state as columns, so each Shor attempt multiplies the configurations by
