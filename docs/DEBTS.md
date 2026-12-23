@@ -166,20 +166,26 @@ The handle interface's front end ([The declaration check](design/front.md#the-de
 - **Inputs are kept apart in every loop of a program or in none.** The step machine's [third
   order](design/emitter.md#which-point-is-emitted-next) helps in an interpreter's loop and can cost in another loop of
   the same program, so one circuit cannot have both. In one form of the SQLite predicate from the front end it lost to
-  the clock for the whole program (measured before the machine read known bits). Without a replay (nine or more input
-  qubits) a parameter is not parted by its value either, so there only constants that different routes bring keep
-  inputs apart. Route: decide for each loop, by the cost of its own passes.
+  the clock for the whole program (measured before the machine read known bits). Route: decide for each loop, by the cost of its own passes.
 - **With nine or more argument qubits, a call that copying on reach refuses is planned without an allowance.** Nothing
   is replayed there, so the refusal does not show that an input reaches it. A very large call tree can then exhaust
   the host's memory before it is refused. Not seen in a program. Route: replay more qubits, or let the two ways
   continue from what the refused one found.
-- **With nine or more input qubits the step machine does not know which points no input reaches.** The replay that says so
-  takes at most eight. The [order of the points](design/emitter.md#which-point-is-emitted-next) needs no replay, but
-  every edge the known bits allow is followed, so a loop whose end depends on qubits is emitted until the
-  budget. The candidates of a varying address come from the same replay, and a query over 512 rows of SQLite (nine
-  qubits) already stops at a load without a proved address bound. Listing the inputs
-  is no route, since it costs as much as the search. Route: bounds on loop passes from ranges and known bits along the emitted
-  order, with the database image as definite data.
+- **With nine or more input qubits an address computed from them has no known values.** The step machine follows
+  [cases](design/emitter.md#which-point-is-emitted-next) there: words that the program chooses among its constants and its
+  definite data have their values, so a query over 512 rows of SQLite is a circuit now. But a word computed from
+  the input is unknown in every case. `table[x & 15]` compiles only if the known bits of its address stay inside a declared
+  region, and `search`, `switch` and `calls` of the benchmark are refused when their replay is turned off. Route: split a case by
+  the addresses whose candidates the load pays for in any circuit.
+- **The cases know less than the replay.** Without its replay the SQLite predicate over 16 rows and Collatz over eight bits take more
+  Toffolis ([the record](records/2026-12-23-schedule.md#with-the-replay-and-without-it)). A column holds the
+  value of a bit in a case and nothing about how input bits hang together, and the widths of a saved loop still come from the
+  replay alone. Goal: both figures agree, so that the replay is a check and no source. Route: compare the two point by
+  point, and take the widths from the cases.
+- **Following the cases costs a column for each gate.** Over many rows the list of cases is about as long as the table, so the
+  work grows with rows times gates. Past the [limit](design/emitter.md#which-point-is-emitted-next) all cases become one, and then
+  addresses are unknown and the program is refused. Route: a load sets the columns of its result by the word, without following
+  its gates.
 - **The modular value proof enumerates up to eight independent exponent qubits.** Wider inputs, or
   recurrences that cannot be followed with exact value transfers and fixed-address memory operations,
   use the existing lowering. Route: reuse common facts along edges without enumerating the entire
@@ -188,7 +194,7 @@ The handle interface's front end ([The declaration check](design/front.md#the-de
 | Refused inside emitted `apply` | Construction needed |
 |---|---|
 | A call that recurses for some input | Shared call frames and return positions |
-| With nine or more argument qubits, a recursive call that the known bits do not rule out | Replay over more qubits |
+| With nine or more argument qubits, a recursive call that neither the known bits nor the cases rule out | Cases for words computed from the input |
 | `retaddr` | Pass the suspended callers' return sites in one field of the apply input and derive the applied function's return sites from its copied calls |
 | Varying-address `load` or `store` without a proved bound within a declared memory region | Prove the range or declare its full span |
 | `setjmp`, `longjmp` | Private memory and non-local control transfer |
