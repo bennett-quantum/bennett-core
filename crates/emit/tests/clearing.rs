@@ -707,24 +707,48 @@ fn a_correction_is_layered_after_its_measurement_and_its_operands() {
         zero_released_qubits: 2,
         ..Counts::default()
     };
-    let mut one_by_one = CountingDevice::default();
-    one_by_one.allocate(0..4).expect("inputs");
-    ops.iter().for_each(|op| op.send(&mut one_by_one).expect("counted"));
-    assert_eq!(one_by_one.counts(), expected);
-    let mut summary = CountingDevice::default();
-    summary.allocate(0..4).expect("inputs");
-    summary.repeat(&GateBlock::from_ops("cleared", ops), 3).expect("counted");
-    let three = Counts {
-        two_qubit: 6,
-        toffoli: 3,
-        clearings: 3,
-        conditional_z: 3,
-        conditional_cz: 3,
-        zero_released_qubits: 6,
-        depth: summary.counts().depth,
-        ..expected
+    // Blocks that end in a clearing and one correction: X, H, then a CZ, a Z or a global sign, which is no gate.
+    let ending = |controls: &[Wire]| {
+        vec![
+            BlockOp::Allocate(4..5),
+            BlockOp::Gate(x(4, &[])),
+            BlockOp::Clear(4),
+            BlockOp::CorrectPhase { cleared: 4, controls: controls.to_vec() },
+            BlockOp::ReleaseZero(4..5),
+        ]
     };
-    assert_eq!(summary.counts(), three);
+    let short = |depth, conditional_z, conditional_cz| Counts {
+        one_qubit: 1,
+        clearings: 1,
+        conditional_z,
+        conditional_cz,
+        depth,
+        peak_qubits: 5,
+        zero_released_qubits: 1,
+        ..Counts::default()
+    };
+    let blocks = [
+        (ops.to_vec(), expected),
+        (ending(&[0, 1]), short(3, 0, 1)),
+        (ending(&[0]), short(3, 1, 0)),
+        (ending(&[]), short(2, 0, 0)),
+    ];
+    for (ops, expected) in blocks {
+        let counted = |calls: u64, summarised: bool| {
+            let mut device = CountingDevice::default();
+            device.allocate(0..4).expect("inputs");
+            if summarised {
+                device.repeat(&GateBlock::from_ops("cleared", ops.clone()), calls).expect("counted");
+            } else {
+                (0..calls).flat_map(|_| &ops).for_each(|op| op.send(&mut device).expect("counted"));
+            }
+            device.counts()
+        };
+        assert_eq!(counted(1, false), expected);
+        for calls in 1..4 {
+            assert_eq!(counted(calls, true), counted(calls, false), "{calls} calls of {ops:?}");
+        }
+    }
     let mut unknown = CountingDevice::default();
     assert!(unknown.clear(0).is_err(), "not allocated");
     unknown.allocate(0..4).expect("inputs");
