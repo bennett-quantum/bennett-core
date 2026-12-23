@@ -86,7 +86,7 @@ struct Body<'a> {
 pub fn program(seed: u64, number: u64) -> String {
     let mut rng = ChaCha8Rng::seed_from_u64(seed);
     rng.set_stream(number);
-    if rng.random_range(0..100u32) < 4 {
+    if rng.random_range(0..100u32) < 6 {
         return modular_program(&mut rng);
     }
     let flavour = FLAVOURS[below(&mut rng, FLAVOURS.len())];
@@ -251,20 +251,22 @@ fn held_byte(rng: &mut ChaCha8Rng) -> String {
     format!("    x [{}:0]\n", TABLE + rng.random_range(0..TABLE_BYTES))
 }
 
-/// Modular exponentiation of a constant by the input, for which the emitter has an in-place construction.
+/// Modular exponentiation of a constant by the input, for which the emitter has an in-place construction. Most
+/// draws are cases where that circuit is the cheaper one: some passes, an update under a condition, a start that is
+/// not 0. Six passes fit in the steps of a measuring run.
 fn modular_program(rng: &mut ChaCha8Rng) -> String {
-    let bits = rng.random_range(2..=5u32);
-    let [width, modulus] = [[8, 15], [8, 13], [8, 9], [16, 21], [16, 35], [8, 21]][below(rng, 6)];
-    let base = pick(rng, &[2, 4, 7, 8, 11]);
-    let start = pick(rng, &[1, 1, 1, 0, 2]);
+    let bits = pick(rng, &[2, 3, 4, 5, 5, 6, 6, 6]);
+    let [width, modulus] = [[8, 15], [8, 13], [8, 13], [8, 9], [8, 9], [16, 21], [16, 35], [8, 21]][below(rng, 8)];
+    let base = pick(rng, &[2, 4, 7, 8, 11, 11]);
+    let start = pick(rng, &[1, 1, 1, 1, 2, 2, 0]);
     let step = |target: &str, left: &str, right: &str| {
         format!("    %{target}w = mul i{width} {left}, {right}\n    %{target} = urem i{width} %{target}w, {modulus}\n")
     };
     let update = step("reduced", "%old", "%base");
     let square = step("factor", "%base", "%base");
-    let body = match rng.random_range(0..3u32) {
+    let body = match rng.random_range(0..7u32) {
         0 => format!("{update}    br latch(%reduced)\n"),
-        1 => format!(
+        1..=3 => format!(
             "    %low = trunc i{bits} %x to i1\n    br %low, update, latch(%old)\nupdate:\n{update}    br latch(%reduced)\n"
         ),
         _ => format!(
