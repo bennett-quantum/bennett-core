@@ -848,3 +848,28 @@ meet(i8 %m, i4 %n):
     let costs = check(source, 4, 15, |_| Ok(1));
     assert_eq!(costs, [[12, 7]; 3]);
 }
+
+/// A callee entered through a constant address keeps its own stack pointer at entry, so that it can free what it
+/// allocates.
+#[test]
+fn an_entered_callee_frees_its_own_allocation() {
+    let source = "func @g(i2 %x) -> i8 {
+entry:
+    %before = stacksave
+    %p = alloca 16
+    %w = zext i2 %x to i8
+    store i8 %w, %p
+    %v = load i8 %p
+    stackrestore %before
+    ret %v
+}
+func @f(i2 %x) -> i8 {
+entry:
+    %to = faddr @g
+    %r = call_indirect fn(i2) -> i8 %to(%x)
+    ret %r
+}";
+    for cost in check(source, 2, 20, Ok) {
+        assert_eq!(cost, [0, 0]);
+    }
+}

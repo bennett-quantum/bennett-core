@@ -108,6 +108,10 @@ fn bounds(budget: u64, at: u64, result: Result<u64, Fault>) -> (u64, u64) {
 }
 
 fn isolated(body: &str) -> CompiledApply {
+    isolated_with(body, 8, ApplyMode::Automatic)
+}
+
+fn isolated_with(body: &str, budget: u64, mode: ApplyMode) -> CompiledApply {
     let module = module(body, "");
     let held = Default::default();
     let compiled = compile_apply_with(
@@ -117,13 +121,13 @@ fn isolated(body: &str) -> CompiledApply {
             args: &[Argument::Register(0..3)],
             out: 3..11,
             fault: 11..16,
-            budget: 8,
+            budget,
             entry_fault: None,
             stack_available: MEMORY as u64,
             memory: Some(ApplyMemory::new(&[0; MEMORY], &held)),
             scratch_start: 16,
         },
-        ApplyMode::Automatic,
+        mode,
     )
     .expect("isolated memory example emits");
     println!("isolated @f: {}", compiled.memory);
@@ -881,7 +885,12 @@ entry:
                 assert_eq!(counts, MemoryCounts::default());
             } else {
                 assert_eq!((counts.varying_loads, counts.varying_stores, counts.candidate_bytes), (1, 0, 8));
-                assert!(counts.address_scratch_qubits > 0 && counts.address_toffolis > 0);
+                // Seven of the eight addresses are compared, each by two ANDs of three bits, there and back.
+                assert_eq!((counts.address_scratch_qubits, counts.address_toffolis), (14, 28));
+                assert_eq!(
+                    counts.to_string(),
+                    "1 varying loads, 0 varying stores, 8 candidate bytes, 28 address Toffolis, 14 address scratch qubits"
+                );
             }
         }
     }
@@ -2150,4 +2159,105 @@ fn guarded_literal_bits_with_the_same_updates_share_one_parity() {
         let (_, _, values) = compare(&module, "one parity clears a byte", 6, mode);
         assert_eq!(values, vec![(0, 0); 8]);
     }
+}
+
+/// Toffolis, then scratch qubits, of a circuit that is right on every input.
+fn checked_cost(source: &str, budget: u64, result: impl Fn(u128) -> u128) -> [usize; 2] {
+    let compiled = isolated_with(source, budget, ApplyMode::StepMachine);
+    let (gates, layout) = gates(&compiled, WIDTH, 13);
+    bits::exhaustive(&gates, layout, result).expect("result, preserved input and clear scratch");
+    [gates.iter().filter(|gate| gate.controls.len() == 2).count(), layout.scratch]
+}
+
+#[test]
+fn a_varying_load_tests_no_address_that_holds_the_most_common_byte() {
+    let cost = checked_cost(
+        r#"
+data 32 = i64 0
+func @f(i3 %x) -> i8 {
+entry:
+    store i8 9, 37
+    %offset = zext i3 %x to i64
+    %address = or i64 %offset, 32
+    %value = load i8 %address
+    ret %value
+}
+"#,
+        8,
+        |x| if x == 5 { 9 } else { 0 },
+    );
+    // One comparison of three bits, there and back.
+    assert_eq!(cost, [4, 2]);
+}
+
+#[test]
+fn a_byte_that_every_candidate_of_a_store_covers_loses_its_old_value() {
+    let cost = checked_cost(
+        r#"
+data 32 = i32 0
+func @f(i3 %x) -> i8 {
+entry:
+    %bit = trunc i3 %x to i1
+    %offset = zext i1 %bit to i64
+    %address = or i64 %offset, 32
+    %data = zext i3 %x to i16
+    %both = shl i16 %data, 8
+    %value = or i16 %both, 80
+    %old = lshr i16 %data, 1
+    %old_byte = trunc i16 %old to i8
+    store i8 %old_byte, 33
+    store i16 %value, %address
+    %read = load i8 33
+    ret %read
+}
+"#,
+        16,
+        |x| if x & 1 == 0 { x } else { 80 },
+    );
+    // Two bits of %x are read or not, there and back.
+    assert_eq!(cost, [4, 2]);
+}
+
+#[test]
+fn a_choice_that_nothing_reads_costs_nothing() {
+    let cost = checked_cost(
+        r#"
+func @f(i3 %x) -> i8 {
+entry:
+    %low = trunc i3 %x to i1
+    %rest = lshr i3 %x, 1
+    %wide = zext i3 %x to i8
+    br %low, join(i8 1), join(i8 2)
+join(i8 %met):
+    %high = trunc i3 %rest to i1
+    %unread = select i8 %high, %wide, %met
+    %kept = zext i8 %unread to i16
+    ret 3
+}
+"#,
+        12,
+        |_| 3,
+    );
+    assert_eq!(cost, [0, 0]);
+}
+
+#[test]
+fn a_bit_that_is_flipped_twice_before_its_choice_is_the_bit() {
+    let cost = checked_cost(
+        r#"
+func @f(i3 %x) -> i8 {
+entry:
+    %low = trunc i3 %x to i1
+    %wide = zext i3 %x to i8
+    br %low, join(%wide), join(i8 80)
+join(i8 %met):
+    %once = xor i8 %met, 255
+    %twice = xor i8 %once, 15
+    ret %twice
+}
+"#,
+        8,
+        |x| (if x & 1 == 1 { x } else { 80 }) ^ 240,
+    );
+    assert_eq!(cost, [4, 2]);
 }

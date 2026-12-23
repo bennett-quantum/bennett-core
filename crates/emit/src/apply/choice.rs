@@ -96,6 +96,24 @@ mod tests {
     }
 
     #[test]
+    fn the_product_counts_the_wires_before_the_scratch_wires() {
+        let circuit = |start, wires, toffolis| {
+            let mut circuit = Circuit::new(start);
+            let wires: Vec<_> = (0..wires).map(|_| circuit.fresh()).collect();
+            for _ in 0..toffolis {
+                let [left, right] = [0, 1].map(|wire| circuit.value(wire));
+                circuit.xor_into(wires[0], left, right);
+            }
+            circuit
+        };
+        // 10 Toffolis on 2 scratch wires against 6 on 10.
+        for (start, wins) in [(9, true), (11, false)] {
+            let [proposed, ordinary] = [circuit(start, 2, 5), circuit(start, 10, 3)];
+            assert_eq!(cheaper_modular(&proposed, 5, &ordinary, 3, &mut Work::with_limit(1_000)), wins, "{start}");
+        }
+    }
+
+    #[test]
     fn a_circuit_no_worse_in_both_wins_and_a_tie_needs_fewer_gates() {
         for (proposed, wins) in [
             ([9, 9, 4, 9, 5], true),

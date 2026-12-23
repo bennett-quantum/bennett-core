@@ -573,7 +573,6 @@ impl<'a> Program<'a> {
             Some(Inst::Store { width, value, address }) => (
                 "store",
                 memory.store(circuit, &read(address), guard, *width, held(read(value))).map(|access| {
-                    memory.settle(circuit, access.value);
                     if access.faults.is_empty() {
                         Step::Transfer(next, Vec::new())
                     } else {

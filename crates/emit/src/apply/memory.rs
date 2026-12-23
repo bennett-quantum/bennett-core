@@ -159,7 +159,7 @@ impl<'a> Memory<'a> {
     // A speculative exit uses arbitrary symbolic residue wires. Address replay
     // cannot evaluate those wires, so it may only use the symbolic address bounds.
     pub(super) fn fork_for_exit(&self) -> Self {
-        let mut fork = Self { counts: MemoryCounts::default(), ..self.clone() };
+        let mut fork = self.clone();
         fork.merges.replay = None;
         fork
     }
@@ -253,8 +253,7 @@ impl<'a> Memory<'a> {
         Value::new(bytes.iter().flat_map(|byte| self.merges.bits(byte)).take(width.bits() as usize))
     }
 
-    /// Stores the bits of `value` for the inputs with `guard` set. Gives the bytes it may have changed, if there
-    /// is more than one possible address.
+    /// Stores the bits of `value` for the inputs with `guard` set.
     pub(super) fn store(
         &mut self,
         circuit: &mut Circuit,
@@ -262,13 +261,13 @@ impl<'a> Memory<'a> {
         guard: Bit,
         width: Width,
         mut value: Vec<Held>,
-    ) -> Result<Access<Vec<u64>>, AccessError> {
+    ) -> Result<Access<()>, AccessError> {
         value.resize(width.bytes() as usize * 8, Held::Now(ZERO));
         let data = value.chunks(8).map(|bits| Value::new(bits.iter().copied()));
         match self.access(circuit, address, guard, width) {
             Ok((address, _)) => {
                 self.bytes.extend((address..).zip(data));
-                return Ok(Access::fixed(Vec::new()));
+                return Ok(Access::fixed(()));
             }
             Err(AccessError::Address) => {}
             Err(error) => return Err(error),
@@ -305,16 +304,7 @@ impl<'a> Memory<'a> {
             let byte = self.merges.merge(routes, values);
             self.bytes.insert(address, byte);
         }
-        Ok(Access { value: written.into_keys().collect(), faults, always_faults })
-    }
-
-    /// Chooses the values of the bytes at `addresses` now, as if they were read.
-    pub(super) fn settle(&mut self, circuit: &mut Circuit, addresses: Vec<u64>) {
-        for address in addresses {
-            let byte = self.byte(address);
-            let word = self.merges.word(circuit, &byte);
-            self.bytes.insert(address, Value::now(word));
-        }
+        Ok(Access { value: (), faults, always_faults })
     }
 
     /// The bytes of the inputs that come by `routes`, from those of each route.

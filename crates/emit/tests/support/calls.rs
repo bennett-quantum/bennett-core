@@ -951,3 +951,33 @@ out:
         }
     }
 }
+
+/// Without its lower limit the stack would have room for the larger allocation.
+#[test]
+fn an_allocation_after_a_branch_stops_above_the_static_data() {
+    let module = control_example(
+        r#"
+memory 112
+data 16 = i64 0
+func @f(i2 %x) -> i8 {
+entry:
+    %low = trunc i2 %x to i1
+    br %low, join(i64 24), join(i64 8)
+join(i64 %size):
+    %p = alloca %size
+    ret 9
+}
+"#,
+        2,
+        "",
+    );
+    for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
+        for budget in 0..=5 {
+            compare_controls(&module, budget, mode, |x| match x & 1 {
+                1 if budget >= 3 => (0, Fault::StackOverflow.code()),
+                0 if budget >= 4 => (9, 0),
+                _ => (0, Fault::Budget.code()),
+            });
+        }
+    }
+}
