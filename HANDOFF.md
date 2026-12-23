@@ -30,7 +30,7 @@ In the order the maintainer confirmed on 2026-12-22; its first step, Collatz, [i
 See [the stop](docs/records/2026-11-29-stop.md) and [the branches settled](docs/records/2026-11-30-settled-branches.md) for archived branch findings.
 
 1. **Cheaper circuits** (the goal since 2026-12-23), measured on SQLite in gates. One apply of the query of Grover over
-   16 rows has 21,243 Toffolis and 8,284 scratch qubits, checked on all 16 inputs; two such applies are one oracle
+   16 rows has 12,267 Toffolis and 4,983 scratch qubits, checked on all 16 inputs; two such applies are one oracle
    call. On 2026-12-22 [the first circuit](docs/records/2026-12-22-sqlite-in-gates.md) had 3,697,047 and 1,226,517. The
    [scoreboard](docs/records/2026-12-23-measure.md#scoreboard) has a row for each step, `scripts/bench.py` measures
    the next one, and the [profiler](docs/design/emitter.md#where-the-gates-come-from) says where its gates come from.
