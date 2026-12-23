@@ -250,7 +250,7 @@ fn next_definite<'a>(
         stop @ (Step::Return(_)
         | Step::Branch(..)
         | Step::Switch(..)
-        | Step::Indirect(..)
+        | Step::Indirect
         | Step::CheckedTransfer(..)
         | Step::Inactive
         | Step::Fault(_)) => Err(stop),
@@ -342,7 +342,6 @@ fn replay_exit(
         }
         let gates = circuit.forward_len();
         let step = program.step_in(&mut circuit, slots, point, &mut memory, ONE).ok()?;
-        memory.commit(&mut circuit);
         #[cfg(test)]
         tests::record_replay_gates(circuit.forward_len() - gates);
         if !circuit.fits() || circuit.forward_len() != gates {
@@ -361,7 +360,7 @@ fn replay_exit(
         let Step::Return(word) = stop else { return None };
         let (bytes, bits) = program.extraction_work(work)?;
         work.charge(bytes.checked_add(bits.checked_mul(3)?)?.checked_add(word.len() * 3)?)?;
-        return Some(program.returned(word, &memory));
+        return Some(program.returned(&mut circuit, word, &mut memory));
     }
     None
 }

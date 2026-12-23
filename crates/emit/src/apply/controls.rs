@@ -169,7 +169,9 @@ impl Controls<'_, '_, '_> {
                 }
                 Step::Jump(target) => route.point = self.program.jump(&mut route.slots, point, target),
                 Step::Return(word) => {
-                    self.copies.returned.push((route.enabled, self.program.returned(word, self.memory)));
+                    let mut memory = self.memory.fork_for_exit();
+                    let word = self.program.returned(self.circuit, word, &mut memory);
+                    self.copies.returned.push((route.enabled, word));
                     return Ok(None);
                 }
                 Step::Transfer(next, writes) => {
@@ -198,7 +200,7 @@ impl Controls<'_, '_, '_> {
                 Step::Inactive if self.program.asks() => return Err(Failure::LeftOut(point)),
                 Step::Inactive => return Err(Failure::Control(Refusal::CallLeftOut)),
                 Step::Switch(..) => return Err(Failure::Control(Refusal::MultiwayDispatch)),
-                Step::Indirect(..) => return Err(Failure::Control(Refusal::IndirectDispatch)),
+                Step::Indirect => return Err(Failure::Control(Refusal::IndirectDispatch)),
                 Step::Branch(condition, yes, no) => {
                     let choice = (point.copy, point.block);
                     if !self.choices.insert(choice) {

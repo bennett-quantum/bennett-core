@@ -75,7 +75,18 @@ struct Cost {
     peak_qubits: u64,
 }
 
+/// Checks the automatic choice and the structured construction, and measures the latter.
 fn compare(module: &ValidModule, budget: u64, expected: impl Fn(u64) -> (u64, u64)) -> (Construction, Cost) {
+    compare_mode(module, budget, ApplyMode::Automatic, &expected);
+    compare_mode(module, budget, ApplyMode::Structured, &expected)
+}
+
+fn compare_mode(
+    module: &ValidModule,
+    budget: u64,
+    mode: ApplyMode,
+    expected: &impl Fn(u64) -> (u64, u64),
+) -> (Construction, Cost) {
     let main = module.function_named("main").expect("entry");
     let options = Options { machine_meaning: true, ..Options::default() };
     let mut direct = Executor::new(module, main, &[budget], options).expect("direct run");
@@ -87,7 +98,7 @@ fn compare(module: &ValidModule, budget: u64, expected: impl Fn(u64) -> (u64, u6
         device.allocate(argument.clone()).expect("allocate argument");
         device.allocate(input.out.clone()).expect("allocate result");
         device.allocate(input.fault.clone()).expect("allocate fault");
-        let compiled = compile_apply_with(input, ApplyMode::Automatic)?;
+        let compiled = compile_apply_with(input, mode)?;
         compiled.send(&mut device).expect("count circuit");
         let counts = device.counts();
         let cost =

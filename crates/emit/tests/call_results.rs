@@ -305,7 +305,7 @@ no:
     );
     let cost = compare(&module, 32, |x| (if x == 0 { 9 } else { 8 >> (x & 1) }, 0));
     println!("multiple return sites: {cost:?}");
-    assert_eq!(cost.operations, 82);
+    assert_eq!(cost.operations, 42);
 }
 
 #[test]
@@ -333,7 +333,7 @@ entry:
     );
     let cost = compare(&module, 32, |x| (if x == 0 { 9 } else { 8 >> (x & 1) }, 0));
     println!("multiple indirect targets: {cost:?}");
-    assert_eq!(cost.operations, 80);
+    assert_eq!(cost.operations, 44);
 }
 
 const CALL_STOPPING_TARGET: &str = r#"

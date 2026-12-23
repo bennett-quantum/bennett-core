@@ -163,7 +163,7 @@ entry:
     let (gates, layout) = gates(&compiled, WIDTH, 13);
     bits::exhaustive(&gates, layout, |_| 0).expect("preserved data and clear scratch");
     assert_eq!((layout.scratch, gates.len()), (0, 0));
-    assert_eq!(compiled.memory, MemoryCounts { peak_nonconstant_bits: 2, ..MemoryCounts::default() });
+    assert_eq!(compiled.memory, MemoryCounts::default());
 }
 
 #[test]
@@ -401,7 +401,7 @@ entry:
     for budget in [5, 4, 6] {
         let (_, counts, values) = compare(&module, "high byte", budget, ApplyMode::Automatic);
         assert_eq!(values, (0..8).map(|x| bounds(budget, 5, Ok(x))).collect::<Vec<_>>());
-        assert_eq!(counts, MemoryCounts { peak_nonconstant_bits: 3, ..MemoryCounts::default() });
+        assert_eq!(counts, MemoryCounts::default());
     }
 }
 
@@ -429,12 +429,11 @@ fn stores_retain_loaded_versions_and_definite_stores_emit_nothing() {
         let (construction, stats, actual) = compare(&module, "versions", budget, ApplyMode::Automatic);
         assert_eq!(construction, Construction::Definite);
         assert_eq!(actual, (0..8).map(expected).collect::<Vec<_>>());
-        let counts = MemoryCounts { peak_nonconstant_bits: if budget < 2 { 0 } else { 3 }, ..MemoryCounts::default() };
-        assert_eq!(stats, counts);
+        assert_eq!(stats, MemoryCounts::default());
 
         let compiled = compile_apply_with(ApplyInput { budget, ..input.clone() }, ApplyMode::Automatic).expect("bits");
         println!("versions, B={budget}, definite inputs, @f: {}", compiled.memory);
-        assert_eq!(compiled.memory, counts);
+        assert_eq!(compiled.memory, stats);
         let (gates, layout) = gates(&compiled, WIDTH, 13);
         bits::exhaustive(&gates, layout, |x| {
             let (result, fault) = expected(x as u64);
@@ -572,17 +571,7 @@ join:
                     .map(|x| if x & 1 == 0 { bounds(budget, 5, Ok(52)) } else { bounds(budget, 7, Ok(x)) })
                     .collect::<Vec<_>>()
             );
-            let expected_counts = if budget < 4 {
-                MemoryCounts::default()
-            } else {
-                MemoryCounts {
-                    retained_scratch_qubits: 2,
-                    gates: 8,
-                    peak_nonconstant_bits: 7,
-                    ..MemoryCounts::default()
-                }
-            };
-            assert_eq!(counts, expected_counts);
+            assert_eq!(counts, MemoryCounts::default());
         }
     }
 }
@@ -888,13 +877,11 @@ entry:
         for budget in 0..=6 {
             let (_, counts, values) = compare(&module, "declared lookup", budget, mode);
             assert_eq!(values, table.map(|value| bounds(budget, 5, Ok(value))));
-            assert_eq!(counts.peak_nonconstant_bits, 0);
             if budget < 4 {
                 assert_eq!(counts, MemoryCounts::default());
             } else {
                 assert_eq!((counts.varying_loads, counts.varying_stores, counts.candidate_bytes), (1, 0, 8));
-                assert_eq!(counts.address_scratch_qubits, counts.retained_scratch_qubits);
-                assert!(counts.gates > 0 && counts.address_toffolis > 0);
+                assert!(counts.address_scratch_qubits > 0 && counts.address_toffolis > 0);
             }
         }
     }
@@ -1224,7 +1211,7 @@ entry:
 }
 
 #[test]
-fn overlapping_unaligned_store_candidates_commit_one_version_per_byte() {
+fn overlapping_unaligned_store_candidates_meet_in_one_value_per_byte() {
     let module = module(
         r#"
 data 32 = i32 0
@@ -1259,17 +1246,13 @@ entry:
             });
             assert_eq!(values, expected.collect::<Vec<_>>());
             if budget == 9 {
-                // There are two varying bits in each of three bytes. The middle byte
-                // uses both address guards and has only two retained storage wires.
-                assert_eq!(counts.retained_scratch_qubits, 6);
-                assert_eq!(counts.address_scratch_qubits, 6);
-                assert_eq!(counts.peak_nonconstant_bits, 6);
-                assert_eq!(counts.address_toffolis, 16);
+                // One bit tells the two addresses apart, and nothing has read the stored bytes.
+                assert_eq!(counts.address_scratch_qubits, 0);
+                assert_eq!(counts.address_toffolis, 0);
                 assert_eq!((counts.varying_loads, counts.varying_stores, counts.candidate_bytes), (0, 1, 4));
             }
             if budget >= 10 {
                 assert_eq!((counts.varying_loads, counts.varying_stores, counts.candidate_bytes), (1, 1, 8));
-                assert_eq!(counts.peak_nonconstant_bits, 6);
             }
         }
     }
@@ -1533,8 +1516,7 @@ entry:
             let expected = (0..8)
                 .map(|x| if valid { bounds(budget, 5, Ok(x)) } else { bounds(budget, 3, Err(Fault::OutOfBounds)) });
             assert_eq!(values, expected.collect::<Vec<_>>());
-            assert_eq!((counts.retained_scratch_qubits, counts.gates), (0, 0));
-            assert_eq!(counts.peak_nonconstant_bits, if valid && budget >= 3 { 3 } else { 0 });
+            assert_eq!(counts, MemoryCounts::default());
         }
     }
 }
@@ -1562,15 +1544,14 @@ read:
 "#,
         "",
     );
-    let (construction, counts, values) = compare(&module, "guarded fixed store", 7, ApplyMode::Automatic);
+    let (construction, _, values) = compare(&module, "guarded fixed store", 7, ApplyMode::Automatic);
     assert!(matches!(construction, Construction::StepMachine { .. }));
     let expected = (0..8).map(|x| (if x & 1 == 0 { 7 } else { x >> 1 }, 0)).collect::<Vec<_>>();
     assert_eq!(values, expected);
-    assert!(counts.retained_scratch_qubits > 0 && counts.gates > 0);
 }
 
 #[test]
-fn stored_complement_is_materialized_once_for_many_consumers() {
+fn stored_complement_needs_no_scratch() {
     let compiled = isolated(
         r#"
 func @f(i3 %x) -> i8 {
@@ -1586,9 +1567,9 @@ entry:
     );
     let (gates, layout) = gates(&compiled, WIDTH, 13);
     bits::exhaustive(&gates, layout, |x| if x & 1 == 0 { 255 } else { 0 }).expect("complemented output");
-    // Two X gates and one CNOT in each direction, plus eight output CNOTs.
-    assert_eq!(gates.len(), 14);
-    assert_eq!(layout.scratch, 1);
+    // One CNOT and two X gates for each output bit.
+    assert_eq!(gates.len(), 24);
+    assert_eq!(layout.scratch, 0);
 }
 
 #[test]
@@ -1673,10 +1654,7 @@ entry:
 }
 
 #[test]
-fn private_byte_sharing_keeps_store_and_read_polarities_within_the_copy_cost() {
-    // Measured with each stored bit retained on its own wire.
-    const COPY_COSTS: [(usize, usize); 8] =
-        [(32, 12), (36, 11), (40, 12), (44, 11), (36, 12), (40, 11), (44, 12), (48, 11)];
+fn storing_and_merging_a_bit_of_either_polarity_costs_no_toffolis() {
     for invert_store in [false, true] {
         for invert_read in [false, true] {
             for guarded in [false, true] {
@@ -1704,18 +1682,12 @@ fn private_byte_sharing_keeps_store_and_read_polarities_within_the_copy_cost() {
                     };
                     bits::check_states(&gates, layout, (0..8).flat_map(|x| [(x, 0), (x, 0x15a5)]), expected)
                         .expect("preserve inputs and clear the scratch");
-                    let index = 4 * usize::from(invert_store) + 2 * usize::from(invert_read) + usize::from(guarded);
-                    let (copy_gates, copy_scratch) = COPY_COSTS[index];
-                    assert!(
-                        gates.len() <= copy_gates && layout.scratch <= copy_scratch,
-                        "store inverted {invert_store}, read inverted {invert_read}, guarded {guarded}, {mode:?}: {} gates and {} scratch above ({copy_gates}, {copy_scratch})",
-                        gates.len(),
-                        layout.scratch
-                    );
-                    println!(
-                        "POLARITY {invert_store} {invert_read} {guarded} {mode:?}: {} gates, {} scratch",
-                        gates.len(),
-                        layout.scratch
+                    // The eight ANDs of the result: storing, loading, inverting and merging the bit cost nothing.
+                    let toffolis = gates.iter().filter(|gate| gate.controls.len() == 2).count();
+                    assert_eq!(
+                        (toffolis, layout.scratch),
+                        (16, 8),
+                        "store inverted {invert_store}, read inverted {invert_read}, guarded {guarded}, {mode:?}"
                     );
                 }
             }
@@ -1823,14 +1795,11 @@ fn price(module: &ValidModule, label: &str, budget: u64, expected: impl Fn(u64) 
     let (gates, layout) = gates(&compiled, WIDTH, 13);
     let count = |controls| gates.iter().filter(|gate| gate.controls.len() == controls).count();
     println!(
-        "| {label} | {} | {} | {} | {} | {} | {} | {} | 8/8 |",
+        "| {label} | {} | {} | {} | {} | 8/8 |",
         compiled.block.ops().len(),
         count(2),
         count(1),
         16 + layout.scratch,
-        compiled.memory.retained_scratch_qubits,
-        compiled.memory.gates,
-        compiled.memory.peak_nonconstant_bits,
     );
 }
 
@@ -2043,7 +2012,6 @@ fn literal_fixed_writes_reuse_the_selecting_bit() {
     let (gates, layout) = gates(&compiled, WIDTH, 13);
     bits::exhaustive(&gates, layout, |x| x & 1).expect("the selected byte follows the guard");
     assert_eq!((gates.len(), layout.scratch), (1, 0));
-    assert_eq!((compiled.memory.retained_scratch_qubits, compiled.memory.gates), (0, 0));
 }
 
 #[test]
@@ -2059,9 +2027,8 @@ fn a_byte_with_a_later_varying_store_keeps_ordinary_selection() {
     %result"#,
     );
     let module = module(&format!("data 8 = i16 0\n{source}"), "");
-    let (_, memory, values) = compare(&module, "before varying store", 4, ApplyMode::Automatic);
+    let (_, _, values) = compare(&module, "before varying store", 4, ApplyMode::Automatic);
     assert_eq!(values, vec![(0, Fault::Budget.code()); 8]);
-    assert_eq!((memory.retained_scratch_qubits, memory.gates), (1, 2));
     let (_, memory, values) = compare(&module, "after varying store", 11, ApplyMode::Automatic);
     let expected = (0..8).map(|x| (if x & 2 == 0 { 7 } else { x & 1 }, 0)).collect::<Vec<_>>();
     assert_eq!(values, expected);
@@ -2101,9 +2068,8 @@ fn an_intervening_load_keeps_its_selected_byte() {
 fn the_clock_can_stop_between_sets_of_fixed_writes() {
     let module = writes_separated_by_a_load();
     for budget in [6, 7, 8, 11, 12, 13] {
-        let (_, memory, values) = compare(&module, "budget around second set of writes", budget, ApplyMode::Automatic);
+        let (_, _, values) = compare(&module, "budget around second set of writes", budget, ApplyMode::Automatic);
         assert_eq!(values, (0..8).map(|x| bounds(budget, 12, Ok(1 + (x & 1)))).collect::<Vec<_>>());
-        assert_eq!(memory.retained_scratch_qubits, usize::from(budget >= 7));
     }
 }
 
@@ -2156,8 +2122,7 @@ fn guarded_literal_bits_with_the_same_updates_share_one_parity() {
         .replace("store i8 3, 8", "store i8 0, 8");
     let module = module(&format!("data 8 = i8 255\n{source}"), "");
     for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
-        let (_, memory, values) = compare(&module, "one parity clears a byte", 6, mode);
+        let (_, _, values) = compare(&module, "one parity clears a byte", 6, mode);
         assert_eq!(values, vec![(0, 0); 8]);
-        assert_eq!((memory.gates, memory.retained_scratch_qubits), (6, 1));
     }
 }

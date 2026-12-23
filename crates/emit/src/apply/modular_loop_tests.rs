@@ -259,7 +259,7 @@ exit(i8 %residue_out):
     let (mut program, slots) =
         Program::check(&input, &EntryBytes::default(), Allowance::new(None), None).expect("copy plan");
     program.extract_at_return(vec![(1, out_bits)]);
-    let mut memory = Memory::new(&input, true);
+    let mut memory = Memory::new(&input);
     let mut byte = [ZERO; 8];
     byte[..2].copy_from_slice(&[Bit::input(0), Bit::input(1)]);
     memory.seed(vec![(0, byte)], [0, 1]);
@@ -346,7 +346,7 @@ done(i8 %result):
     };
     let (program, slots) =
         Program::check(&input, &EntryBytes::default(), Allowance::new(None), None).expect("copy plan");
-    let memory = Memory::new(&input, true);
+    let memory = Memory::new(&input);
     let mut allowance = modular_work::Work::with_limit(128);
     assert!(Entry::capture(&input, &program, &slots, &memory, &[], &mut allowance).is_none());
     let arguments_charged = allowance.charge(1).is_none();

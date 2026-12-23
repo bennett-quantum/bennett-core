@@ -24,6 +24,7 @@ bennett-emit = { path = "crates/emit" }
 bennett-testkit = { path = "crates/testkit" }
 clap = { version = "4.5", features = ["derive"] }
 fixedbitset = "0.5"
+imbl = "7.1"
 logos = "0.15"
 num-complex = "0.4"
 petgraph = { version = "0.8", default-features = false, features = ["std"] }

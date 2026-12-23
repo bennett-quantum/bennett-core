@@ -283,7 +283,7 @@ join(i3 %a, i3 %b):
         scratch_start: 15,
     };
     for (mode, construction) in [
-        (ApplyMode::Automatic, Construction::Controlled { proved_passes: 0 }),
+        (ApplyMode::Structured, Construction::Controlled { proved_passes: 0 }),
         (ApplyMode::StepMachine, Construction::StepMachine { ticks: 3 }),
     ] {
         let compiled = compile_apply_with(input.clone(), mode).expect("emit two edges to one successor");
@@ -378,15 +378,15 @@ fn saved_decisions_preserve_first_returns_at_exact_collatz_cutoffs() {
     let module = load(&collatz_source(3)).expect("valid Collatz function");
     let updates = std::iter::once(0).chain((1..8).map(|x| collatz(x).0)).collect::<Vec<_>>();
     for budget in [4, 5, 13, 14, 15, 31, 32, 33] {
-        for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+        for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
             let compiled = compile_collatz(&module, 3, budget, mode);
             assert_eq!(compiled.definite_steps, 3);
             match mode {
-                ApplyMode::Automatic => assert_eq!(
+                ApplyMode::Structured => assert_eq!(
                     compiled.construction,
                     Construction::SavedDecisions { decisions: budget.checked_sub(5).map_or(0, |rest| rest / 9 + 1) },
                 ),
-                ApplyMode::StepMachine | ApplyMode::OnReach => {
+                ApplyMode::Automatic | ApplyMode::StepMachine | ApplyMode::OnReach => {
                     assert_eq!(compiled.construction, Construction::StepMachine { ticks: budget - 3 })
                 }
             }
@@ -414,7 +414,7 @@ fn collatz_eight_bit_budget_sweep_and_counts() {
         }))
         .collect::<std::collections::BTreeSet<_>>();
     println!("{} distinct budgets, 256 inputs, two destination words per input", budgets.len());
-    for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+    for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
         for &budget in &budgets {
             let compiled = compile_collatz(&module, 8, budget, mode);
             check_collatz(&compiled, 8, budget, &updates);
@@ -427,8 +427,10 @@ fn collatz_eight_bit_budget_sweep_and_counts() {
                 let measured =
                     [counts.one_qubit, counts.two_qubit, counts.toffoli, counts.peak_qubits as u128, counts.depth];
                 let recorded = match mode {
-                    ApplyMode::Automatic => [5_748, 24_222, 16_146, 12_178, 3_781],
-                    ApplyMode::StepMachine | ApplyMode::OnReach => [8_410, 53_269, 65_688, 26_888, 44_745],
+                    ApplyMode::Structured => [5_748, 24_222, 16_146, 12_178, 3_781],
+                    ApplyMode::Automatic | ApplyMode::StepMachine | ApplyMode::OnReach => {
+                        [8_410, 53_269, 65_688, 26_888, 44_745]
+                    }
                 };
                 assert_eq!(measured, recorded);
                 assert_eq!(counts.zero_released_qubits, counts.peak_qubits as u128 - 21);
@@ -463,7 +465,7 @@ fn collatz_circuits_match_machine_meaning_after_each_apply() {
         let entry = module.function_named("main").expect("entry");
         let longest = (1..1 << width).map(|x| collatz(x).0).max().expect("terminating inputs");
         for budget in [4, 5, 14, collatz_return(longest)] {
-            for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+            for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
                 let machine = Options { machine_meaning: true, ..Options::default() };
                 let mut reference = Executor::new(&module, entry, &[budget], machine).expect("reference");
                 let options = Options { reversible: true, ..Options::default() };
@@ -487,10 +489,12 @@ fn collatz_circuits_match_machine_meaning_after_each_apply() {
                     }
                 }
                 let expected = match mode {
-                    ApplyMode::Automatic => {
+                    ApplyMode::Structured => {
                         Construction::SavedDecisions { decisions: budget.checked_sub(5).map_or(0, |rest| rest / 9 + 1) }
                     }
-                    ApplyMode::StepMachine | ApplyMode::OnReach => Construction::StepMachine { ticks: budget - 3 },
+                    ApplyMode::Automatic | ApplyMode::StepMachine | ApplyMode::OnReach => {
+                        Construction::StepMachine { ticks: budget - 3 }
+                    }
                 };
                 assert_eq!(selections, [expected, expected]);
                 emitted.reverse().expect("the two applied gate operations can be undone");

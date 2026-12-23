@@ -15,7 +15,7 @@ use bennett_emit::{ApplyMode, CompiledApply, Construction, GateCompiler, MemoryC
 use bennett_exec::{BlockOp, Executor, Options, Outcome, Snapshot};
 use bennett_ir::{Fault, ValidModule, load};
 
-const MODES: [ApplyMode; 2] = [ApplyMode::Automatic, ApplyMode::StepMachine];
+const MODES: [ApplyMode; 3] = [ApplyMode::Automatic, ApplyMode::Structured, ApplyMode::StepMachine];
 
 /// A field entry: handle, lowest qubit, width, byte offset, direction (1 in, 2 out).
 type Field = (u64, u64, u64, u64, u64);
@@ -621,7 +621,7 @@ fn memory_loops() -> [(&'static str, Case<'static>, bool); 15] {
 
 /// At every budget up to two past the longest run, a loop that loads and stores gives each input its result or
 /// its fault code. The loop is emitted once per pass without guards when its addresses are constants that
-/// cannot fault, and never costs more Toffolis or scratch than the step machine that takes it otherwise.
+/// cannot fault. Automatic mode takes the cheaper of that circuit and the step machine's.
 #[test]
 fn loops_over_the_private_block_agree_at_every_budget() {
     for (name, mut case, saved) in memory_loops() {
@@ -633,12 +633,13 @@ fn loops_over_the_private_block_agree_at_every_budget() {
                 agree(&case, mode, &context);
             }
             let module = case.module();
-            let [automatic, machine] = MODES.map(|mode| emitted(&module, mode).2[0].1);
-            assert!(automatic.gates[2] <= machine.gates[2], "{context}: {automatic:?}, {machine:?}");
-            assert!(automatic.scratch <= machine.scratch, "{context}: {automatic:?}, {machine:?}");
+            let measured = MODES.map(|mode| emitted(&module, mode).2[0].1);
+            let [automatic, structured, machine] = measured;
+            let costs = measured.map(|circuit| (circuit.gates[2], circuit.scratch));
+            assert_eq!(costs[0], costs[1].min(costs[2]), "{context}: {measured:?}");
             if budget >= longest {
-                println!("{context}: {automatic:?}, {machine:?}");
-                let construction = automatic.construction;
+                println!("{context}: {automatic:?}, {structured:?}, {machine:?}");
+                let construction = structured.construction;
                 assert_eq!(
                     matches!(construction, Construction::SavedDecisions { .. }),
                     saved,
@@ -661,7 +662,7 @@ fn an_address_constant_only_in_narrow_results_is_saved_at_every_budget() {
         let longest = agree(&case, ApplyMode::Automatic, name).expect("a step count");
         for budget in first..=longest {
             case.budget = budget;
-            let construction = emitted(&case.module(), ApplyMode::Automatic).2[0].1.construction;
+            let construction = emitted(&case.module(), ApplyMode::Structured).2[0].1.construction;
             let saved = matches!(construction, Construction::SavedDecisions { .. });
             assert!(saved, "{name}, budget {budget}: {construction}");
         }
@@ -692,7 +693,7 @@ out:
     let (_, sum, _) = memory_loops()[0];
     let case = Case { body, helpers: length, ..sum };
     agree(&case, ApplyMode::Automatic, "length");
-    let construction = emitted(&case.module(), ApplyMode::Automatic).2[0].1.construction;
+    let construction = emitted(&case.module(), ApplyMode::Structured).2[0].1.construction;
     assert!(matches!(construction, Construction::Controlled { .. }), "{construction}");
 }
 
@@ -730,13 +731,7 @@ out:
     executor.run_emitted(&mut GateCompiler::new(ApplyMode::Automatic, |_: &str, circuit: &CompiledApply| {
         reports.push((circuit.construction, circuit.memory));
     }));
-    let expected = MemoryCounts {
-        retained_scratch_qubits: 3,
-        gates: 3 * 3 * 2,
-        peak_nonconstant_bits: 4,
-        ..MemoryCounts::default()
-    };
-    assert_eq!(reports, [(Construction::SavedDecisions { decisions: 4 }, expected)]);
+    assert_eq!(reports, [(Construction::SavedDecisions { decisions: 4 }, MemoryCounts::default())]);
 }
 
 /// Each input that leaves memory gets that fault and never the budget's, once its budget reaches the access.
@@ -1109,7 +1104,7 @@ fn a_return_under_control_gates_reads_the_out_fields() {
     for mode in MODES {
         agree(&case, mode, "store, then choose");
     }
-    let (_, _, compiled) = emitted(&case.module(), ApplyMode::Automatic);
+    let (_, _, compiled) = emitted(&case.module(), ApplyMode::Structured);
     assert!(matches!(compiled[0].1.construction, Construction::Controlled { .. }), "{:?}", compiled[0].1);
 }
 
@@ -1515,7 +1510,8 @@ fn mod5(body: &str) -> Case<'_> {
 
 fn mod5_outputs(case: &Case<'_>) -> (Measured, Vec<(u64, u64)>) {
     agree(case, ApplyMode::Automatic, "modular recurrence");
-    let (_, state, compiled) = emitted(&case.module(), ApplyMode::Automatic);
+    agree(case, ApplyMode::Structured, "modular recurrence");
+    let (_, state, compiled) = emitted(&case.module(), ApplyMode::Structured);
     let rows = state.quantum.amplitudes.iter().map(|(regs, _)| (regs[0], regs[1])).collect();
     (compiled[0].1, rows)
 }
@@ -1560,7 +1556,7 @@ entry:
         (block_shor.module(), 256, Construction::ModularInPlace { passes: 8 }),
         (register_shor, 256, Construction::ModularInPlace { passes: 8 }),
     ];
-    for (module, input_count, automatic) in fixtures {
+    for (module, input_count, structured) in fixtures {
         let (expected, direct, _) = direct(&module);
         assert_eq!(expected, Outcome::Returned(Some(0)));
         assert_eq!(direct.quantum.amplitudes.len(), input_count);
@@ -1572,7 +1568,8 @@ entry:
             assert_eq!(emitted.quantum.amplitudes, direct.quantum.amplitudes);
             let construction = compiled[0].1.construction;
             match mode {
-                ApplyMode::Automatic => assert_eq!(construction, automatic),
+                ApplyMode::Automatic => {}
+                ApplyMode::Structured => assert_eq!(construction, structured),
                 ApplyMode::StepMachine | ApplyMode::OnReach => {
                     assert!(matches!(construction, Construction::StepMachine { .. }))
                 }
@@ -1727,7 +1724,7 @@ fn in_place_xors_nonzero_destination_under_superposed_control() {
     );
     let module = load(&text).expect("controlled example");
     let (outcome, expected, _) = direct(&module);
-    let (emitted_outcome, actual, compiled) = emitted(&module, ApplyMode::Automatic);
+    let (emitted_outcome, actual, compiled) = emitted(&module, ApplyMode::Structured);
     assert_eq!(emitted_outcome, outcome);
     assert_eq!(outcome, Outcome::Returned(Some(0)));
     assert_eq!(expected.quantum.wires, actual.quantum.wires);

@@ -1,11 +1,10 @@
 //! Stack state carried by each copied frame.
 
 use bennett_exec::STACK_ALIGNMENT;
-use bennett_ir::{BinOp, Fault, Predicate, Slot};
+use bennett_ir::{BinOp, Predicate, Slot};
 
 use super::arithmetic;
 use super::bits::{Bit, Circuit, Word, ZERO, constant};
-use super::symbolic::{Point, Step};
 
 #[derive(Clone, Copy)]
 pub(super) struct StackSlots {
@@ -14,32 +13,26 @@ pub(super) struct StackSlots {
 }
 
 impl StackSlots {
+    /// The next two of `count` slots.
+    pub(super) fn at(count: &mut usize) -> Self {
+        let current = Slot(*count as u32);
+        *count += 2;
+        Self { current, top: Slot(current.0 + 1) }
+    }
+
     pub(super) fn append(slots: &mut Vec<Word>, address: u64) -> Self {
         let current = Slot(slots.len() as u32);
         let top = Slot(current.0 + 1);
         slots.extend([word(address), word(address)]);
         Self { current, top }
     }
+}
 
-    pub(super) fn allocate<'a>(
-        self,
-        circuit: &mut Circuit,
-        slots: &[Word],
-        next: Point,
-        dst: Slot,
-        size: &[Bit],
-        floor: u64,
-    ) -> Step<'a> {
-        let (current, failed) = reserve(circuit, &slots[self.current.index()], size, floor, true);
-        Step::checked(next, vec![(self.current, current.clone()), (dst, current)], failed, Fault::StackOverflow)
-    }
-
-    pub(super) fn restore<'a>(self, circuit: &mut Circuit, slots: &[Word], next: Point, pointer: Word) -> Step<'a> {
-        let below = arithmetic::compare(circuit, Predicate::Ult, &pointer, &slots[self.current.index()]);
-        let above = arithmetic::compare(circuit, Predicate::Ugt, &pointer, &slots[self.top.index()]);
-        let failed = circuit.and(below.not(), above.not()).not();
-        Step::checked(next, vec![(self.current, pointer)], failed, Fault::BadStackRestore)
-    }
+/// Whether `pointer` is no saved stack pointer of a frame that has moved from `top` to `current`.
+pub(super) fn bad_restore(circuit: &mut Circuit, current: &[Bit], top: &[Bit], pointer: &[Bit]) -> Bit {
+    let below = arithmetic::compare(circuit, Predicate::Ult, pointer, current);
+    let above = arithmetic::compare(circuit, Predicate::Ugt, pointer, top);
+    circuit.and(below.not(), above.not()).not()
 }
 
 pub(super) fn reserve(circuit: &mut Circuit, current: &[Bit], size: &[Bit], floor: u64, align: bool) -> (Word, Bit) {

@@ -11,17 +11,19 @@ use super::allowance::{self, Allowance, Stop};
 use super::bits::{Bit, Circuit, ONE, Word, ZERO, constant, definite};
 use super::definite::{CallProofs, EntryBytes, indirect_targets};
 use super::memory::{AccessError, DISPATCH_REQUIRED, Memory};
+use super::merges::Held;
 use super::selectors::Selector;
 use super::stack::{self, StackSlots};
 use super::symbolic::{Frame, IndirectCall, Point, Step};
 use super::{ApplyError, ApplyInput, Argument};
 
-struct Copy<'a> {
-    frame: Frame<'a>,
+pub(super) struct Copy<'a> {
+    pub(super) frame: Frame<'a>,
     slots: Range<usize>,
     available_stack: Option<u64>,
     stack: Option<StackSlots>,
-    caller: Option<(Point, Option<Slot>)>,
+    /// The point after the call, and the caller's slot for the result.
+    pub(super) caller: Option<(Point, Option<Slot>)>,
     sites: BTreeMap<(BlockId, usize), Site<'a>>,
     /// The copies made on reach, by call site and function.
     children: Children,
@@ -64,14 +66,27 @@ impl<'a> Site<'a> {
     }
 }
 
-pub(super) struct CallEntry {
-    pub(super) next: Point,
-    pub(super) writes: Vec<(Slot, Word)>,
-    pub(super) failed: Bit,
+struct CallEntry {
+    next: Point,
+    writes: Vec<(Slot, Word)>,
+    failed: Bit,
+}
+
+/// Where a call leads.
+pub(super) enum Call<'a> {
+    /// No input is there.
+    None,
+    Fault(Fault),
+    /// Every input enters this copy with these arguments.
+    One(usize, &'a [Operand]),
+    Several(IndirectCall<'a>),
 }
 
 pub(super) struct Program<'a> {
     copies: Vec<Copy<'a>>,
+    /// Slots of all copies, and the copies that have their words in the shared array.
+    slot_count: usize,
+    placed: usize,
     allowance: Rc<Allowance>,
     /// Present if copies are made where execution reaches them.
     reach: Option<Reach>,
@@ -151,6 +166,8 @@ impl<'a> Program<'a> {
                 children: BTreeMap::new(),
                 node,
             }],
+            slot_count: slots.len(),
+            placed: 1,
             allowance,
             reach: None,
             rival: None,
@@ -202,7 +219,7 @@ impl<'a> Program<'a> {
                         let frame =
                             Frame::check(input.module, callee, arguments, &mut proofs, &EntryBytes::default(), node)?;
                         program.allowance.check()?;
-                        let copy = program.child(point, frame, call.dst, &mut slots);
+                        let copy = program.child(point, frame, call.dst);
                         program.copies[copy].node = node;
                         Child::Planned(Ok(copy))
                     };
@@ -214,6 +231,7 @@ impl<'a> Program<'a> {
             index += 1;
         }
         program.allowance.check()?;
+        program.place(&mut slots);
         if has_stack {
             program.has_memory = true;
             let entry = stack_entry(input)?;
@@ -246,6 +264,8 @@ impl<'a> Program<'a> {
                 children: BTreeMap::new(),
                 node: None,
             }],
+            slot_count: slots.len(),
+            placed: 1,
             allowance: Rc::new(allowance),
             reach: Some(Reach::default()),
             rival: None,
@@ -290,14 +310,15 @@ impl<'a> Program<'a> {
     }
 
     /// Prepares the step at `point` for the inputs with `guard` set: when copying on reach, checks a block on its
-    /// first visit and gives a call site a copy of each function those inputs can enter.
+    /// first visit and gives a call site a copy of each function those inputs can enter. `target` is the address
+    /// they call, at an indirect call (`indirect_target`).
     pub(super) fn arrive(
         &mut self,
         circuit: &Circuit,
-        slots: &mut Vec<Word>,
         point: Point,
         memory: &mut Memory<'_>,
         guard: Bit,
+        target: Option<Word>,
     ) -> Result<(), Stop> {
         let Some(reach) = &mut self.reach else { return Ok(()) };
         // The circuit holds each gate twice, forward and inverse. The replay writes a table for each.
@@ -314,8 +335,8 @@ impl<'a> Program<'a> {
         let (operation, args, target, dst, candidates, invalid_possible) =
             match self.block(point).insts.get(point.index) {
                 Some(Inst::Call { callee, args, dst }) => ("call", args, None, *dst, BTreeSet::from([*callee]), false),
-                Some(Inst::CallIndirect { signature, target, args, dst }) => {
-                    let address = self.read(slots, point, target);
+                Some(Inst::CallIndirect { signature, target: operand, args, dst }) => {
+                    let address = target.expect("the address of an indirect call");
                     let (candidates, invalid) = match memory.possible(circuit, &address, guard) {
                         None => indirect_targets(module, signature, &address),
                         Some(values) => {
@@ -328,7 +349,7 @@ impl<'a> Program<'a> {
                             (candidates, invalid)
                         }
                     };
-                    ("call_indirect", args, Some(target), *dst, candidates, invalid)
+                    ("call_indirect", args, Some(operand), *dst, candidates, invalid)
                 }
                 Some(_) | None => return Ok(()),
             };
@@ -340,8 +361,8 @@ impl<'a> Program<'a> {
                 Ok(copy)
             } else {
                 self.refuse_recursion(point, callee, operation)?;
-                let copy = self.child(point, Frame::for_analysis(module, callee), dst, slots);
-                self.copies[copy].stack = Some(StackSlots::append(slots, 0));
+                let copy = self.child(point, Frame::for_analysis(module, callee), dst);
+                self.copies[copy].stack = Some(StackSlots::at(&mut self.slot_count));
                 self.copies[point.copy].children.insert((point.block, point.index, callee), copy);
                 Ok(copy)
             };
@@ -365,26 +386,55 @@ impl<'a> Program<'a> {
     }
 
     /// Adds the copy that a call at `at` enters with `frame`.
-    fn child(&mut self, at: Point, frame: Frame<'a>, dst: Option<Slot>, slots: &mut Vec<Word>) -> usize {
+    fn child(&mut self, at: Point, frame: Frame<'a>, dst: Option<Slot>) -> usize {
         let parent = &self.copies[at.copy];
-        let count = frame.module.function(frame.callee).slot_count();
+        let function = frame.module.function(frame.callee);
+        let count = function.slot_count();
         let available_stack = parent.available_stack.and_then(|bytes| bytes.checked_sub(frame_bytes(count)?));
-        let caller = Some((at.next(), dst.map(|slot| parent.slot(slot))));
-        let start = slots.len();
-        slots.extend(frame.initial([]));
-        self.allowance.charge_words(slots[start..].iter().map(Vec::len).sum());
+        self.allowance.charge_words((0..count).map(|slot| frame.slot_width(Slot(slot as u32))).sum());
+        let slots = self.slot_count..self.slot_count + count;
+        self.slot_count = slots.end;
         let index = self.copies.len();
         self.copies.push(Copy {
             frame,
-            slots: start..slots.len(),
+            slots,
             available_stack,
             stack: None,
-            caller,
+            caller: Some((at.next(), dst)),
             sites: BTreeMap::new(),
             children: BTreeMap::new(),
             node: None,
         });
         index
+    }
+
+    /// Gives the copies made since the last time their words in the array of all slots. The step machine
+    /// keeps its slots by program point instead.
+    pub(super) fn place(&mut self, slots: &mut Vec<Word>) {
+        for copy in &self.copies[self.placed..] {
+            slots.extend(copy.frame.initial([]));
+            if copy.stack.is_some() {
+                StackSlots::append(slots, 0);
+            }
+        }
+        self.placed = self.copies.len();
+    }
+
+    pub(super) fn copy(&self, index: usize) -> &Copy<'a> {
+        &self.copies[index]
+    }
+
+    /// The slots of `copy` in the array of all slots, and its two stack slots there.
+    pub(super) fn placement(&self, copy: usize) -> (Range<usize>, Option<StackSlots>) {
+        (self.copies[copy].slots.clone(), self.copies[copy].stack)
+    }
+
+    /// The address operand of an indirect call at `point`, if calls are copied on reach.
+    pub(super) fn indirect_target(&self, point: Point) -> Option<&'a Operand> {
+        match self.block(point).insts.get(point.index) {
+            Some(Inst::CallIndirect { target, .. }) if self.copies_on_reach() => Some(target),
+            Some(_) | None => None,
+        }
     }
 
     /// Makes a return of the applied function give the *out* fields `(address, bits)` of an apply to a block,
@@ -395,10 +445,10 @@ impl<'a> Program<'a> {
 
     /// What a return of the applied function with the result `word` gives when `memory` is the private
     /// memory at that return: the result, or the *out* fields of an apply to a block.
-    pub(super) fn returned(&self, word: Word, memory: &Memory<'_>) -> Word {
+    pub(super) fn returned(&self, circuit: &mut Circuit, word: Word, memory: &mut Memory<'_>) -> Word {
         match &self.extraction {
             None => word,
-            Some(fields) => memory.extract(fields),
+            Some(fields) => memory.extract(circuit, fields),
         }
     }
 
@@ -421,20 +471,6 @@ impl<'a> Program<'a> {
 
     pub(super) fn has_dynamic_stack(&self) -> bool {
         self.copies[0].stack.is_some()
-    }
-
-    pub(super) fn stores_have_definite_addresses(&self) -> bool {
-        // Copies still to come can store anywhere.
-        !self.copies_on_reach()
-            && self.frames().all(|frame| {
-                frame
-                    .module
-                    .function(frame.callee)
-                    .blocks
-                    .iter()
-                    .flat_map(|block| &block.insts)
-                    .all(|inst| if let Inst::Store { address, .. } = inst { frame.is_definite(address) } else { true })
-            })
     }
 
     pub(super) fn frames(&self) -> impl Iterator<Item = &Frame<'a>> {
@@ -504,26 +540,36 @@ impl<'a> Program<'a> {
                 "load",
                 memory.load(circuit, &read(address), guard, *width).map(|access| {
                     let dst = self.slot(point, *dst);
+                    let word = memory.merges.word(circuit, &access.value);
                     if access.faults.is_empty() {
-                        Step::Write(next, dst, access.value)
+                        Step::Write(next, dst, word)
                     } else {
-                        Step::CheckedTransfer(next, vec![(dst, access.value)], access.succeeded, access.faults)
+                        Step::CheckedTransfer(
+                            next,
+                            vec![(dst, word)],
+                            succeeded(circuit, &access.faults),
+                            access.faults,
+                        )
                     }
                 }),
             ),
             Some(Inst::Store { width, value, address }) => (
                 "store",
-                memory.store(circuit, &read(address), guard, *width, read(value)).map(|access| {
+                memory.store(circuit, &read(address), guard, *width, held(read(value))).map(|access| {
+                    memory.settle(circuit, access.value);
                     if access.faults.is_empty() {
                         Step::Transfer(next, Vec::new())
                     } else {
-                        Step::CheckedTransfer(next, Vec::new(), access.succeeded, access.faults)
+                        Step::CheckedTransfer(next, Vec::new(), succeeded(circuit, &access.faults), access.faults)
                     }
                 }),
             ),
             Some(Inst::Alloca { size, dst }) => {
                 let stack = copy.stack.expect("planned stack slots");
-                return Ok(stack.allocate(circuit, slots, next, copy.slot(*dst), &read(size), self.stack_floor));
+                let current = &slots[stack.current.index()];
+                let (top, failed) = stack::reserve(circuit, current, &read(size), self.stack_floor, true);
+                let writes = vec![(stack.current, top.clone()), (copy.slot(*dst), top)];
+                return Ok(Step::checked(next, writes, failed, Fault::StackOverflow));
             }
             Some(Inst::StackSave { dst }) => {
                 let stack = copy.stack.expect("planned stack slots");
@@ -531,17 +577,31 @@ impl<'a> Program<'a> {
             }
             Some(Inst::StackRestore { pointer }) => {
                 let stack = copy.stack.expect("planned stack slots");
-                return Ok(stack.restore(circuit, slots, next, read(pointer)));
+                let pointer = read(pointer);
+                let [current, top] = [stack.current, stack.top].map(|slot| &slots[slot.index()]);
+                let failed = stack::bad_restore(circuit, current, top, &pointer);
+                return Ok(Step::checked(next, vec![(stack.current, pointer)], failed, Fault::BadStackRestore));
             }
             Some(_) | None => return self.step(circuit, slots, point),
         };
+        result.or_else(|error| {
+            self.no_access(point, operation, error).map(|fault| fault.map_or(Step::Inactive, Step::Fault))
+        })
+    }
+
+    /// What `error` means for the inputs at `point`: their fault, or None if there are no such inputs.
+    pub(super) fn no_access(
+        &self,
+        point: Point,
+        operation: &'static str,
+        error: AccessError,
+    ) -> Result<Option<Fault>, ApplyError> {
         let unsupported = |route| self.copies[point.copy].frame.error(point, operation, route);
-        match result {
-            Ok(step) => Ok(step),
-            Err(AccessError::Inactive) => Ok(Step::Inactive),
-            Err(AccessError::Fault(fault)) => Ok(Step::Fault(fault)),
-            Err(AccessError::MissingMemory) => Err(unsupported("the caller's memory")),
-            Err(AccessError::Address) => Err(unsupported("a proved address bound within a declared memory region")),
+        match error {
+            AccessError::Inactive => Ok(None),
+            AccessError::Fault(fault) => Ok(Some(fault)),
+            AccessError::MissingMemory => Err(unsupported("the caller's memory")),
+            AccessError::Address => Err(unsupported("a proved address bound within a declared memory region")),
         }
     }
 
@@ -562,7 +622,6 @@ impl<'a> Program<'a> {
         let copy = &self.copies[point.copy];
         if definite(&copy.frame.operand(&slots[copy.slots.clone()], address)).is_some() {
             let step = self.step_in(circuit, slots, point, memory, ONE)?;
-            memory.commit(circuit);
             if !matches!(step, Step::Fault(_)) {
                 return Ok(step);
             }
@@ -591,32 +650,12 @@ impl<'a> Program<'a> {
         let copy = &self.copies[point.copy];
         let local = &slots[copy.slots.clone()];
         let read = |operand: &Operand| resolve(copy.frame.operand(local, operand));
-        if let Some(site) = copy.sites.get(&(point.block, point.index)) {
-            let call = |circuit: &mut Circuit, child: Child, args| match child {
-                Child::Planned(target) => call_step(self.enter(circuit, slots, point, target, args)),
-                Child::LeftOut(_) => Step::Inactive,
-            };
-            return Ok(match site {
-                Site::Call(child, args) => call(circuit, *child, args),
-                Site::BadAddress => Step::Fault(Fault::BadIndirect),
-                Site::Indirect { target, args, targets, invalid_possible } => {
-                    let address = read(target);
-                    let facts = Selector::new(&address);
-                    let targets: Vec<_> =
-                        targets.iter().filter(|&&(value, _)| facts.allows(u128::from(value))).copied().collect();
-                    let invalid_possible = *invalid_possible && !facts.covered_by(targets.len());
-                    match (targets.as_slice(), invalid_possible) {
-                        ([], _) => Step::Fault(Fault::BadIndirect),
-                        ([(_, child)], false) => call(circuit, *child, args),
-                        _ => {
-                            let targets = targets.into_iter().filter_map(|(value, child)| match child {
-                                Child::Planned(target) => Some((value, target)),
-                                Child::LeftOut(_) => None,
-                            });
-                            Step::Indirect(IndirectCall { address, args, targets: targets.collect(), invalid_possible })
-                        }
-                    }
-                }
+        if copy.sites.contains_key(&(point.block, point.index)) {
+            return Ok(match self.call(point, read) {
+                Call::None => Step::Inactive,
+                Call::Fault(fault) => Step::Fault(fault),
+                Call::One(child, args) => call_step(self.enter(circuit, slots, point, child, args)),
+                Call::Several(_) => Step::Indirect,
             });
         }
 
@@ -625,8 +664,9 @@ impl<'a> Program<'a> {
             && let Terminator::Return(value) = &block.term
             && let Some((resume, dst)) = copy.caller
         {
+            let slot = dst.map(|slot| self.slot(resume, slot));
             let writes =
-                dst.zip(value.as_ref()).into_iter().map(|(slot, arg)| (slot, Frame::read(local, arg))).collect();
+                slot.zip(value.as_ref()).into_iter().map(|(slot, arg)| (slot, Frame::read(local, arg))).collect();
             return Ok(Step::Transfer(resume, writes));
         }
 
@@ -642,7 +682,7 @@ impl<'a> Program<'a> {
             Step::Jump(_)
             | Step::Branch(..)
             | Step::Switch(..)
-            | Step::Indirect(..)
+            | Step::Indirect
             | Step::Return(_)
             | Step::Transfer(..)
             | Step::Fault(_)
@@ -650,17 +690,63 @@ impl<'a> Program<'a> {
         })
     }
 
-    pub(super) fn enter(
+    /// Where the call at `point` leads. `read` gives the address of an indirect call.
+    pub(super) fn call(&self, point: Point, read: impl FnOnce(&Operand) -> Word) -> Call<'a> {
+        let one = |child, args| match child {
+            Child::Planned(Ok(copy)) => Call::One(copy, args),
+            Child::Planned(Err(fault)) => Call::Fault(fault),
+            Child::LeftOut(_) => Call::None,
+        };
+        match &self.copies[point.copy].sites[&(point.block, point.index)] {
+            Site::Call(child, args) => one(*child, args),
+            Site::BadAddress => Call::Fault(Fault::BadIndirect),
+            Site::Indirect { target, args, targets, invalid_possible } => {
+                let address = read(target);
+                let facts = Selector::new(&address);
+                let targets: Vec<_> =
+                    targets.iter().filter(|&&(value, _)| facts.allows(u128::from(value))).copied().collect();
+                let invalid_possible = *invalid_possible && !facts.covered_by(targets.len());
+                match (targets.as_slice(), invalid_possible) {
+                    ([], _) => Call::Fault(Fault::BadIndirect),
+                    ([(_, child)], false) => one(*child, args),
+                    _ => {
+                        let targets = targets.into_iter().filter_map(|(value, child)| match child {
+                            Child::Planned(target) => Some((value, target)),
+                            Child::LeftOut(_) => None,
+                        });
+                        Call::Several(IndirectCall { address, args, targets: targets.collect(), invalid_possible })
+                    }
+                }
+            }
+        }
+    }
+
+    /// The stack pointer in the frame of `child`, called where it is `current`, and whether the frame does not fit.
+    pub(super) fn reserve_frame(&self, circuit: &mut Circuit, child: usize, current: &[Bit]) -> (Word, Bit) {
+        let size = frame_bytes(self.copies[child].slots.len()).expect("checked frame size");
+        stack::reserve(circuit, current, &stack::word(size), self.stack_floor, false)
+    }
+
+    pub(super) fn frame_fits(&self, child: usize) -> bool {
+        self.copies[child].available_stack.is_some()
+    }
+
+    pub(super) fn stack_floor(&self) -> u64 {
+        self.stack_floor
+    }
+
+    fn enter(
         &self,
         circuit: &mut Circuit,
         slots: &[Word],
         point: Point,
-        target: Result<usize, Fault>,
+        index: usize,
         args: &[Operand],
     ) -> Result<CallEntry, Fault> {
-        let index = target?;
         let child = &self.copies[index];
-        child.available_stack.ok_or(Fault::StackOverflow)?;
+        if !self.frame_fits(index) {
+            return Err(Fault::StackOverflow);
+        }
         let parent = &self.copies[point.copy];
         let local = &slots[parent.slots.clone()];
         let mut writes: Vec<_> = child
@@ -675,14 +761,7 @@ impl<'a> Program<'a> {
         let next = Point { copy: index, ..Point::entry(BlockId(0)) };
         let mut failed = ZERO;
         if let (Some(parent_stack), Some(child_stack)) = (parent.stack, child.stack) {
-            let size = frame_bytes(child.slots.len()).expect("checked frame size");
-            let (top, overflow) = stack::reserve(
-                circuit,
-                &slots[parent_stack.current.index()],
-                &stack::word(size),
-                self.stack_floor,
-                false,
-            );
+            let (top, overflow) = self.reserve_frame(circuit, index, &slots[parent_stack.current.index()]);
             writes.push((child_stack.current, top.clone()));
             writes.push((child_stack.top, top));
             failed = overflow;
@@ -726,6 +805,15 @@ pub(super) fn arguments(input: &ApplyInput<'_>) -> Vec<Word> {
             Argument::Register(wires) => wires.clone().map(Bit::input).collect(),
         })
         .collect()
+}
+
+/// The inputs with none of `faults`.
+fn succeeded(circuit: &mut Circuit, faults: &[(Bit, Fault)]) -> Bit {
+    faults.iter().fold(ONE, |succeeded, (failed, _)| circuit.and(succeeded, failed.not()))
+}
+
+pub(super) fn held(word: Word) -> Vec<Held> {
+    word.into_iter().map(Held::Now).collect()
 }
 
 fn is_zero(word: &[Bit]) -> bool {

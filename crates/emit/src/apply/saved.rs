@@ -163,7 +163,7 @@ impl<'a> Test<'a> {
     fn record(
         &self,
         circuit: &mut Circuit,
-        (program, memory): (&Program<'a>, &mut Memory<'_>),
+        (program, memory): (&Program<'a>, &Memory<'_>),
         slots: &[Word],
         returning: Bit,
         copies: &mut Copies,
@@ -174,8 +174,7 @@ impl<'a> Test<'a> {
                 .exiting
                 .follow(circuit, (program, &mut exit), &mut slots.to_vec(), self.point, returning, u64::MAX)?
                 .expect("proved an exit to the applied return");
-            copies.returned.push((returning, program.returned(word, &exit)));
-            memory.count_exit(&exit);
+            copies.returned.push((returning, program.returned(circuit, word, &mut exit)));
         }
         Ok(())
     }
@@ -253,7 +252,7 @@ impl<'a> Path<'a> {
                 Step::Return(word) => return Ok(Some(word)),
                 Step::Branch(..)
                 | Step::Switch(..)
-                | Step::Indirect(..)
+                | Step::Indirect
                 | Step::Fault(_)
                 | Step::CheckedTransfer(..)
                 | Step::Inactive => {

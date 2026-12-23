@@ -11,11 +11,15 @@ mod controls;
 mod definite;
 mod division;
 mod flow;
+mod frames;
 #[cfg(test)]
 mod gadget_tests;
 mod identity;
 mod machine;
 mod memory;
+mod merges;
+#[cfg(test)]
+mod merges_tests;
 mod modular;
 mod modular_loop;
 mod modular_values;
@@ -94,9 +98,12 @@ impl fmt::Display for Construction {
 /// Which constructions the compiler may consider.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ApplyMode {
-    /// Try in-place updates, control gates and saved decisions before using the step machine.
+    /// Emit the cheapest circuit: that of the structured constructions or that of the step machine.
     #[default]
     Automatic,
+    /// Use an in-place update, control gates or saved decisions wherever one is proved, even if the step machine is
+    /// cheaper.
+    Structured,
     /// Use the step machine at the first qubit-dependent jump, even for a proved loop.
     StepMachine,
     /// Use the step machine, and copy a called function only where execution reaches the call, with no
@@ -119,6 +126,15 @@ pub struct CompiledApply {
     pub memory: MemoryCounts,
 }
 
+impl Construction {
+    fn is_structured(self) -> bool {
+        match self {
+            Self::ModularInPlace { .. } | Self::Controlled { .. } | Self::SavedDecisions { .. } => true,
+            Self::Definite | Self::StepMachine { .. } => false,
+        }
+    }
+}
+
 impl CompiledApply {
     /// Toffolis, then scratch qubits: the order in which circuits are compared.
     fn cost(&self) -> [usize; 2] {
@@ -127,6 +143,21 @@ impl CompiledApply {
             BlockOp::Allocate(wires) => [toffolis, scratch + (wires.end - wires.start) as usize],
             BlockOp::ReleaseZero(_) => [toffolis, scratch],
         })
+    }
+
+    /// Whether this circuit is the one to use of two for the same apply, with `interface` wires besides scratch.
+    fn beats(&self, other: &Self, interface: Wire) -> bool {
+        let (new, old) = (self.cost(), other.cost());
+        match self.construction {
+            Construction::ModularInPlace { .. } => {
+                let wide = |cost: [usize; 2]| cost.map(|count| count as u128);
+                choice::smaller_volume(wide(new), wide(old), interface)
+            }
+            Construction::Definite
+            | Construction::Controlled { .. }
+            | Construction::StepMachine { .. }
+            | Construction::SavedDecisions { .. } => new <= old,
+        }
     }
 
     /// Issue the entire circuit using the device commands directly.
@@ -291,8 +322,21 @@ fn compile_local(
     entry: &EntryBytes<'_>,
 ) -> Result<CompiledApply, ApplyError> {
     let planned = |limit| {
-        let (mut program, slots) = Program::check(&input, entry, Allowance::new(limit), None)?;
-        emit(input.clone(), wires, mode, block.clone(), &mut program, slots)
+        let plan = |mode, rival| {
+            let (mut program, slots) = Program::check(&input, entry, Allowance::new(limit), None)?;
+            if let Some(rival) = rival {
+                program.compete(rival, false);
+            }
+            emit(input.clone(), wires, mode, block.clone(), &mut program, slots)
+        };
+        let compiled = plan(mode, None)?;
+        if mode != ApplyMode::Automatic || !compiled.construction.is_structured() {
+            return Ok(compiled);
+        }
+        match plan(ApplyMode::StepMachine, Some(compiled.cost())) {
+            Ok(machine) if !compiled.beats(&machine, input.scratch_start) => Ok(machine),
+            Ok(_) | Err(_) => Ok(compiled),
+        }
     };
     let on_reach = |limit| {
         let (mut program, slots) = Program::on_reach(&input, Allowance::new(limit))?;
@@ -321,7 +365,8 @@ fn compile_local(
             }
         };
         match replanned {
-            Ok(planned) if planned.cost() <= reached => Ok(planned),
+            Ok(planned) if mode == ApplyMode::Structured && planned.construction.is_structured() => Ok(planned),
+            Ok(planned) if planned.beats(&compiled, input.scratch_start) => Ok(planned),
             Ok(_) | Err(_) => Ok(compiled),
         }
     };
@@ -371,14 +416,13 @@ fn emit(
 ) -> Result<CompiledApply, Stop> {
     let controls = block.as_ref().map_or_else(Vec::new, |block| block.controls.clone());
     let mut modular_work = modular_work::Work::default();
-    let try_modular = mode == ApplyMode::Automatic
+    let try_modular = matches!(mode, ApplyMode::Automatic | ApplyMode::Structured)
         && !program.has_dynamic_stack()
         && (block.as_ref().is_some_and(|block| !block.inputs.is_empty())
             || (modular_work.charge(input.args.len()).is_some()
                 && input.args.iter().any(|arg| matches!(arg, Argument::Register(_)))));
     let mut circuit = Circuit::new(input.scratch_start);
-    let fixed_stores = input.module.data.is_empty() || program.stores_have_definite_addresses();
-    let mut memory = Memory::new(&input, fixed_stores);
+    let mut memory = Memory::new(&input);
     let mut block_inputs = Vec::new();
     if let Some(BlockParts { seed, inputs, extraction, .. }) = block {
         memory.seed(seed, inputs.iter().copied());
@@ -423,9 +467,10 @@ fn emit(
                 } else {
                     None
                 };
-                program.arrive(&circuit, &mut slots, point, &mut memory, ONE)?;
+                let target = program.indirect_target(point).map(|target| program.read(&slots, point, target));
+                program.arrive(&circuit, point, &mut memory, ONE, target)?;
+                program.place(&mut slots);
                 let step = program.step_in(&mut circuit, &slots, point, &mut memory, ONE)?;
-                memory.commit(&mut circuit);
                 if let Some(entry) = entry {
                     candidate = entry.after_entry_test(&step);
                 }
@@ -449,7 +494,7 @@ fn emit(
                         }
                         let remaining = input.budget - spent - 1;
                         let (mut copies, ticks) =
-                            machine::run(&mut circuit, program, &mut slots, &mut memory, (next, succeeded), remaining)?;
+                            machine::run(&mut circuit, program, &slots, &mut memory, (next, succeeded), remaining)?;
                         copies.faulted.extend(faults);
                         break Ok((
                             copies,
@@ -461,7 +506,7 @@ fn emit(
                         status = Status::Faulted(fault);
                         continue;
                     }
-                    Step::Switch(..) | Step::Indirect(..) => {
+                    Step::Switch(..) | Step::Indirect => {
                         let refusal = if matches!(step, Step::Switch(..)) {
                             try_values = true;
                             controls::Refusal::MultiwayDispatch
@@ -470,7 +515,7 @@ fn emit(
                         };
                         let remaining = input.budget - spent;
                         let (copies, ticks) =
-                            machine::run(&mut circuit, program, &mut slots, &mut memory, (point, ONE), remaining)?;
+                            machine::run(&mut circuit, program, &slots, &mut memory, (point, ONE), remaining)?;
                         break Ok((copies, Construction::StepMachine { ticks }, refusal.reason()));
                     }
                     Step::Branch(..) => {
@@ -496,7 +541,7 @@ fn emit(
                         }
                         try_values = true;
                         let reason = match mode {
-                            ApplyMode::Automatic => {
+                            ApplyMode::Automatic | ApplyMode::Structured => {
                                 // Preserve the cheaper fixed-charge schedule for covered copied loops.
                                 let has_calls = program.has_calls();
                                 let can_save = !program.has_dynamic_stack();
@@ -578,10 +623,10 @@ fn emit(
                             ApplyMode::StepMachine => "step machine requested for a qubit-dependent jump",
                             ApplyMode::OnReach => "calls copied where execution reaches them",
                         };
-                        break machine::run(&mut circuit, program, &mut slots, &mut memory, (point, ONE), remaining)
+                        break machine::run(&mut circuit, program, &slots, &mut memory, (point, ONE), remaining)
                             .map(|(copies, ticks)| (copies, Construction::StepMachine { ticks }, reason));
                     }
-                    Step::Return(word) => Status::Returned(program.returned(word, &memory)),
+                    Step::Return(word) => Status::Returned(program.returned(&mut circuit, word, &mut memory)),
                     Step::Inactive => unreachable!("the definite prefix is active"),
                 };
                 if let Status::Running(next) = status
@@ -616,6 +661,7 @@ fn emit(
         if wires.fits(&proposed) {
             let prefix = circuit.before(&checkpoint);
             let wins = match &lowered {
+                Ok((_, construction, ..)) if mode == ApplyMode::Structured && !construction.is_structured() => true,
                 Ok((original_forward, ..)) => {
                     choice::cheaper(&proposed, prefix, forward, &circuit, *original_forward, &mut modular_work)
                 }
@@ -644,6 +690,7 @@ fn emit(
         );
         if wires.fits(&proposed) {
             let wins = match &lowered {
+                Ok((_, construction, ..)) if mode == ApplyMode::Structured && !construction.is_structured() => true,
                 Ok((original_forward, ..)) => {
                     choice::cheaper_modular(&proposed, forward, &circuit, *original_forward, &mut modular_work)
                 }

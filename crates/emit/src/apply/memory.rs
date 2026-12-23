@@ -5,33 +5,29 @@ use std::fmt;
 
 use bennett_exec::{ApplyMemory, Wire};
 use bennett_ir::{DataSegment, Fault, Predicate, Width};
+use imbl::ordmap::{DiffItem, OrdMap};
 
 use super::allowance::record;
-use super::bits::{Bit, Circuit, ONE, Word, ZERO, constant, definite};
-use super::identity::Identity;
+use super::bits::{Bit, Circuit, Word, ZERO, constant, definite};
+use super::merges::{Held, Merges, RoutesId, Value};
 use super::truth::{Table, Tables};
 use super::{ApplyInput, Argument, arithmetic};
 
 pub(super) const DISPATCH_REQUIRED: &str = "private memory in the step machine";
 
-/// Additional circuit resources used by the private byte map.
+/// How the private memory was used.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MemoryCounts {
-    /// Scratch wires for accesses and versions retained through the inverse.
-    pub retained_scratch_qubits: usize,
-    /// X, CNOT and Toffoli gates for accesses and versions, including their inverse.
-    pub gates: usize,
-    /// Largest number of symbolic bits in the current byte versions at one time.
-    pub peak_nonconstant_bits: usize,
     /// Load dispatches with more than one possible address.
     pub varying_loads: usize,
     /// Store dispatches with more than one possible address.
     pub varying_stores: usize,
     /// Sum of the in-bounds candidate span sizes, counting overlapping spans separately.
     pub candidate_bytes: usize,
-    /// Toffolis for varying-address checks and selection, including their inverse.
+    /// Toffolis for checking and comparing varying addresses, including their inverse. Choosing between the
+    /// candidates' values is not counted: it happens where a value is read, if it is.
     pub address_toffolis: usize,
-    /// Scratch wires retained by varying-address checks and selection.
+    /// Scratch wires retained by checking and comparing varying addresses.
     pub address_scratch_qubits: usize,
 }
 
@@ -39,14 +35,7 @@ impl fmt::Display for MemoryCounts {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            concat!(
-                "{} retained memory scratch qubits, {} memory gates, {} peak nonconstant memory bits, ",
-                "{} varying loads, {} varying stores, {} candidate bytes, ",
-                "{} address selection Toffolis, {} retained address selection scratch qubits"
-            ),
-            self.retained_scratch_qubits,
-            self.gates,
-            self.peak_nonconstant_bits,
+            "{} varying loads, {} varying stores, {} candidate bytes, {} address Toffolis, {} address scratch qubits",
             self.varying_loads,
             self.varying_stores,
             self.candidate_bytes,
@@ -67,13 +56,15 @@ pub(super) enum AccessError {
 
 pub(super) struct Access<T> {
     pub(super) value: T,
-    pub(super) succeeded: Bit,
+    /// The inputs that fault, by the bit that is set for them. An input has at most one of these faults.
     pub(super) faults: Vec<(Bit, Fault)>,
+    /// No address is valid: every input has one of the faults.
+    pub(super) always_faults: bool,
 }
 
 impl<T> Access<T> {
     fn fixed(value: T) -> Self {
-        Self { value, succeeded: ONE, faults: Vec::new() }
+        Self { value, faults: Vec::new(), always_faults: false }
     }
 }
 
@@ -83,37 +74,28 @@ struct AddressChoices<'a> {
     last_if_outside: Option<u64>,
 }
 
-#[derive(Clone)]
-struct ByteWrites {
-    initial: u8,
-    alternatives: Vec<(Bit, Byte)>,
-    varying: bool,
-}
+/// The bytes some store reached, by address. A copy shares what the two have in common.
+pub(super) type Bytes = OrdMap<u64, Value>;
 
 #[derive(Clone)]
 pub(super) struct Memory<'a> {
     base: Option<ApplyMemory<'a>>,
     declarations: &'a [DataSegment],
-    fixed_stores: bool,
-    bytes: BTreeMap<u64, Byte>,
+    /// The bytes of the inputs being stepped. The step machine puts each program point's here for its step.
+    pub(super) bytes: Bytes,
+    pub(super) merges: Merges,
     counts: MemoryCounts,
-    current_bits: usize,
-    shared_version: u32,
-    pending: BTreeMap<u64, ByteWrites>,
     proof: Option<AddressProof>,
 }
 
 impl<'a> Memory<'a> {
-    pub(super) fn new(input: &ApplyInput<'a>, fixed_stores: bool) -> Self {
+    pub(super) fn new(input: &ApplyInput<'a>) -> Self {
         Self {
             base: input.memory,
             declarations: &input.module.data,
-            fixed_stores,
-            bytes: BTreeMap::new(),
+            bytes: Bytes::new(),
+            merges: Merges::default(),
             counts: MemoryCounts::default(),
-            current_bits: 0,
-            shared_version: 0,
-            pending: BTreeMap::new(),
             proof: AddressProof::new(register_wires(input.args)),
         }
     }
@@ -122,26 +104,24 @@ impl<'a> Memory<'a> {
     /// in place of the memory at entry, and proves addresses over the `inputs` wires those bytes hold.
     pub(super) fn seed(&mut self, bytes: Vec<(u64, Byte)>, inputs: impl IntoIterator<Item = Wire>) {
         for (address, byte) in bytes {
-            self.current_bits += symbolic_bits(&byte);
-            if let Some(old) = self.bytes.insert(address, byte) {
-                self.current_bits -= symbolic_bits(&old);
-            }
+            self.bytes.insert(address, Value::now(byte));
         }
-        self.counts.peak_nonconstant_bits = self.counts.peak_nonconstant_bits.max(self.current_bits);
         self.proof = AddressProof::new(inputs);
     }
 
     /// The current bits of each field `(address, bits)`, in order: the fields' values as the private memory
     /// holds them now. A byte no store reached is the memory's at entry, which holds no qubit in a block.
-    pub(super) fn extract(&self, fields: &[(u64, usize)]) -> Word {
+    pub(super) fn extract(&mut self, circuit: &mut Circuit, fields: &[(u64, usize)]) -> Word {
         let mut word = Word::new();
         for &(address, bits) in fields {
             for start in (0..bits).step_by(8) {
                 #[cfg(test)]
                 super::modular_loop::tests::record_exit_read();
-                let at = address + (start / 8) as u64;
-                let initial = self.base.and_then(|base| base.read(at, Width::BYTE).ok()).map_or(0, |bytes| bytes[0]);
-                word.extend(self.byte(at, initial).into_iter().take(bits - start));
+                let byte = self.byte(address + (start / 8) as u64);
+                for index in 0..(bits - start).min(8) {
+                    let held = self.merges.bit(&byte, index);
+                    word.push(self.merges.read(circuit, held));
+                }
             }
         }
         word
@@ -171,25 +151,7 @@ impl<'a> Memory<'a> {
     // A speculative exit uses arbitrary symbolic residue wires. Address replay
     // cannot evaluate those wires, so it may only use the symbolic address bounds.
     pub(super) fn fork_for_exit(&self) -> Self {
-        debug_assert!(self.pending.is_empty());
-        Self {
-            base: self.base,
-            declarations: self.declarations,
-            fixed_stores: self.fixed_stores,
-            bytes: self.bytes.clone(),
-            counts: MemoryCounts::default(),
-            current_bits: self.current_bits,
-            shared_version: self.shared_version,
-            pending: BTreeMap::new(),
-            proof: None,
-        }
-    }
-
-    /// Adds what the accesses of `exit` cost, a fork of this memory that followed one route to a return.
-    pub(super) fn count_exit(&mut self, exit: &Self) {
-        self.counts.retained_scratch_qubits += exit.counts.retained_scratch_qubits;
-        self.counts.gates += exit.counts.gates;
-        self.counts.peak_nonconstant_bits = self.counts.peak_nonconstant_bits.max(exit.counts.peak_nonconstant_bits);
+        Self { counts: MemoryCounts::default(), proof: None, ..self.clone() }
     }
 
     fn access(
@@ -208,15 +170,16 @@ impl<'a> Memory<'a> {
         Ok((address, base.read(address, width).map_err(AccessError::Fault)?))
     }
 
+    /// The value at `address` for the inputs with `guard` set.
     pub(super) fn load(
         &mut self,
         circuit: &mut Circuit,
         address: &[Bit],
         guard: Bit,
         width: Width,
-    ) -> Result<Access<Word>, AccessError> {
+    ) -> Result<Access<Value>, AccessError> {
         match self.access(circuit, address, guard, width) {
-            Ok((address, bytes)) => return Ok(Access::fixed(self.word(address, bytes, width))),
+            Ok((address, _)) => return Ok(Access::fixed(self.value(address, width))),
             Err(AccessError::Address) => {}
             Err(error) => return Err(error),
         }
@@ -224,63 +187,68 @@ impl<'a> Memory<'a> {
         let choices = self.choices(circuit, address, guard, width)?;
         let gates = circuit.forward_len();
         let scratch = circuit.scratch_end();
-        let (succeeded, faults) = choices.status(circuit, address);
-        let candidates: Vec<_> = choices
-            .valid
-            .into_iter()
-            .map(|(candidate, bytes)| (candidate, self.word(candidate, bytes, width)))
-            .collect();
-        let mut copies = Vec::new();
-        let word = if let Some((_, first)) = candidates.first() {
-            first
-                .iter()
-                .enumerate()
-                .map(|(index, &bit)| {
-                    if bit.literal().is_some() && candidates.iter().all(|(_, word)| word[index].same_value(bit)) {
-                        return bit;
-                    }
-                    let wire = circuit.fresh();
-                    copies.push((index, wire));
-                    circuit.value(wire)
-                })
-                .collect()
-        } else {
-            vec![ZERO; width.bits() as usize]
-        };
-        for (candidate, value) in candidates {
-            if copies.iter().any(|&(index, _)| !value[index].is_zero()) {
-                let selected = address_equal(circuit, address, candidate);
-                for &(index, target) in &copies {
-                    circuit.xor_into(target, value[index], selected);
-                }
+        let faults = choices.status(circuit, address);
+        let always_faults = choices.valid.is_empty();
+        let mut candidates = Vec::new();
+        let mut constants = BTreeMap::<u128, usize>::new();
+        for (candidate, _) in choices.valid {
+            let value = self.value(candidate, width);
+            let constant = self.merges.constant(&value);
+            if let Some(constant) = constant {
+                *constants.entry(constant).or_default() += 1;
             }
+            candidates.push((candidate, value, constant));
         }
-        self.account(circuit, scratch, gates, true);
-        Ok(Access { value: word, succeeded, faults })
+        // An input with no other address has one that holds `rest`, so those addresses need no test.
+        let common = constants.into_iter().max_by_key(|&(_, count)| count).map(|(constant, _)| constant);
+        let (rest, others): (Vec<_>, Vec<_>) = match common {
+            Some(_) => candidates.into_iter().partition(|(_, _, constant)| *constant == common),
+            None => {
+                let others = candidates.split_off(1.min(candidates.len()));
+                (candidates, others)
+            }
+        };
+        let value = match rest.into_iter().next() {
+            None => Value::now(vec![ZERO; width.bits() as usize]),
+            Some((_, rest, _)) => {
+                let mut guards = vec![None];
+                let mut values = vec![rest];
+                for (candidate, value, _) in others {
+                    guards.push(Some(address_equal(circuit, address, candidate)));
+                    values.push(value);
+                }
+                let routes = self.merges.routes(guards);
+                self.merges.merge(routes, values)
+            }
+        };
+        self.account(circuit, scratch, gates);
+        Ok(Access { value, faults, always_faults })
     }
 
-    fn word(&self, address: u64, bytes: &[u8], width: Width) -> Word {
-        bytes
-            .iter()
-            .enumerate()
-            .flat_map(|(offset, &byte)| self.byte(address + offset as u64, byte))
-            .take(width.bits() as usize)
-            .collect()
+    fn value(&self, address: u64, width: Width) -> Value {
+        if width == Width::BYTE {
+            return self.byte(address);
+        }
+        let bytes: Vec<_> = (0..width.bytes()).map(|offset| self.byte(address + offset)).collect();
+        Value::new(bytes.iter().flat_map(|byte| self.merges.bits(byte)).take(width.bits() as usize))
     }
 
+    /// Stores the bits of `value` for the inputs with `guard` set. Gives the bytes it may have changed, if there
+    /// is more than one possible address.
     pub(super) fn store(
         &mut self,
         circuit: &mut Circuit,
         address: &[Bit],
         guard: Bit,
         width: Width,
-        mut value: Word,
-    ) -> Result<Access<()>, AccessError> {
-        value.resize(width.bytes() as usize * 8, ZERO);
+        mut value: Vec<Held>,
+    ) -> Result<Access<Vec<u64>>, AccessError> {
+        value.resize(width.bytes() as usize * 8, Held::Now(ZERO));
+        let data = value.chunks(8).map(|bits| Value::new(bits.iter().copied()));
         match self.access(circuit, address, guard, width) {
-            Ok((address, bytes)) => {
-                self.queue(address, bytes, guard, &value, false);
-                return Ok(Access::fixed(()));
+            Ok((address, _)) => {
+                self.bytes.extend((address..).zip(data));
+                return Ok(Access::fixed(Vec::new()));
             }
             Err(AccessError::Address) => {}
             Err(error) => return Err(error),
@@ -289,14 +257,63 @@ impl<'a> Memory<'a> {
         let choices = self.choices(circuit, address, guard, width)?;
         let gates = circuit.forward_len();
         let scratch = circuit.scratch_end();
-        let (succeeded, faults) = choices.status(circuit, address);
-        for (candidate, bytes) in choices.valid {
-            let selected = address_equal(circuit, address, candidate);
-            let selected = circuit.and(guard, selected);
-            self.queue(candidate, bytes, selected, &value, true);
+        let faults = choices.status(circuit, address);
+        let always_faults = choices.valid.is_empty();
+        let data: Vec<_> = data.collect();
+        let candidates = choices.valid.len();
+        let mut written = BTreeMap::<u64, Vec<(usize, Value)>>::new();
+        let mut selected = Vec::new();
+        for (index, (candidate, _)) in choices.valid.into_iter().enumerate() {
+            selected.push(address_equal(circuit, address, candidate));
+            for (address, byte) in (candidate..).zip(&data) {
+                written.entry(address).or_default().push((index, byte.clone()));
+            }
         }
-        self.account(circuit, scratch, gates, true);
-        Ok(Access { value: (), succeeded, faults })
+        self.account(circuit, scratch, gates);
+        let mut routes = BTreeMap::new();
+        for (&address, writes) in &written {
+            let (stores, mut values): (Vec<_>, Vec<_>) = writes.iter().cloned().unzip();
+            // A byte that every candidate covers loses its old value.
+            let keeps = stores.len() < candidates;
+            if keeps {
+                values.insert(0, self.byte(address));
+            }
+            let routes = *routes.entry(stores).or_insert_with_key(|stores| {
+                let guards = stores.iter().map(|&store| Some(selected[store]));
+                self.merges.routes(keeps.then_some(None).into_iter().chain(guards).collect())
+            });
+            let byte = self.merges.merge(routes, values);
+            self.bytes.insert(address, byte);
+        }
+        Ok(Access { value: written.into_keys().collect(), faults, always_faults })
+    }
+
+    /// Chooses the values of the bytes at `addresses` now, as if they were read.
+    pub(super) fn settle(&mut self, circuit: &mut Circuit, addresses: Vec<u64>) {
+        for address in addresses {
+            let byte = self.byte(address);
+            let word = self.merges.word(circuit, &byte);
+            self.bytes.insert(address, Value::now(word));
+        }
+    }
+
+    /// The bytes of the inputs that come by `routes`, from those of each route.
+    pub(super) fn merge(&mut self, routes: RoutesId, states: &[Bytes]) -> Bytes {
+        let mut merged = states[0].clone();
+        let changed: BTreeSet<u64> = states[1..]
+            .iter()
+            .flat_map(|state| states[0].diff(state))
+            .map(|change| match change {
+                DiffItem::Add(&address, _) | DiffItem::Remove(&address, _) => address,
+                DiffItem::Update { new: (&address, _), .. } => address,
+            })
+            .collect();
+        for address in changed {
+            let values = states.iter().map(|state| self.byte_in(state, address)).collect();
+            let value = self.merges.merge(routes, values);
+            merged.insert(address, value);
+        }
+        merged
     }
 
     fn choices(
@@ -369,162 +386,23 @@ impl<'a> Memory<'a> {
         Ok(((fixed..=upper).filter(|&candidate| candidate & mask == fixed).collect(), maximum > last))
     }
 
-    fn byte(&self, address: u64, initial: u8) -> Byte {
-        self.bytes
-            .get(&address)
-            .copied()
-            .unwrap_or_else(|| std::array::from_fn(|bit| Bit::Constant(initial >> bit & 1 != 0)))
+    fn byte(&self, address: u64) -> Value {
+        self.byte_in(&self.bytes, address)
     }
 
-    fn queue(&mut self, address: u64, bytes: &[u8], guard: Bit, value: &[Bit], varying: bool) {
-        if !guard.is_zero() {
-            for (offset, (&data, &initial)) in value.as_chunks::<8>().0.iter().zip(bytes).enumerate() {
-                let updates = self.pending.entry(address + offset as u64).or_insert_with(|| ByteWrites {
-                    initial,
-                    alternatives: Vec::new(),
-                    varying: false,
-                });
-                updates.alternatives.push((guard, data));
-                updates.varying |= varying;
-            }
-        }
+    fn byte_in(&self, bytes: &Bytes, address: u64) -> Value {
+        bytes.get(&address).cloned().unwrap_or_else(|| {
+            let initial = self.base.and_then(|base| base.read(address, Width::BYTE).ok()).map_or(0, |bytes| bytes[0]);
+            Value::now(constant(u128::from(initial), 8))
+        })
     }
 
-    // Reads see the pre-tick map. Each touched byte gets one version at commit.
-    pub(super) fn commit(&mut self, circuit: &mut Circuit) {
-        for (address, pending) in std::mem::take(&mut self.pending) {
-            let gates = circuit.forward_len();
-            let scratch = circuit.scratch_end();
-            let old = self.byte(address, pending.initial);
-            let new = match pending.alternatives.as_slice() {
-                [(guard, value)] if guard.literal() == Some(true) => value.map(|bit| self.store_bit(circuit, bit)),
-                [(guard, value)] => std::array::from_fn(|i| circuit.select(*guard, value[i], old[i])),
-                alternatives => {
-                    // A varying store can only reach declared bytes. Keep
-                    // those bytes on the existing selection path if a store
-                    // in any copy has an unproved address.
-                    let fixed_only = !pending.varying && (self.fixed_stores || !self.declared(address, address + 1));
-                    if fixed_only && let Some(folded) = self.fold_literal_writes(circuit, &old, alternatives) {
-                        folded
-                    } else {
-                        select_byte(circuit, old, alternatives)
-                    }
-                }
-            };
-            self.current_bits -= symbolic_bits(&old);
-            self.current_bits += symbolic_bits(&new);
-            self.bytes.insert(address, new);
-            self.account(circuit, scratch, gates, pending.varying);
-        }
-        self.counts.peak_nonconstant_bits = self.counts.peak_nonconstant_bits.max(self.current_bits);
-    }
-
-    fn store_bit(&mut self, circuit: &mut Circuit, bit: Bit) -> Bit {
-        if let Some(value) = bit.literal() {
-            return Bit::Constant(value);
-        }
-        if let (Some((_, false)), Some(version)) = (bit.wire(), self.shared_version.checked_add(1)) {
-            // Keep the identity of the omitted copy for guarded selection.
-            self.shared_version = version;
-            bit.stored(version)
-        } else {
-            circuit.retain_copy(bit)
-        }
-    }
-
-    // For disjoint write guards, a literal bit changes precisely when one
-    // of the active writes differs from the old bit.
-    fn fold_literal_writes(&mut self, circuit: &mut Circuit, old: &Byte, alternatives: &[(Bit, Byte)]) -> Option<Byte> {
-        let old = definite(old)?;
-        let writes = alternatives
-            .iter()
-            .map(|(guard, byte)| Some((*guard, old ^ definite(byte)?)))
-            .collect::<Option<Vec<_>>>()?;
-        let mut parities: Vec<(bool, Vec<usize>, Bit)> = Vec::new();
-        Some(std::array::from_fn(|index| {
-            let mask = 1 << index;
-            let initial = old & mask != 0;
-            let changes = writes
-                .iter()
-                .enumerate()
-                .filter_map(|(write, &(_, delta))| (delta & mask != 0).then_some(write))
-                .collect::<Vec<_>>();
-            if let Some((_, _, bit)) = parities.iter().find(|(old, writes, _)| *old == initial && *writes == changes) {
-                return self.store_bit(circuit, *bit);
-            }
-            let bit = self.guard_parity(circuit, initial, changes.iter().map(|&write| writes[write].0));
-            parities.push((initial, changes, bit));
-            bit
-        }))
-    }
-
-    fn guard_parity(&mut self, circuit: &mut Circuit, mut inverted: bool, guards: impl Iterator<Item = Bit>) -> Bit {
-        let mut terms = BTreeMap::new();
-        for guard in guards {
-            let (source, polarity) = match guard.identity() {
-                Identity::Literal(value) => {
-                    inverted ^= value;
-                    continue;
-                }
-                Identity::Source(source, polarity) => (source, polarity),
-            };
-            if let Some((previous, _)) = terms.remove(&source) {
-                inverted ^= previous ^ polarity;
-            } else {
-                terms.insert(source, (polarity, guard));
-            }
-        }
-        // Resolve identities for cancellation and keep the original wires for emission.
-        let bits = terms
-            .into_values()
-            .map(|(_, guard)| {
-                let (_, complement) = guard.wire().expect("a symbolic guard");
-                inverted ^= complement;
-                guard.with_flip(complement)
-            })
-            .collect::<Vec<_>>();
-        if bits.len() > 1 {
-            let target = circuit.fresh();
-            circuit.xor_into(target, Bit::Constant(inverted), ONE);
-            for source in bits {
-                circuit.xor_into(target, source, ONE);
-            }
-            circuit.value(target)
-        } else if let Some(&source) = bits.first() {
-            if inverted { circuit.retain_copy(source.not()) } else { self.store_bit(circuit, source) }
-        } else {
-            Bit::Constant(inverted)
-        }
-    }
-
-    fn account(&mut self, circuit: &Circuit, first: Option<Wire>, gates: usize, varying: bool) {
-        let retained = first.zip(circuit.scratch_end()).map_or(0, |(first, end)| (end - first) as usize);
+    fn account(&mut self, circuit: &Circuit, first: Option<Wire>, gates: usize) {
+        self.counts.address_scratch_qubits +=
+            first.zip(circuit.scratch_end()).map_or(0, |(first, end)| (end - first) as usize);
         let emitted = &circuit.forward_gates()[gates..];
-        self.counts.retained_scratch_qubits += retained;
-        self.counts.gates += 2 * emitted.len();
-        if varying {
-            self.counts.address_scratch_qubits += retained;
-            self.counts.address_toffolis += 2 * emitted.iter().filter(|gate| gate.controls.len() == 2).count();
-        }
+        self.counts.address_toffolis += 2 * emitted.iter().filter(|gate| gate.controls.len() == 2).count();
     }
-}
-
-fn select_byte(circuit: &mut Circuit, old: Byte, alternatives: &[(Bit, Byte)]) -> Byte {
-    // A definite input dispatches one instruction per tick and has one address.
-    // Its write guards are therefore disjoint even when the byte spans overlap.
-    let keep_old = alternatives.iter().fold(ZERO, |touched, (select, _)| circuit.xor(touched, *select)).not();
-    std::array::from_fn(|index| {
-        let first = if keep_old.is_zero() { alternatives[0].1[index] } else { old[index] };
-        if alternatives.iter().all(|(_, value)| value[index].same_version(first)) {
-            return first;
-        }
-        let wire = circuit.fresh();
-        circuit.xor_into(wire, old[index], keep_old);
-        for &(select, value) in alternatives {
-            circuit.xor_into(wire, value[index], select);
-        }
-        circuit.value(wire)
-    })
 }
 
 fn address_equal(circuit: &mut Circuit, address: &[Bit], candidate: u64) -> Bit {
@@ -532,7 +410,7 @@ fn address_equal(circuit: &mut Circuit, address: &[Bit], candidate: u64) -> Bit 
 }
 
 impl AddressChoices<'_> {
-    fn status(&self, circuit: &mut Circuit, address: &[Bit]) -> (Bit, Vec<(Bit, Fault)>) {
+    fn status(&self, circuit: &mut Circuit, address: &[Bit]) -> Vec<(Bit, Fault)> {
         let outside = self.last_if_outside.map_or(ZERO, |last| {
             arithmetic::compare(circuit, Predicate::Ugt, address, &constant(u128::from(last), address.len()))
         });
@@ -544,12 +422,10 @@ impl AddressChoices<'_> {
                 circuit.xor(held, selected)
             })
         };
-        let succeeded = if self.valid.is_empty() { ZERO } else { circuit.and(outside.not(), held.not()) };
-        let faults = [(outside, Fault::OutOfBounds), (held, Fault::QubitMemoryAccess)]
+        [(outside, Fault::OutOfBounds), (held, Fault::QubitMemoryAccess)]
             .into_iter()
             .filter(|&(guard, _)| !guard.is_zero())
-            .collect();
-        (succeeded, faults)
+            .collect()
     }
 }
 
@@ -559,10 +435,6 @@ pub(super) fn register_wires(args: &[Argument]) -> impl Iterator<Item = Wire> + 
         Argument::Register(wires) => wires.clone(),
         Argument::Value(_) => 0..0,
     })
-}
-
-fn symbolic_bits(byte: &Byte) -> usize {
-    byte.iter().filter(|bit| bit.wire().is_some()).count()
 }
 
 // Replay forward gates in parallel over every assignment of a small interface.

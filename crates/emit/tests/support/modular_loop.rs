@@ -89,7 +89,7 @@ fn direct_and_helper_updates_use_one_budget_at_all_return_boundaries() {
             let expected = |x| {
                 if budget < returns(x) { (0, Fault::Budget.code()) } else { (reference(x, 1, 7, 15, Update::Odd), 0) }
             };
-            let (construction, _) = compare_controls(&module, budget, ApplyMode::Automatic, expected);
+            let (construction, _) = compare_controls(&module, budget, ApplyMode::Structured, expected);
             if budget >= longest {
                 assert_eq!(construction, Construction::ModularInPlace { passes: 3 });
             } else {
@@ -123,7 +123,7 @@ fn zero_exponent_exit_can_read_the_entry_comparison() {
                     (reference(x, seed, 7, 15, Update::Odd), 0)
                 }
             };
-            let (construction, _) = compare_controls(&module, budget, ApplyMode::Automatic, expected);
+            let (construction, _) = compare_controls(&module, budget, ApplyMode::Structured, expected);
             assert_eq!(matches!(construction, Construction::ModularInPlace { .. }), seed == 1 && budget >= longest);
             if budget == longest {
                 compare_controls(&module, budget, ApplyMode::StepMachine, expected);
@@ -143,7 +143,7 @@ fn a_helper_without_stack_space_keeps_its_fault() {
     let capacity = frame("main") + frame("f");
     let tight = source.replacen("memory 1024", &format!("memory {capacity}"), 1);
     let module = control_example(&tight, 3, "");
-    let (construction, _) = compare_controls(&module, 45, ApplyMode::Automatic, |x| {
+    let (construction, _) = compare_controls(&module, 45, ApplyMode::Structured, |x| {
         if x == 0 { (1, 0) } else { (0, Fault::StackOverflow.code()) }
     });
     assert!(!matches!(construction, Construction::ModularInPlace { .. }));
@@ -159,7 +159,7 @@ fn inactive_rounds_preserve_residue_for_even_and_unconditional_updates() {
     for (source, update) in [(even, Update::Even), (unguarded_source(), Update::Always)] {
         let module = control_example(&source, 3, "");
         let (construction, _) =
-            compare_controls(&module, 40, ApplyMode::Automatic, |x| (reference(x, 1, 7, 15, update), 0));
+            compare_controls(&module, 40, ApplyMode::Structured, |x| (reference(x, 1, 7, 15, update), 0));
         assert_eq!(construction, Construction::ModularInPlace { passes: 3 });
     }
 }
@@ -175,7 +175,7 @@ fn a_value_forwarded_to_an_exit_prevents_reuse() {
             );
         let module = control_example(&source, 3, "");
         let (construction, _) =
-            compare_controls(&module, 40, ApplyMode::Automatic, |x| (reference(x, 1, 7, 15, Update::Always), 0));
+            compare_controls(&module, 40, ApplyMode::Structured, |x| (reference(x, 1, 7, 15, Update::Always), 0));
         assert!(!matches!(construction, Construction::ModularInPlace { .. }), "{live}");
     }
 }
@@ -198,7 +198,7 @@ fn header_test_and_constant_argument_keep_the_same_residue_update() {
     // includes the next header test, with three extra steps on an update.
     let longest = return_steps(7, 4, 8, 3);
     for budget in 0..=longest + 1 {
-        let (construction, _) = compare_controls(&module, budget, ApplyMode::Automatic, |x| {
+        let (construction, _) = compare_controls(&module, budget, ApplyMode::Structured, |x| {
             if budget < return_steps(x, 4, 8, 3) {
                 (0, Fault::Budget.code())
             } else {
@@ -228,7 +228,7 @@ fn unproved_updates_preserve_the_ordinary_result_or_fault() {
         (old_used, 1, 7, 15),
     ] {
         let module = control_example(&source, 3, "");
-        let (construction, _) = compare_controls(&module, 40, ApplyMode::Automatic, |x| {
+        let (construction, _) = compare_controls(&module, 40, ApplyMode::Structured, |x| {
             (reference(x, seed, base, modulus, Update::Odd), 0)
         });
         assert!(!matches!(construction, Construction::ModularInPlace { .. }));
@@ -236,7 +236,7 @@ fn unproved_updates_preserve_the_ordinary_result_or_fault() {
 
     let source = SOURCE.replace(", 15", ", 0");
     let module = control_example(&source, 3, "");
-    let (construction, _) = compare_controls(&module, 40, ApplyMode::Automatic, |x| {
+    let (construction, _) = compare_controls(&module, 40, ApplyMode::Structured, |x| {
         if x == 0 { (1, 0) } else { (0, Fault::DivideByZero.code()) }
     });
     assert!(!matches!(construction, Construction::ModularInPlace { .. }));
@@ -246,7 +246,7 @@ fn unproved_updates_preserve_the_ordinary_result_or_fault() {
         .replace("head(i8 1, i8 7,", "head(i8 1, %variable,");
     let module = control_example(&variable, 3, "");
     let (construction, _) =
-        compare_controls(&module, 40, ApplyMode::Automatic, |x| (reference(x, 1, x as u8, 15, Update::Odd), 0));
+        compare_controls(&module, 40, ApplyMode::Structured, |x| (reference(x, 1, x as u8, 15, Update::Odd), 0));
     assert!(!matches!(construction, Construction::ModularInPlace { .. }));
 
     let truncation = SOURCE
@@ -256,7 +256,7 @@ fn unproved_updates_preserve_the_ordinary_result_or_fault() {
         .replace(", 15", ", 257")
         .replace("    ret %residue", "    %narrow = trunc i32 %residue to i8\n    ret %narrow");
     let module = control_example(&truncation, 3, "");
-    let (construction, _) = compare_controls(&module, 40, ApplyMode::Automatic, |x| (u64::from(x & 1 == 0), 0));
+    let (construction, _) = compare_controls(&module, 40, ApplyMode::Structured, |x| (u64::from(x & 1 == 0), 0));
     assert!(!matches!(construction, Construction::ModularInPlace { .. }));
 }
 
@@ -287,7 +287,7 @@ fn modular_private_return_uses_the_wrapper_budget() {
     let returns = |x| return_steps(x, 3 + 7, 7, 3);
     let longest = returns(7);
     for budget in [longest - 1, longest, longest + 1] {
-        let (construction, _) = compare_controls(&module, budget, ApplyMode::Automatic, |x| {
+        let (construction, _) = compare_controls(&module, budget, ApplyMode::Structured, |x| {
             if budget < returns(x) { (0, Fault::Budget.code()) } else { (reference(x, 1, 7, 15, Update::Odd), 0) }
         });
         assert_eq!(matches!(construction, Construction::ModularInPlace { passes: 3 }), budget >= longest);
@@ -299,7 +299,7 @@ fn modular_private_return_checks_the_last_byte_and_one_past_it() {
     for address in [1023, 1024] {
         let module = control_example(&private_result(address, address), 3, "");
         let inside = address == 1023;
-        let (construction, _) = compare_controls(&module, 50, ApplyMode::Automatic, |x| {
+        let (construction, _) = compare_controls(&module, 50, ApplyMode::Structured, |x| {
             if inside { (reference(x, 1, 7, 15, Update::Odd), 0) } else { (0, Fault::OutOfBounds.code()) }
         });
         assert_eq!(matches!(construction, Construction::ModularInPlace { passes: 3 }), inside);
@@ -310,7 +310,7 @@ fn modular_private_return_checks_the_last_byte_and_one_past_it() {
 fn modular_private_return_requires_the_original_result_bits() {
     let source = private_result(24, 25).replace("store i3 %x, 16", "store i8 1, 25\n    store i3 %x, 16");
     let module = control_example(&source, 3, "");
-    let (construction, _) = compare_controls(&module, 50, ApplyMode::Automatic, |_| (1, 0));
+    let (construction, _) = compare_controls(&module, 50, ApplyMode::Structured, |_| (1, 0));
     assert!(matches!(construction, Construction::StepMachine { .. }));
 }
 
@@ -357,9 +357,9 @@ fn modular_exit_preserves_the_identity_of_a_reloaded_input() {
     );
     let module = control_example(&source, 3, "");
     let (construction, _) =
-        compare_controls(&module, 50, ApplyMode::Automatic, |x| (reference(x, 1, 7, 15, Update::Odd), 0));
+        compare_controls(&module, 50, ApplyMode::Structured, |x| (reference(x, 1, 7, 15, Update::Odd), 0));
     assert_eq!(construction, Construction::ModularInPlace { passes: 3 });
-    let compiled = compile_private_loop_at(&module, ApplyMode::Automatic, u64::MAX - 32)
+    let compiled = compile_private_loop_at(&module, ApplyMode::Structured, u64::MAX - 32)
         .expect("the in-place circuit fits in 32 scratch wires");
     assert_eq!(compiled.construction, construction);
 }
@@ -371,7 +371,7 @@ fn modular_proof_checks_the_zero_exit_only_when_reachable() {
             .replace("store i3 %x, 16", &format!("%exponent = or i3 %x, {high_bit}\n    store i3 %exponent, 16"))
             .replace("finish(i8 1), head", "finish(i8 99), head");
         let module = control_example(&source, 3, "");
-        let (construction, _) = compare_controls(&module, 50, ApplyMode::Automatic, |x| {
+        let (construction, _) = compare_controls(&module, 50, ApplyMode::Structured, |x| {
             let exponent = x | high_bit;
             (if exponent == 0 { 99 } else { reference(exponent, 1, 7, 15, Update::Odd) }, 0)
         });
@@ -385,16 +385,16 @@ fn a_definitely_nonzero_exponent_keeps_the_controlled_circuit_when_it_fits() {
         let source = nonzero_exponent_pair(SOURCE);
         let source = source.replace("finish(i8 1), head(i8 1, i8 7,", &format!("finish(i8 99), head(i8 1, i8 {base},"));
         let module = control_example(&source, 3, "");
-        let (construction, _) = compare_controls(&module, 50, ApplyMode::Automatic, |x| {
+        let (construction, _) = compare_controls(&module, 50, ApplyMode::Structured, |x| {
             (reference(2 | (x & 1), 1, base, 15, Update::Odd), 0)
         });
-        let compiled = compile_private_loop(&module, ApplyMode::Automatic);
+        let compiled = compile_private_loop(&module, ApplyMode::Structured);
         let measured = circuit_size(&compiled);
         println!("base {base}, exponent 2 or 3: {construction:?}, {measured:?} operations/scratch/Toffolis");
         assert_eq!(measured, (operations, scratch, toffolis), "base {base}");
         assert_eq!(construction, Construction::Controlled { proved_passes: 0 });
         if base == 7 {
-            let limited = compile_private_loop_at(&module, ApplyMode::Automatic, u64::MAX - 32)
+            let limited = compile_private_loop_at(&module, ApplyMode::Structured, u64::MAX - 32)
                 .expect("the in-place update fits when the controlled circuit cannot");
             assert_eq!(limited.construction, Construction::ModularInPlace { passes: 2 });
         }
@@ -431,7 +431,7 @@ fn a_modular_helper_can_keep_the_cheaper_step_machine_circuit() {
     let compiled = compile_private_loop(&module, ApplyMode::Automatic);
     let measured = circuit_size(&compiled);
     println!("base 2 modulo 127 with helper: {construction:?}, {measured:?} operations/scratch/Toffolis");
-    assert_eq!(measured, (22, 11, 1));
+    assert_eq!(measured, (6, 0, 0));
     assert!(matches!(construction, Construction::StepMachine { .. }));
 }
 
@@ -439,7 +439,7 @@ fn a_modular_helper_can_keep_the_cheaper_step_machine_circuit() {
 fn modular_proof_counts_the_definite_first_iteration() {
     let source = private_result(24, 24).replace("store i3 %x, 16", "%odd = or i3 %x, 1\n    store i3 %odd, 16");
     let module = control_example(&source, 3, "");
-    let automatic = compile_private_loop(&module, ApplyMode::Automatic);
+    let automatic = compile_private_loop(&module, ApplyMode::Structured);
     let dispatch = compile_private_loop(&module, ApplyMode::StepMachine);
     assert_eq!(automatic.construction, Construction::ModularInPlace { passes: 3 });
     assert_eq!(dispatch.definite_steps, 16);
@@ -453,9 +453,9 @@ fn modular_proof_leaves_a_fixed_trip_count_in_the_definite_prefix() {
         .replace("store i3 %x, 16", "%full = or i3 %x, 4\n    store i3 %full, 16");
     let module = control_example(&source, 3, "");
     let expected = |x| (reference(x | 4, 1, 7, 15, Update::Always), 0);
-    let (construction, _) = compare_controls(&module, 50, ApplyMode::Automatic, expected);
+    let (construction, _) = compare_controls(&module, 50, ApplyMode::Structured, expected);
     assert_eq!(construction, Construction::Definite);
-    let automatic = compile_private_loop(&module, ApplyMode::Automatic);
+    let automatic = compile_private_loop(&module, ApplyMode::Structured);
     let dispatch = compile_private_loop(&module, ApplyMode::StepMachine);
     assert_eq!(automatic.block.ops(), dispatch.block.ops());
     assert!(
@@ -492,7 +492,7 @@ fn modular_proof_places_only_the_chosen_circuit_in_the_caller_range() {
         let args = [Argument::Register(interface..interface + 12)];
         for room in [9, 10, 11] {
             let input = ApplyInput { args: &args, ..limit(room) };
-            let compiled = compile_apply_with(input, ApplyMode::Automatic);
+            let compiled = compile_apply_with(input, ApplyMode::Structured);
             if room == 9 {
                 assert!(matches!(compiled, Err(ApplyError::WireSpace)));
                 continue;

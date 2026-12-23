@@ -37,7 +37,7 @@ finish(i8 %out):
         "",
     );
     for budget in 0..=31 {
-        let (construction, _) = compare_controls(&module, budget, ApplyMode::Automatic, |x| {
+        let (construction, _) = compare_controls(&module, budget, ApplyMode::Structured, |x| {
             let passes = x.saturating_sub(1);
             if budget < 6 + 4 * passes { (0, 1) } else { (4 + passes, 0) }
         });
@@ -76,7 +76,7 @@ entry:
         1,
         "",
     );
-    for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+    for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
         for budget in 0..=12 {
             compare_controls(&module, budget, mode, |x| if budget < 11 { (0, 1) } else { (7 + x, 0) });
         }
@@ -112,7 +112,7 @@ entry:
 "#
         );
         let module = control_example(&source, 1, "");
-        for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+        for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
             for budget in 0..=6 {
                 compare_controls(&module, budget, mode, |x| if budget < 2 + 2 * x { (0, 1) } else { (7 + x, 0) });
             }
@@ -153,7 +153,7 @@ entry:
         3,
         "",
     );
-    for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+    for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
         for budget in 0..=11 {
             compare_controls(&module, budget, mode, |x| {
                 let (steps, offset) = if x & 1 == 1 { (7, 1) } else { (10, 2) };
@@ -195,7 +195,7 @@ even:
         3,
         "",
     );
-    for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+    for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
         for budget in [0, 8, 18, 19, 20] {
             let (construction, _) =
                 compare_controls(
@@ -208,8 +208,8 @@ even:
                 );
             if budget >= 19 {
                 match mode {
-                    ApplyMode::Automatic => assert_eq!(construction, Construction::Controlled { proved_passes: 0 }),
-                    ApplyMode::StepMachine | ApplyMode::OnReach => {
+                    ApplyMode::Structured => assert_eq!(construction, Construction::Controlled { proved_passes: 0 }),
+                    ApplyMode::Automatic | ApplyMode::StepMachine | ApplyMode::OnReach => {
                         assert!(matches!(construction, Construction::StepMachine { .. }))
                     }
                 }
@@ -264,7 +264,7 @@ entry:
         assert_eq!(direct.run(), Outcome::Returned(None));
         let state = direct.snapshot();
         assert_eq!(state.quantum.amplitudes[0].0, [out, fault], "{function}, {available} bytes, B={budget}");
-        for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+        for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
             let mut emitted = Executor::new(&module, entry, &[budget], options).expect("gate run");
             let mut compile = |input: ApplyInput<'_>| Ok(compile_apply_with(input, mode)?.block);
             assert_eq!(emitted.run_emitted(&mut compile), Outcome::Returned(None));
@@ -319,7 +319,7 @@ entry:
             assert_eq!(direct.run(), Outcome::Returned(None));
             let state = direct.snapshot();
             assert_eq!(state.quantum.amplitudes[0].0, expected, "{memory} bytes, B={budget}");
-            for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+            for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
                 let mut emitted = Executor::new(&module, entry, &[budget], options).expect("gate run");
                 let mut compile = |input: ApplyInput<'_>| Ok(compile_apply_with(input, mode)?.block);
                 assert_eq!(emitted.run_emitted(&mut compile), Outcome::Returned(None));
@@ -361,7 +361,7 @@ entry:
         let module = control_example(&source, 2, "");
         // Five controller slots and three applied slots use 64 bytes.
         // The small target needs zero more bytes and the large one needs eight.
-        for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+        for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
             for budget in 0..=6 {
                 compare_controls(&module, budget, mode, |address| match (budget, address) {
                     (0..=1, _) => (0, 1),
@@ -425,7 +425,7 @@ entry:
     // Addresses 1 and 2 use the same low two bits with opposite polarities.
     // Address 3 agrees with the constant bits and violates that relation.
     for budget in 0..=9 {
-        for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+        for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
             compare_controls(&module, budget, mode, |x| {
                 if budget < 8 {
                     (0, 1)
@@ -462,7 +462,7 @@ entry:
         1,
         "",
     );
-    for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+    for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
         for budget in [1, 2, 3] {
             compare_controls(&module, budget, mode, |_| {
                 let fault = if budget < 2 { Fault::Budget } else { Fault::BadIndirect };
@@ -497,7 +497,7 @@ skip:
         2,
         "",
     );
-    for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+    for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
         for budget in [2, 3, 4, 5, 6, 7, 8] {
             compare_controls(&module, budget, mode, |x| match x {
                 0 | 2 if budget >= 5 => (31, 0),
@@ -538,7 +538,7 @@ entry:
         2,
         "",
     );
-    for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+    for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
         for budget in 0..=6 {
             compare_controls(&module, budget, mode, |x| {
                 if budget < 5 { (0, Fault::Budget.code()) } else { (if x == 3 { 7 } else { 9 }, 0) }
@@ -567,7 +567,7 @@ entry:
             1,
             "",
         );
-        for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+        for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
             for budget in 0..=3 {
                 compare_controls(&module, budget, mode, |_| {
                     (0, if budget < 2 { Fault::Budget } else { Fault::BadIndirect }.code())
@@ -605,7 +605,7 @@ entry:
             1,
             "",
         );
-        for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+        for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
             for budget in 0..=fault_at + 1 {
                 compare_controls(&module, budget, mode, |_| {
                     (0, if budget < fault_at { Fault::Budget } else { Fault::QuantumInRegion }.code())
@@ -644,7 +644,7 @@ entry:
         1,
         "",
     );
-    for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+    for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
         for budget in 0..=7 {
             compare_controls(&module, budget, mode, |x| match x {
                 0 if budget >= 6 => (29, 0),
@@ -686,7 +686,7 @@ entry:
         1,
         "",
     );
-    for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+    for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
         for budget in 0..=10 {
             compare_controls(&module, budget, mode, |x| match x {
                 0 if budget >= 9 => (24, 0),
@@ -737,7 +737,7 @@ entry:
         2,
         "",
     );
-    for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+    for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
         for budget in [8, 9, 12, 14] {
             compare_controls(&module, budget, mode, |x| match x {
                 0 | 1 => (17, 0),
@@ -855,7 +855,7 @@ entry:
     // The controller and applied frame leave 16 bytes. An allocation of
     // all 16 bytes still allows the zero-slot callee, while the larger
     // callee needs another eight bytes below the current pointer.
-    for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+    for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
         for budget in [6, 7, 8, 9, 10] {
             compare_controls(&module, budget, mode, |x| match x {
                 0 | 2 if budget >= 9 => (9, 0),
@@ -877,7 +877,7 @@ fn call_refusals_precede_every_gate_of_the_apply() {
         let source = format!("memory 4096\nfunc @f(i1 %x) -> i8 {{\nentry:\n    {body}\n    ret %r\n}}\n");
         let module = control_example(&source, 1, "");
         let entry = module.function_named("main").expect("main");
-        for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+        for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
             // With no steps no call is reached, and every input gets the budget's fault code.
             compare_controls(&module, 0, mode, |_| (0, Fault::Budget.code()));
             for budget in [2, 40] {
@@ -896,6 +896,58 @@ fn call_refusals_precede_every_gate_of_the_apply() {
                 assert_eq!((counts.one_qubit, counts.two_qubit, counts.toffoli, counts.peak_qubits), (4, 1, 0, 15));
                 assert_eq!(counts.zero_released_qubits, 0);
             }
+        }
+    }
+}
+
+/// Inputs with an odd `%x` enter `@spin` three steps after the others, the length of a pass of its loop. So inputs
+/// meet in the loop with different bytes, different values in the caller's slots and different passes to go.
+#[test]
+fn inputs_that_meet_in_a_call_keep_their_bytes_and_their_callers_slots() {
+    let module = control_example(
+        r#"
+memory 1024
+data 24 = i8 7
+func @f(i3 %x) -> i8 {
+entry:
+    %late = trunc i3 %x to i1
+    %high = lshr i3 %x, 1
+    %wide = zext i3 %high to i8
+    br %late, wait, go(i8 5)
+wait:
+    store i8 %wide, 24
+    %own = add i8 %wide, 1
+    br go(%own)
+go(i8 %kept):
+    %passes = call @spin(%wide)
+    %byte = load i8 24
+    %high_byte = shl i8 %byte, 3
+    %sum = add i8 %kept, %high_byte
+    %result = xor i8 %sum, %passes
+    ret %result
+}
+func @spin(i8 %n) -> i8 {
+entry:
+    br loop(%n)
+loop(i8 %left):
+    %next = lshr i8 %left, 1
+    %done = icmp eq i8 %left, 0
+    br %done, out, loop(%next)
+out:
+    ret 64
+}
+"#,
+        3,
+        "",
+    );
+    let steps = |x: u64| 12 + 3 * (x & 1) + 3 * (u64::from(u64::BITS - (x >> 1).leading_zeros()) + 1);
+    for budget in 0..=steps(7) + 1 {
+        for mode in [ApplyMode::Structured, ApplyMode::StepMachine, ApplyMode::OnReach] {
+            compare_controls(&module, budget, mode, |x| {
+                let wide = x >> 1;
+                let (kept, byte) = if x & 1 == 0 { (5, 7) } else { (wide + 1, wide) };
+                if budget < steps(x) { (0, Fault::Budget.code()) } else { ((kept + (byte << 3)) ^ 64, 0) }
+            });
         }
     }
 }

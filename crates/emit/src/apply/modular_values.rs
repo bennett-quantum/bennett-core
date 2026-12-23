@@ -8,7 +8,7 @@ use bennett_exec::Wire;
 use bennett_ir::{BinOp, BlockId, CastOp, Inst, Terminator, Width};
 
 use super::bits::{Bit, Circuit, ONE, Word, ZERO, constant, definite};
-use super::calls::Program;
+use super::calls::{self, Program};
 use super::identity::same_word;
 use super::memory::Memory;
 use super::modular::{self, Factor};
@@ -221,13 +221,13 @@ impl<'a> Entry<'a> {
                             let address = read(address);
                             fixed_address(addresses, point, &address)?;
                             let access = memory.load(&mut circuit, &address, ONE, *width).ok()?;
-                            Step::Write(next, program.slot(point, *dst), access.value)
+                            let word = memory.merges.word(&mut circuit, &access.value);
+                            Step::Write(next, program.slot(point, *dst), word)
                         }
                         Inst::Store { width, value, address } => {
                             let address = read(address);
                             fixed_address(addresses, point, &address)?;
-                            memory.store(&mut circuit, &address, ONE, *width, read(value)).ok()?;
-                            memory.commit(&mut circuit);
+                            memory.store(&mut circuit, &address, ONE, *width, calls::held(read(value))).ok()?;
                             Step::Transfer(next, Vec::new())
                         }
                         Inst::Call { .. } | Inst::CallIndirect { .. } => {
@@ -261,7 +261,7 @@ impl<'a> Entry<'a> {
                         let register_work = usize::from(value.is_some()) * 3 * WORD_WORK;
                         work.charge(bytes.checked_add(bits.checked_mul(3)?)?.checked_add(register_work)?)?;
                         let word = value.as_ref().map_or_else(Word::new, read);
-                        return Some(program.returned(word, &memory));
+                        return Some(program.returned(&mut circuit, word, &mut memory));
                     }
                     Terminator::Branch { cond, if_true, if_false } => {
                         work.charge(1)?;
@@ -301,7 +301,7 @@ impl<'a> Entry<'a> {
                 Step::Branch(..)
                 | Step::Switch(..)
                 | Step::Return(_)
-                | Step::Indirect(..)
+                | Step::Indirect
                 | Step::CheckedTransfer(..)
                 | Step::Fault(_)
                 | Step::Inactive => return None,

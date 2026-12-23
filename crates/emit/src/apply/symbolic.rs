@@ -47,8 +47,9 @@ pub(super) enum Step<'a> {
     Write(Point, Slot, Word),
     Jump(&'a Target),
     Branch(Bit, &'a Target, &'a Target),
-    Switch(Word, Edges<'a>),
-    Indirect(IndirectCall<'a>),
+    Switch(Edges<'a>),
+    /// A call of one of several functions.
+    Indirect,
     Return(Word),
     Transfer(Point, Vec<(Slot, Word)>),
     CheckedTransfer(Point, Vec<(Slot, Word)>, Bit, Vec<(Bit, Fault)>),
@@ -69,7 +70,7 @@ impl<'a> Step<'a> {
 pub(super) struct Frame<'a> {
     pub(super) module: &'a ValidModule,
     pub(super) callee: FuncId,
-    constants: Constants<'a>,
+    pub(super) constants: Constants<'a>,
 }
 
 impl<'a> Frame<'a> {
@@ -95,10 +96,6 @@ impl<'a> Frame<'a> {
             Operand::Const(value) => constant(value.value(), value.width().bits() as usize),
             Operand::Slot(slot) => slots[slot.index()].clone(),
         }
-    }
-
-    pub(super) fn is_definite(&self, operand: &Operand) -> bool {
-        self.constants.is_definite(operand)
     }
 
     pub(super) fn operand(&self, slots: &[Word], operand: &Operand) -> Word {
@@ -293,7 +290,7 @@ impl<'a> Frame<'a> {
                 } else if let ([case], None) = (edges.cases.as_slice(), edges.default) {
                     Step::Jump(&case.target)
                 } else {
-                    Step::Switch(selector, edges)
+                    Step::Switch(edges)
                 }
             }
             Terminator::Return(Some(value)) => Step::Return(read(value)),

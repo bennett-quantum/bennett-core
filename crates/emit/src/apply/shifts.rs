@@ -6,18 +6,22 @@ use super::arithmetic;
 use super::bits::{Bit, Circuit, Word, ZERO, constant, definite};
 
 pub(super) fn fixed(op: BinOp, word: &[Bit], amount: u128) -> Word {
+    wired(op, word, amount, ZERO)
+}
+
+pub(super) fn wired<T: Copy>(op: BinOp, word: &[T], amount: u128, zero: T) -> Vec<T> {
     let width = word.len();
     if amount >= width as u128 {
-        return vec![ZERO; width];
+        return vec![zero; width];
     }
     let amount = amount as usize;
     let mut shifted = word.to_vec();
     if op == BinOp::Shl {
         shifted.copy_within(..width - amount, amount);
-        shifted[..amount].fill(ZERO);
+        shifted[..amount].fill(zero);
     } else {
         shifted.copy_within(amount.., 0);
-        shifted[width - amount..].fill(if op == BinOp::Ashr { word[width - 1] } else { ZERO });
+        shifted[width - amount..].fill(if op == BinOp::Ashr { word[width - 1] } else { zero });
     }
     shifted
 }

@@ -263,6 +263,14 @@ struct ArgumentBit {
     inverted: bool,
 }
 
+/// What the analysis proved about one bit of a slot.
+pub(super) enum Fact {
+    Unknown,
+    Literal(bool),
+    /// The bit of the frame's argument slot at this index, or its complement.
+    Argument(Slot, usize, bool),
+}
+
 #[derive(Default)]
 pub(super) struct Constants<'a> {
     slots: Vec<Option<Word>>,
@@ -276,29 +284,39 @@ pub(super) struct Constants<'a> {
 }
 
 impl<'a> Constants<'a> {
-    pub(super) fn is_definite(&self, operand: &Operand) -> bool {
-        match operand {
-            Operand::Const(_) => true,
-            Operand::Slot(slot) => self.slots.get(slot.index()).and_then(Option::as_deref).and_then(definite).is_some(),
+    /// What is proved about bit `index` of `slot`, wherever it is read.
+    pub(super) fn fact(&self, slot: Slot, index: usize) -> Fact {
+        match self
+            .slots
+            .get(slot.index())
+            .and_then(Option::as_ref)
+            .and_then(|word| word.get(index))
+            .map(|bit| bit.identity())
+        {
+            None => Fact::Unknown,
+            Some(Identity::Literal(value)) => Fact::Literal(value),
+            // A current frame's immutable argument slots carry the physical bits for its abstract identities.
+            Some(Identity::Source(source, inverted)) => source
+                .argument_index()
+                .and_then(|index| self.argument_bits.get(index))
+                .map_or(Fact::Unknown, |argument| {
+                    Fact::Argument(argument.slot, argument.index, inverted ^ argument.inverted)
+                }),
         }
+    }
+
+    /// Whether anything is proved about some bit of `slot`.
+    pub(super) fn knows(&self, slot: Slot) -> bool {
+        self.slots.get(slot.index()).is_some_and(Option::is_some)
     }
 
     pub(super) fn project(&self, slots: &[Word], operand: &Operand, mut word: Word) -> Word {
         let Operand::Slot(slot) = operand else { return word };
-        if let Some(proved) = self.slots.get(slot.index()).and_then(Option::as_ref) {
-            for (bit, fact) in word.iter_mut().zip(proved) {
-                match fact.identity() {
-                    Identity::Literal(value) => *bit = Bit::Constant(value),
-                    Identity::Source(source, inverted) => {
-                        // A current frame's immutable argument slots carry
-                        // the physical bits for its abstract identities.
-                        if let Some(argument) = source.argument_index().and_then(|index| self.argument_bits.get(index))
-                        {
-                            let original = slots[argument.slot.index()][argument.index];
-                            *bit = original.with_flip(inverted ^ argument.inverted);
-                        }
-                    }
-                }
+        for (index, bit) in word.iter_mut().enumerate() {
+            match self.fact(*slot, index) {
+                Fact::Unknown => {}
+                Fact::Literal(value) => *bit = Bit::Constant(value),
+                Fact::Argument(slot, index, inverted) => *bit = slots[slot.index()][index].with_flip(inverted),
             }
         }
         word

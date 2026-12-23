@@ -147,11 +147,25 @@ entry:
     .expect("valid control example")
 }
 
+/// Checks the circuit of `mode` on every input. What `ApplyMode::Structured` proves, the automatic choice is
+/// checked for too, since it may take the step machine.
 fn compare_controls(
     module: &bennett_ir::ValidModule,
     budget: u64,
     mode: ApplyMode,
     expected: impl Fn(u64) -> (u64, u64),
+) -> (Construction, &'static str) {
+    if mode == ApplyMode::Structured {
+        compare_circuit(module, budget, ApplyMode::Automatic, &expected);
+    }
+    compare_circuit(module, budget, mode, &expected)
+}
+
+fn compare_circuit(
+    module: &bennett_ir::ValidModule,
+    budget: u64,
+    mode: ApplyMode,
+    expected: &impl Fn(u64) -> (u64, u64),
 ) -> (Construction, &'static str) {
     let entry = module.function_named("main").expect("main function");
     let options = Options { machine_meaning: true, ..Options::default() };
@@ -185,7 +199,7 @@ fn compare_controls(
 fn qubit_choice_in_an_ordinary_loop_uses_control_gates() {
     let module = control_example(ORDINARY_LOOP, 3, ", i3 3");
     for budget in [ORDINARY_LOOP_STEPS - 1, ORDINARY_LOOP_STEPS, ORDINARY_LOOP_STEPS + 1] {
-        for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+        for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
             let (construction, _) = compare_controls(&module, budget, mode, |x| {
                 if budget < ORDINARY_LOOP_STEPS {
                     return (0, 1);
@@ -193,7 +207,7 @@ fn qubit_choice_in_an_ordinary_loop_uses_control_gates() {
                 let update = if x & 1 == 1 { x } else { 0u64.wrapping_sub(x) };
                 (update.wrapping_mul(3) & 255, 0)
             });
-            if mode == ApplyMode::Automatic {
+            if mode == ApplyMode::Structured {
                 assert_eq!(construction, Construction::Controlled { proved_passes: 0 });
             }
         }
@@ -212,7 +226,7 @@ fn varying_stores_under_and_after_a_qubit_choice_are_refused_before_apply_gates(
             .replace(line, &format!("{line}\n    store i8 9, %p"))
             .replace("br %bit, yes, no", choice);
         let module = control_example(&source, 3, ", i3 3");
-        for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+        for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
             compare_controls(&module, 0, mode, |_| (0, 1));
             let mut device = CountingDevice::default();
             let mut compiler = |input: ApplyInput<'_>| Ok(compile_apply_with(input, mode)?.block);
@@ -248,10 +262,10 @@ fn varying_stores_under_and_after_a_qubit_choice_are_refused_before_apply_gates(
 fn unequal_routes_fall_back_only_when_the_join_may_exhaust_the_budget() {
     let module = control_example(MEETING_ROUTES, 1, "");
     for budget in 0..=4 {
-        for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+        for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
             let (construction, reason) =
                 compare_controls(&module, budget, mode, |x| if budget >= 2 + x { (7, 0) } else { (0, 1) });
-            if mode == ApplyMode::Automatic {
+            if mode == ApplyMode::Structured {
                 match budget {
                     0 => assert_eq!(construction, Construction::Definite),
                     2 => {
@@ -282,12 +296,12 @@ fn proved_shift_passes_match_machine_meaning_at_each_return_boundary() {
             let steps = shift_return(count);
             [steps - 1, steps, steps + 1]
         }) {
-            for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+            for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
                 let (construction, reason) = compare_controls(&module, budget, mode, |x| {
                     let count = bit_length(x);
                     if budget >= shift_return(count) { (count, 0) } else { (0, 1) }
                 });
-                if mode == ApplyMode::Automatic {
+                if mode == ApplyMode::Structured {
                     if budget >= longest {
                         assert_eq!(construction, Construction::Controlled { proved_passes: width });
                     } else if let Construction::StepMachine { .. } = construction {
@@ -310,20 +324,20 @@ fn proved_shift_passes_match_machine_meaning_at_each_return_boundary() {
 fn program_proved_loops_can_nest() {
     let module = control_example(NESTED_SHIFTS, 5, "");
     for budget in [NESTED_SHIFTS_STEPS - 1, NESTED_SHIFTS_STEPS, NESTED_SHIFTS_STEPS + 1] {
-        for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+        for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
             let (construction, _) = compare_controls(&module, budget, mode, |x| {
                 let outer = bit_length(x & 3);
                 let inner = bit_length(x >> 2);
                 if budget >= 7 + outer * (8 + 5 * inner) { (outer * inner, 0) } else { (0, 1) }
             });
-            if mode == ApplyMode::Automatic && budget >= NESTED_SHIFTS_STEPS {
+            if mode == ApplyMode::Structured && budget >= NESTED_SHIFTS_STEPS {
                 assert_eq!(construction, Construction::Controlled { proved_passes: 8 });
             }
         }
     }
 
     let unproved = control_example(&NESTED_SHIFTS.replace("lshr i3 %j", "ashr i3 %j"), 5, "");
-    let (construction, _) = compare_controls(&unproved, NESTED_SHIFTS_STEPS, ApplyMode::Automatic, |x| {
+    let (construction, _) = compare_controls(&unproved, NESTED_SHIFTS_STEPS, ApplyMode::Structured, |x| {
         let outer = bit_length(x & 3);
         let inner = bit_length(x >> 2);
         if outer == 0 || inner < 3 { (outer * inner, 0) } else { (0, 1) }
@@ -355,7 +369,7 @@ done:
 "#;
     let module = control_example(source, 2, "");
     let (construction, reason) =
-        compare_controls(&module, 35, ApplyMode::Automatic, |x| if x == 0 { (7, 0) } else { (0, 1) });
+        compare_controls(&module, 35, ApplyMode::Structured, |x| if x == 0 { (7, 0) } else { (0, 1) });
     assert_eq!(construction, Construction::StepMachine { ticks: 33 });
     assert_eq!(reason, "qubit-dependent loop without a program-proved pass count");
 }
@@ -366,7 +380,7 @@ fn all_eight_bit_shift_inputs_preserve_the_permutation_and_clear_scratch() {
     let module = load(&shift_loop(width)).expect("valid shift loop");
     let args = [Argument::Register(0..width as u64)];
     for budget in 0..=shift_return(width as u64) + 1 {
-        for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+        for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
             let compiled = compile_apply_with(apply_input(&module, &args, width, budget), mode).expect("shift loop");
             let (gates, layout) = gates(&compiled, width, 13);
             let inputs = (0..256).flat_map(|x| [(x, 0), (x, (x * 151 + 0x12a5) & 0x1fff)]);
@@ -395,7 +409,7 @@ done(i8 %out):
 fn proved_definite_switches_use_the_selected_target() {
     for (selector, value) in [(2, 3), (3, 5)] {
         let module = control_example(DEFINITE_SWITCH, 1, &format!(", i8 {selector}"));
-        for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+        for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
             compare_controls(&module, 3, mode, |bit| (if bit == 0 { 7 } else { value }, 0));
         }
     }
@@ -405,7 +419,8 @@ fn count_routes(label: &str, source: &str, width: usize, ordinary: &[Argument], 
     let module = load(source).expect("valid count example");
     let args = [Argument::Register(0..width as u64)].into_iter().chain(ordinary.iter().cloned()).collect::<Vec<_>>();
     let input = apply_input(&module, &args, width, budget);
-    for (mode, expected) in [ApplyMode::Automatic, ApplyMode::StepMachine].into_iter().zip(recorded) {
+    let mut costs = Vec::new();
+    for (mode, expected) in [ApplyMode::Structured, ApplyMode::StepMachine].into_iter().zip(recorded) {
         let compiled = compile_apply_with(input.clone(), mode).expect("compile count example");
         let mut device = CountingDevice::default();
         device.allocate(0..input.scratch_start).expect("allocate interface");
@@ -414,15 +429,21 @@ fn count_routes(label: &str, source: &str, width: usize, ordinary: &[Argument], 
         let measured = [counts.one_qubit, counts.two_qubit, counts.toffoli, counts.peak_qubits as u128, counts.depth];
         println!("{label}: {}, {measured:?}", compiled.construction);
         assert_eq!(measured, expected, "{label} at B={budget}, {mode:?}");
-        if mode == ApplyMode::Automatic {
+        costs.push([counts.toffoli, counts.peak_qubits as u128]);
+        if mode == ApplyMode::Structured {
             assert!(matches!(compiled.construction, Construction::Controlled { .. }));
-            let ample =
-                compile_apply(ApplyInput { budget: u64::MAX, ..input.clone() }).expect("compile with ample budget");
+            let ample = compile_apply_with(ApplyInput { budget: u64::MAX, ..input.clone() }, mode)
+                .expect("compile with ample budget");
             assert_eq!(ample.block.ops(), compiled.block.ops(), "{label} schedule is independent of surplus budget");
         }
         assert_eq!(counts.discarded_qubits, 0);
         assert_eq!(counts.zero_released_qubits, counts.peak_qubits as u128 - u128::from(input.scratch_start));
     }
+    let mut device = CountingDevice::default();
+    device.allocate(0..input.scratch_start).expect("allocate interface");
+    compile_apply(input).expect("compile the cheaper circuit").send(&mut device).expect("issue native gates");
+    let counts = device.counts();
+    assert_eq!(Some([counts.toffoli, counts.peak_qubits as u128]), costs.into_iter().min(), "{label}");
 }
 
 #[test]
@@ -433,16 +454,16 @@ fn control_and_step_machine_counts() {
         3,
         &[Argument::Value(3)],
         ORDINARY_LOOP_STEPS,
-        [[392, 432, 192, 117, 457], [292, 502, 222, 132, 401]],
+        [[392, 432, 192, 117, 457], [100, 198, 78, 61, 140]],
     );
     count_routes("meeting routes", MEETING_ROUTES, 1, &[], 3, [[3, 0, 0, 14, 1], [6, 6, 0, 14, 12]]);
     for (width, recorded) in [
-        (2, [[44, 14, 20, 26, 58], [78, 41, 41, 35, 82]]),
-        (3, [[104, 30, 46, 41, 102], [122, 123, 94, 62, 142]]),
-        (4, [[164, 52, 79, 59, 133], [174, 243, 166, 98, 212]]),
-        (5, [[248, 80, 121, 82, 197], [234, 401, 257, 143, 294]]),
-        (6, [[336, 114, 169, 108, 241], [302, 597, 367, 197, 388]]),
-        (8, [[532, 200, 284, 169, 338], [462, 1103, 644, 332, 612]]),
+        (2, [[44, 14, 20, 26, 58], [18, 6, 4, 18, 19]]),
+        (3, [[104, 30, 46, 41, 102], [36, 12, 10, 23, 36]]),
+        (4, [[164, 52, 79, 59, 133], [54, 17, 18, 29, 45]]),
+        (5, [[248, 80, 121, 82, 197], [80, 23, 28, 36, 60]]),
+        (6, [[336, 114, 169, 108, 241], [108, 29, 40, 44, 72]]),
+        (8, [[532, 200, 284, 169, 338], [174, 41, 70, 63, 93]]),
     ] {
         count_routes(&format!("shift i{width}"), &shift_loop(width), width, &[], shift_return(width as u64), recorded);
     }
@@ -452,7 +473,7 @@ fn control_and_step_machine_counts() {
         5,
         &[],
         NESTED_SHIFTS_STEPS,
-        [[256, 264, 215, 135, 291], [1460, 6652, 3111, 1538, 1142]],
+        [[256, 264, 215, 135, 291], [84, 79, 44, 55, 85]],
     );
     count_routes(
         "draining shifts",
@@ -460,7 +481,7 @@ fn control_and_step_machine_counts() {
         2 * DRAINING_SHIFTS_WIDTH,
         &[],
         DRAINING_SHIFTS_STEPS,
-        [[832, 648, 547, 309, 769], [4736, 23816, 10719, 5285, 3920]],
+        [[832, 648, 547, 309, 769], [636, 218, 262, 197, 234]],
     );
 }
 
@@ -482,7 +503,7 @@ done:
 "#
         );
         let module = control_example(&source, 8, "");
-        for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+        for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
             for budget in [0, 2] {
                 compare_controls(&module, budget, mode, |x| if budget == 0 { (0, 1) } else { (x, 0) });
             }
@@ -567,7 +588,7 @@ join(i8 %amount):
     for jump in ["br 1, live, cold", "br 0, cold, live"] {
         let module = control_example(&source(jump), 8, "");
         for budget in [0, 3, 4] {
-            for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+            for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
                 compare_controls(&module, budget, mode, |x| if budget < 4 { (0, 1) } else { (x << 1 & 255, 0) });
             }
         }
@@ -576,7 +597,7 @@ join(i8 %amount):
     let source = source("%choose = trunc i8 %input to i1\n    br %choose, live, cold");
     let module = control_example(&source, 8, "");
     for budget in [0, 4, 5] {
-        for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+        for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
             compare_controls(
                 &module,
                 budget,
@@ -634,10 +655,11 @@ fn a_drained_inner_word_stays_zero_on_later_outer_passes() {
     let module = load(&draining_shifts(sides, sides)).expect("valid nested shifts");
     let args = [Argument::Register(0..width as u64)];
     let input = apply_input(&module, &args, width, DRAINING_SHIFTS_STEPS);
-    let ample = compile_apply(ApplyInput { budget: 1000, ..input.clone() }).expect("emit at ample budget");
+    let compile = |input| compile_apply_with(input, ApplyMode::Structured);
+    let ample = compile(ApplyInput { budget: 1000, ..input.clone() }).expect("emit at ample budget");
     println!("drained {sides}-bit words: {}, {} gates", ample.construction, ample.block.ops().len() - 2);
     assert_eq!(ample.construction, Construction::Controlled { proved_passes: width });
-    let exact = compile_apply(input).expect("emit at the longest return");
+    let exact = compile(input).expect("emit at the longest return");
     assert_eq!(exact.block.ops(), ample.block.ops());
     let (gates, layout) = gates(&exact, width, 13);
     bits::check_states(&gates, layout, (0..1 << width).map(|x| (x, 0x12a5)), |x| {
@@ -649,13 +671,13 @@ fn a_drained_inner_word_stays_zero_on_later_outer_passes() {
     let small = control_example(&draining_shifts(outer, inner), outer + inner, "");
     let longest = 7 + 8 * outer as u64 + 5 * inner as u64;
     for budget in [longest - 1, longest, longest + 1] {
-        for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+        for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
             let (construction, _) = compare_controls(&small, budget, mode, |x| {
                 let outer = bit_length(x & 3);
                 let inner = if outer == 0 { 0 } else { bit_length(x >> 2) };
                 if budget >= 7 + 8 * outer + 5 * inner { (inner, 0) } else { (0, 1) }
             });
-            if budget >= longest && mode == ApplyMode::Automatic {
+            if budget >= longest && mode == ApplyMode::Structured {
                 assert_eq!(construction, Construction::Controlled { proved_passes: outer + inner });
             }
         }
@@ -688,7 +710,7 @@ done:
         "",
     );
     for budget in 0..=17 {
-        for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+        for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
             compare_controls(&module, budget, mode, |x| if x == 0 && budget >= 4 { (7, 0) } else { (0, 1) });
         }
     }
@@ -698,7 +720,7 @@ done:
 fn a_shift_by_zero_keeps_every_nonzero_input_running() {
     let source = shift_loop(2).replace("lshr i2 %x, 1", "lshr i2 %x, 0");
     let module = control_example(&source, 2, "");
-    for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+    for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
         compare_controls(&module, 20, mode, |x| if x == 0 { (0, 0) } else { (0, 1) });
     }
 }
@@ -726,10 +748,10 @@ no:
         );
         let module = control_example(&source, 1, "");
         for budget in 0..=5 {
-            for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+            for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
                 let (construction, _) =
                     compare_controls(&module, budget, mode, |x| if budget < 2 + x { (0, 1) } else { (7 - 4 * x, 0) });
-                if budget > 0 && mode == ApplyMode::Automatic {
+                if budget > 0 && mode == ApplyMode::Structured {
                     assert_eq!(construction, Construction::Controlled { proved_passes: 0 }, "{jump}, B={budget}");
                 }
             }
@@ -761,7 +783,7 @@ entry:
         2,
         "",
     );
-    for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+    for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
         for budget in 0..=10 {
             compare_controls(
                 &module,
@@ -792,7 +814,7 @@ entry:
         "",
     );
     for budget in [3, 4, 5] {
-        for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+        for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
             compare_controls(&module, budget, mode, |x| if budget < 4 { (0, 1) } else { ((x & 15) * (x >> 4), 0) });
         }
     }
@@ -816,7 +838,7 @@ fn remainder_faults_only_on_reached_zero_divisors() {
         };
         let source = format!("memory 1024\nfunc @f(i6 %input) -> i8 {{\nentry:\n{split}{body}}}\n");
         let module = control_example(&source, 6, "");
-        for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+        for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
             for budget in 0..=9 {
                 compare_controls(&module, budget, mode, |x| {
                     if conditional && x & 1 == 0 {
@@ -853,7 +875,7 @@ entry:
 "#
     );
     let module = control_example(&source, 6, "");
-    for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+    for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
         for budget in 0..=9 {
             compare_controls(&module, budget, mode, |x| {
                 let divisor = x >> 3;
@@ -872,7 +894,7 @@ entry:
 
     let module =
         control_example("memory 128\nfunc @f(i8 %input) -> i8 {\nentry:\n %r = urem i8 %input, 0\n ret %r\n}", 8, "");
-    for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+    for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
         for budget in [0, 1, 2] {
             compare_controls(&module, budget, mode, |_| (0, if budget == 0 { 1 } else { 2 }));
         }
@@ -897,7 +919,7 @@ entry:
         8,
         "",
     );
-    for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+    for mode in [ApplyMode::Structured, ApplyMode::StepMachine] {
         compare_controls(&module, 6, mode, |x| (x % 11, 0));
     }
 }

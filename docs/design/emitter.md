@@ -166,7 +166,10 @@ nested `apply`, gives `quantum_in_region` before checking the register or addres
 These attempts end the run for their enabled inputs before any side effect, with the same
 budget check as other instructions.
 
-Automatic mode first tries the in-place residue update described below. In the general
+Automatic mode first tries the in-place residue update described below, then control gates, then saved decisions. If one
+of these applies, it also builds the [step machine](#a-state-for-each-program-point) and emits the circuit with fewer
+Toffolis, then less scratch. (An in-place update against the step machine goes by the smaller product, as described
+there.) The step machine is abandoned as soon as it is dearer. In the general
 construction a qubit-dependent conditional jump can use **control gates**. A **guard** is a bit
 that is one exactly on the definite argument assignments that take a route. The compiler combines
 the incoming guard with the condition or its complement to form the two new guards. Each controls
@@ -277,51 +280,30 @@ Restoring division gives its trial-subtraction copies fresh identities, even whe
 the trial gate sequence fixed.
 
 A fact on a control route can resolve an identity to a literal for the inputs taking that route. Arithmetic, route joins,
-selector and call proofs, write guards and modular exit replay use the same identities. Copied-call proofs
+selector and call proofs, and modular exit replay use the same identities. Copied-call proofs
 number the argument sources by first occurrence and translate the result's identities back to the caller's
-bits. Gate operands retain their physical wire addresses. A private write also keeps a version for guarded
-byte selection.
+bits. Gate operands retain their physical wire addresses.
 
 Reversal ends the lifetime of temporary sources. Reusing a wire gives the new value a fresh identity.
 The in-place multiplier exposes its changing residue as immutable bits after the last update.
 
-**Private byte versions.** The emitter borrows the caller's ordinary
+**Private bytes.** The emitter borrows the caller's ordinary
 bytes and held-byte addresses when it compiles an applied call. A sparse map holds the current
 private value of each written byte, shared across copied calls. A load or store checks the full
 span for bounds before checking whether any byte holds qubits. Access to a held byte faults
 even if its qubits hold zero. Little-endian loads use the current private values for written
 bytes and the caller's values for the rest. Stores zero the unused high bits in a partial byte.
-An unconditional write to a definite address records literal values and shares a
-plain immutable wire without gates or scratch. Each shared bit keeps the identity
-of its byte version for guarded selection. This preserves the same equality of
-versions that separate retained copies would have, so a merge cannot introduce
-negative controls by conflating two copies. An inverted source uses the retained
-copy into a fresh positive wire. Plain stores use a retained copy once the 32-bit version counter fills.
-An overwrite replaces the map entry, so a value already loaded still refers to
-its original bits. The caller's memory stays intact.
+A store to a definite address replaces the map's entry by the stored bits themselves, literals and complements
+included, without a gate or a wire. A value already loaded still refers to its original bits: a wire that holds a
+value keeps it until the inverse. The caller's memory stays intact.
 A failed work-wire allocation prevents folding the affected gadget and fails circuit construction before
 emission.
 Calls and memory instructions use the same step budget.
 
-For each call the compiler reports the retained memory scratch qubits, the memory gates including the
-inverse, and the peak number of positions in current byte versions that refer to qubits. Several
-positions can refer to the same qubit. A later qubit-dependent choice can use the ordinary control
-construction until it needs a memory or stack operation. The step machine performs the
-accesses within the remaining whole-function budget. Loads and stores check the pre-tick map.
-Each successful store selects its bytes under its dispatch guard after all accesses in that tick
-have read. The guards are disjoint, so each input sees just its own store.
-
-When only fixed-address stores can reach a byte, the emitter can fold simultaneous
-literal writes. For each bit it starts with the old literal value and XORs the guards
-of writes that change that bit. Disjoint guards make this the selected value on each
-input. A single positive guard can be used directly as the byte's new bit, with a
-separate byte-version identity. Guards cancel by their canonical source and polarity.
-Bits with the same old value and writes share one parity computation. Symbolic byte
-values use ordinary selection. Any unproved store address disables folding for all
-declared bytes, including those in a disjoint declared region.
-
-Earlier versions are available to reverse the call. The compiler can prove an
-address definite on its dispatch guard by replaying the forward gates over at most eight distinct argument qubits.
+A later qubit-dependent choice can use the ordinary control construction until it needs an access whose address
+varies. In the step machine every program point has its own map ([below](#a-state-for-each-program-point)). The compiler
+can prove an address definite on its dispatch guard by replaying the forward gates over at most eight distinct argument
+qubits.
 
 **Constant values and remainder bounds.** The emitter proves a literal zero, a zero shifted
 by a qubit-dependent amount, and `(x*x) XOR x` on one bit. A remainder by a known
@@ -339,17 +321,16 @@ Each non-faulting candidate span must fit entirely in a declared segment. An unp
 is refused at the attempted instruction. The executor's bounds
 and held-byte checks still determine faults, in that order.
 
-The equality to a candidate address selects the bytes for that candidate. A load copies selected
-bits from the pre-tick map into a fresh word, leaving equal constant bits as literals. A store
-queues each candidate under its address equality and dispatch guard. Several candidate spans
-can cover the same byte. The tick combines their writes into one new version, keeping the old
-value for inputs that did not write. The controls are disjoint because a definite input executes
-one instruction per tick and has one address. Every version stays available through the inverse.
+The equality to a candidate address selects the bytes for that candidate, and exactly one candidate matches for an
+input whose access does not fault. A load gives a choice between the candidates' bytes. Candidates with the most
+common constant need no equality: the inputs that match no other candidate have one of them. A store
+gives each byte that some candidate covers a choice between its old value and the bytes stored there. If every
+candidate covers the byte, the old value drops out. Neither needs the dispatch bit, and a choice emits its gates only
+when something reads it.
 
 The report includes the number of varying load and store dispatches, the sum of in-bounds
-candidate span sizes, and the Toffolis and retained scratch from address selection. The latter
-include fault conditions, controlled copies and the cost of combining writes at a byte touched
-by a varying store. The gate counts include the inverse.
+candidate span sizes, and the Toffolis and scratch of the address equalities and fault conditions. The Toffolis include
+the inverse.
 
 **Private stack state.** Each copied frame has a stack pointer and a ceiling at the address just
 below its slots. A call with a dynamic stack reserves its slots below the current caller pointer.
@@ -397,11 +378,75 @@ the step machine. A copied fixed-charge loop can use the single-loop proof below
 
 The **step machine** carries one **dispatch bit** per possible program point, set for the
 definite assignments whose next instruction or terminator is there. In one **tick** it evaluates
-the operation at each such point once from the slot values at the start of the tick. The
-dispatch bits guard the writes and successor points. Only after all reads does the machine
-install the new slot values and dispatch bits. Incoming edges to a point are mutually exclusive
-per assignment, so XOR joins their dispatch bits. A returned or faulted assignment stops
+the operation at each such point once. The dispatch bits guard the successor points. Incoming edges to a point are
+mutually exclusive per assignment, so XOR joins their dispatch bits. A returned or faulted assignment stops
 dispatching. At the budget boundary each still-running assignment gets the code `budget`.
+
+#### A state for each program point
+
+Until 2026-12-23 all points shared one word per slot and one version per byte, and each write selected between the old
+and the new value under the dispatch bit. On the SQLite predicate over 16 rows those selects took 2,126,312 of
+3,697,047 Toffolis, and most kept a value that nothing read again ([record](../records/2026-12-23-state.md)). Now each
+point that some input may be at has its own **state**: the slots and the stack pointer of its frame and of the frames
+that called it (`frames.rs`), the private bytes, and **facts**, bits with a value known there. States share what they
+have in common. A step replaces entries of its own state. It needs no guard and no select, and a value that is only
+moved (`br` arguments, a call's arguments, a return, casts, shifts by a constant, loads and stores at definite addresses)
+needs no gate.
+
+**Meeting.** Where several edges lead to one point, their states are **merged** (`merges.rs`). A slot or byte with the
+same bits on all routes keeps them. Any other becomes a **deferred choice**: the values and the routes' dispatch bits
+are recorded, and no gate is emitted. The first instruction that reads a bit of it emits the choice of that bit, once.
+`select` and accesses at varying addresses give deferred choices too.
+
+**The cost of a choice.** For routes with the disjoint guards $g_r$ and values $b_r$ the bit is $\bigoplus_r g_r b_r$.
+Routes with the same source share one product: its guard is the XOR of theirs. A complement contributes only its guard,
+and so does a literal one. If no route has a literal, one source is written without a product and the others change it,
+since an input at the point takes exactly one route: $d$ different sources take $d-1$ Toffolis. With a literal they
+take $d$. A product with the difference of two sources holds it on the wire of one of them, with a CNOT before the
+Toffoli and one after. The XOR of a set of guards is computed once and kept, and the smaller of the set and its
+complement is used.
+
+**Facts.** After a branch on a bit, that bit is known on each side. After `icmp eq` against a literal in the
+same block, so are the bits compared. The same holds after a case of a `switch`, for the address at an entered
+`call_indirect`, and for the condition of a check that an input passed. A known bit is read as a literal. A merge
+keeps the facts that all its routes share. In a choice, a route may use its own facts: if a source is known on some
+route, the literal and the source can stand for each other there, whichever makes the choice cheaper. A bit
+known on every route, with values that tell the routes apart, serves as the parity of guards it equals.
+
+**Why it is right.** Take an input $x$ and its direct evaluation. Say that a value **holds** for $x$ if the gates emitted
+for it, now or later, give what direct evaluation has for $x$. The claim is that after $t$ ticks, if $x$ has neither
+returned nor faulted, exactly one dispatch bit is 1 for $x$, that of the point direct evaluation reaches in $t$ steps,
+and every value in that point's state holds for $x$, as does every fact. Nothing is claimed about the states of other
+points: their values are arbitrary for $x$.
+
+1. *A step.* The gates of an operation are total: for operands that hold they give the right result, for any others they
+   give some bits and return their work wires. Each result is a new value in the state of this point and of no other. So
+   the claim passes to the next point, where the only change is the instruction's own. A branch or switch edge ANDs
+   the dispatch bit with its condition, which holds for the inputs that are there, so exactly one edge keeps a 1. An
+   input without a 1 here has none after it.
+2. *A fault.* The failed condition holds, so $x$ leaves by the fault's guard or goes on, and not both. The outcome is
+   written under that guard alone, whatever the state holds. Conditions are taken in the order in which direct
+   evaluation tests them, each under what the earlier ones left. If every input at the point faults, the last condition
+   is not computed and what is left takes its code.
+3. *A meeting.* At most one route's guard is 1 for $x$. If one is, the choice gives that route's value, which
+   holds. If none is, $x$ is not at this point.
+4. *Reading late.* A deferred choice refers to guards and bits on wires. A wire that holds a value keeps it until the
+   inverse starts: gates write only fresh wires, and the ones that hold a difference for a moment restore the wire
+   before the next instruction's gates. So the choice gives the same bit whenever it is emitted. The choices it needs are
+   emitted first, and a merge refers only to earlier ones.
+5. *A value that is overwritten.* It leaves the state of the point, and steps read only their point's state. There is
+   no rule that calls a value dead, so there is none to get wrong: a value that some route still needs is in that
+   route's state, whatever other points did to theirs.
+6. *Facts.* A fact is added on an edge only for inputs that take it, and a merge drops those that not all routes have.
+   So replacing a bit by its known value changes it only for inputs that are elsewhere.
+7. *Varying addresses.* An input whose access does not fault matches exactly one candidate address, so the choice between
+   candidates is a meeting with the equalities as guards. The old value is the route of the inputs that match none of
+   the candidates covering the byte. An input at another point can match any candidate, which changes only this state.
+8. *The budget.* A tick is one step for every input. After the last tick a dispatch bit that is 1 gives `budget`,
+   and no state is read. A smaller budget emits a prefix of the ticks, with the same choices in it.
+
+A return reads its result from the state it returns from. The results are XORed into the output under the return's
+guard, so arbitrary values of other inputs do not reach it. Then the inverse replays the gate list backwards.
 
 A `switch` with one possible edge follows that edge directly. The call planner and
 dispatcher skip case values that disagree with known selector bits or with the
@@ -410,8 +455,9 @@ distinct sources, they also skip the default. A switch with multiple possible ed
 the step machine. Each remaining case compares the full selector with its case value
 and combines the match with the dispatch bit at that point. Case values are distinct,
 so XORing the matched dispatch bits out of the incoming dispatch bit gives the guard
-for a default that remains possible. Each target reads its arguments from the same
-pre-tick frame, including when several cases share a target. The whole switch costs
+for a default that remains possible. Without a default, the last case takes that guard and needs no
+comparison. Each target reads its arguments from the same
+state, including when several cases share a target. The whole switch costs
 one step.
 
 A qubit-dependent `call_indirect` uses the same instruction dispatch. The address is compared with
@@ -526,25 +572,25 @@ uses a budget that allows every input to return.
 | Example and budget | Construction | One-qubit gates | Two-qubit gates | Toffolis | Peak qubits | Depth |
 |---|---|---:|---:|---:|---:|---:|
 | Ordinary loop, 31 | Control gates | 392 | 432 | 192 | 117 | 457 |
-| Ordinary loop, 31 | Step machine | 292 | 502 | 222 | 132 | 401 |
+| Ordinary loop, 31 | Step machine | 100 | 198 | 78 | 61 | 140 |
 | Unequal routes, 3 | Control gates | 3 | 0 | 0 | 14 | 1 |
 | Unequal routes, 3 | Step machine | 6 | 6 | 0 | 14 | 12 |
 | 2-bit shift, 14 | Control gates | 44 | 14 | 20 | 26 | 58 |
-| 2-bit shift, 14 | Step machine | 78 | 41 | 41 | 35 | 82 |
+| 2-bit shift, 14 | Step machine | 18 | 6 | 4 | 18 | 19 |
 | 3-bit shift, 19 | Control gates | 104 | 30 | 46 | 41 | 102 |
-| 3-bit shift, 19 | Step machine | 122 | 123 | 94 | 62 | 142 |
+| 3-bit shift, 19 | Step machine | 36 | 12 | 10 | 23 | 36 |
 | 4-bit shift, 24 | Control gates | 164 | 52 | 79 | 59 | 133 |
-| 4-bit shift, 24 | Step machine | 174 | 243 | 166 | 98 | 212 |
+| 4-bit shift, 24 | Step machine | 54 | 17 | 18 | 29 | 45 |
 | 5-bit shift, 29 | Control gates | 248 | 80 | 121 | 82 | 197 |
-| 5-bit shift, 29 | Step machine | 234 | 401 | 257 | 143 | 294 |
+| 5-bit shift, 29 | Step machine | 80 | 23 | 28 | 36 | 60 |
 | 6-bit shift, 34 | Control gates | 336 | 114 | 169 | 108 | 241 |
-| 6-bit shift, 34 | Step machine | 302 | 597 | 367 | 197 | 388 |
+| 6-bit shift, 34 | Step machine | 108 | 29 | 40 | 44 | 72 |
 | 8-bit shift, 44 | Control gates | 532 | 200 | 284 | 169 | 338 |
-| 8-bit shift, 44 | Step machine | 462 | 1,103 | 644 | 332 | 612 |
+| 8-bit shift, 44 | Step machine | 174 | 41 | 70 | 63 | 93 |
 | Nested shifts, 53 | Control gates | 256 | 264 | 215 | 135 | 291 |
-| Nested shifts, 53 | Step machine | 1,460 | 6,652 | 3,111 | 1,538 | 1,142 |
+| Nested shifts, 53 | Step machine | 84 | 79 | 44 | 55 | 85 |
 | Draining shifts, 85 | Control gates | 832 | 648 | 547 | 309 | 769 |
-| Draining shifts, 85 | Step machine | 4,736 | 23,816 | 10,719 | 5,285 | 3,920 |
+| Draining shifts, 85 | Step machine | 636 | 218 | 262 | 197 | 234 |
 
 Run `cargo test -p bennett-emit --test apply controlled_apply -- --nocapture` for the counts and
 boundary checks. The simulator compares amplitudes with direct evaluation at the return
@@ -584,7 +630,7 @@ The carry of three bits is `a XOR (a XOR b) AND (a XOR c)`: one Toffoli on a new
 held on the wires of `b` and `c` meanwhile. The sum bit then takes the wire of the incoming carry, which nothing
 else reads. So a sum or difference of two `w`-bit words uses `w − 1` Toffolis and `w` wires, and an ordered
 comparison, which is a borrow chain, uses `w` and `w`. An equality uses `w − 1` Toffolis and at most `w` wires. These
-are the least: `k` Toffolis compute polynomials of degree at most `k + 1` in the inputs (Schnorr's degree bound: a function of degree `d` needs `d − 1` ANDs), and the top bit of a sum has
+are the least: `k` Toffolis compute polynomials of degree at most `k + 1` in the inputs (the degree bound of C. P. Schnorr, "The Multiplicative Complexity of Boolean Functions", AAECC-6, 1988), and the top bit of a sum has
 degree `w`, a borrow out of `w` bits degree `w + 1`, and an equality of two words degree `w`.
 Extended words repeat their top pair of bits: the carry and the sum stay the same from its
 second place on, and a comparison skips all but its highest place.

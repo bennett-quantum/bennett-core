@@ -61,8 +61,7 @@ impl Identity {
     }
 }
 
-// Callers choose between value equality, stored-version equality, and
-// physical gate addresses. A bit has no default equality.
+// Callers choose between value equality and physical gate addresses. A bit has no default equality.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Bit {
     Constant(bool),
@@ -75,7 +74,6 @@ pub(super) struct Qubit {
     // The identity describes the physical qubit's positive polarity.
     positive: Identity,
     inverted: bool,
-    version: u32,
 }
 
 impl Bit {
@@ -87,12 +85,12 @@ impl Bit {
 
     pub(super) fn produced(wire: Wire, generation: Generation) -> Self {
         let allocation = Source { wire, generation };
-        Self::Wire(Qubit { allocation, positive: Identity::Source(allocation, false), inverted: false, version: 0 })
+        Self::Wire(Qubit { allocation, positive: Identity::Source(allocation, false), inverted: false })
     }
 
     pub(super) fn copied(self, wire: Wire, generation: Generation) -> Self {
         let allocation = Source { wire, generation };
-        Self::Wire(Qubit { allocation, positive: self.identity(), inverted: false, version: 0 })
+        Self::Wire(Qubit { allocation, positive: self.identity(), inverted: false })
     }
 
     pub(super) fn not(self) -> Self {
@@ -138,23 +136,6 @@ impl Bit {
 
     pub(super) fn same_value(self, other: Self) -> bool {
         self.identity() == other.identity()
-    }
-
-    pub(super) fn stored(self, version: u32) -> Self {
-        match self {
-            Self::Constant(_) => self,
-            Self::Wire(qubit) => Self::Wire(Qubit { version, ..qubit }),
-        }
-    }
-
-    pub(super) fn same_version(self, other: Self) -> bool {
-        match (self, other) {
-            (Self::Constant(left), Self::Constant(right)) => left == right,
-            (Self::Wire(left), Self::Wire(right)) => {
-                left.allocation == right.allocation && left.inverted == right.inverted && left.version == right.version
-            }
-            (Self::Constant(_), Self::Wire(_)) | (Self::Wire(_), Self::Constant(_)) => false,
-        }
     }
 }
 

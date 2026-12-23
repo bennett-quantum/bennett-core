@@ -242,9 +242,9 @@ done:
         ))
         .expect("valid shift loop with effect");
         for budget in [32, 256] {
-            let (counts, construction) = compare(&module, ApplyMode::Automatic, budget, |a, b| {
-                if (a, b) == (0, 1) { (0, Fault::EffectInRegion.code()) } else { (3, 0) }
-            });
+            let expected = |a, b| if (a, b) == (0, 1) { (0, Fault::EffectInRegion.code()) } else { (3, 0) };
+            compare(&module, ApplyMode::Automatic, budget, expected);
+            let (counts, construction) = compare(&module, ApplyMode::Structured, budget, expected);
             assert_eq!(construction, Construction::Controlled { proved_passes: 2 }, "{tail}, B={budget}");
             assert_eq!(*expected_counts.get_or_insert(counts), counts, "{tail}, B={budget}");
         }

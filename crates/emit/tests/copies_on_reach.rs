@@ -484,10 +484,9 @@ fn an_apply_without_memory_is_compiled() {
     }
 }
 
-/// Copying on reach gives fewer Toffolis here and the plan of the entered calls less scratch: Toffolis decide. The
-/// plan alone took 4 Toffolis and 2 scratch qubits.
+/// An input that enters `@wrapper` has its address, so it is known there that `%x` is below 2 and that `%same` is 0.
 #[test]
-fn fewer_toffolis_win_over_less_scratch() {
+fn the_address_of_an_entered_call_is_known_in_it() {
     let source = "func @f(i2 %x) -> i8 {
 entry:
     %w = zext i2 %x to i8
@@ -509,15 +508,14 @@ entry:
     ret %a
 }";
     let costs = check(source, 2, 40, |x| if x < 2 { Ok(0) } else { Err(Fault::BadIndirect) });
-    assert_eq!(costs, [[0, 8]; 3]);
+    assert_eq!(costs, [[0, 0]; 3]);
 }
 
-/// A debt (`docs/DEBTS.md`, "Gate emitter"): the plan of every call gave this apply 10 Toffolis and 5 scratch
-/// qubits. The budget ends before the third call in `@walk`, so the plan of the entered calls proves that `@walk`
-/// never returns and takes the result of the indirect call to be `@double`'s. It then reads the argument's
-/// wires where the slot still holds literals. Every line counts: together they set the first allowance.
+/// The budget ends before the third call in `@walk`, so the plan of the entered calls proves that `@walk` never
+/// returns and takes the result of the indirect call to be `@double`'s. It then reads the argument's wires where the
+/// slot still holds literals. That cost 16 Toffolis when all inputs shared one word for a slot.
 #[test]
-fn facts_about_entered_calls_alone_can_cost_toffolis() {
+fn facts_about_entered_calls_alone_cost_nothing() {
     let source = "func @f(i2 %x) -> i8 {
 entry:
     %wide = zext i2 %x to i8
@@ -570,7 +568,7 @@ end:
     ret 0
 }";
     let costs = check(source, 2, 40, |x| if x < 2 { Ok(0) } else { Err(Fault::Budget) });
-    assert_eq!(costs, [[16, 8]; 3]);
+    assert_eq!(costs, [[0, 0]; 3]);
 }
 
 /// Copying on reach asks the replay which addresses the inputs hold. One value makes a plain call, although the
@@ -600,10 +598,10 @@ entry:
     assert_eq!(direct[2], computed[2]);
 }
 
-/// With nine input qubits copying on reach cannot see that no input takes the branch to a recursive call. The
-/// planner proves it, though its plan costs more than the first allowance.
+/// Nine input qubits are too many to replay. Every route brings the same literal to the branch, so none reaches the
+/// recursive call.
 #[test]
-fn a_wide_apply_refused_on_reach_is_planned() {
+fn a_wide_apply_does_not_reach_a_call_behind_a_literal() {
     let source = "func @f(i9 %x) -> i8 {
 entry:
     %small = icmp ult i9 %x, 100
@@ -647,16 +645,14 @@ entry:
     let (outcome, direct, _) = run(&module, 40, None);
     assert_eq!(outcome, Outcome::Returned(None));
     assert!(direct.iter().all(|state| state[1..] == [12, 0]));
-    for mode in [ApplyMode::Automatic, ApplyMode::StepMachine] {
+    for mode in MODES {
         let (outcome, states, _) = run(&module, 40, Some(mode));
         assert_eq!((outcome, states), (Outcome::Returned(None), direct.clone()), "{mode:?}");
     }
-    let (outcome, ..) = run(&module, 40, Some(ApplyMode::OnReach));
-    assert!(format!("{outcome:?}").contains("recursive call frames"), "{outcome:?}");
 }
 
 /// Control gates lower both sides of a branch, so they need a copy of the second call of `@leaf`, which no input
-/// enters within the budget. The planner adds it, and control gates are cheaper than the step machine here.
+/// enters within the budget. The planner adds it.
 #[test]
 fn control_gates_ask_for_a_call_no_input_enters() {
     let source = "func @f(i4 %x) -> i8 {
@@ -699,12 +695,24 @@ entry:
     ret 0
 }";
     let costs = check(source, 4, 17, |_| Err(Fault::Budget));
-    assert_eq!(costs, [[16, 8], [32, 16], [32, 16]]);
+    assert_eq!(costs, [[12, 6]; 3]);
+    let module = module(source, 4);
+    let mut constructions = Vec::new();
+    let main = module.function_named("main").expect("main");
+    let options = Options { machine_meaning: true, ..Options::default() };
+    let outcome =
+        Executor::new(&module, main, &[17], options).expect("start").run_emitted(&mut |input: ApplyInput<'_>| {
+            let compiled = compile_apply_with(input, ApplyMode::Structured)?;
+            constructions.push(compiled.construction);
+            Ok(compiled.block)
+        });
+    assert_eq!(outcome, Outcome::Returned(None));
+    assert!(matches!(constructions[..], [Construction::Controlled { .. }]), "{constructions:?}");
 }
 
-/// The plan is abandoned only when its own Toffolis pass those of copying on reach, however many ticks it takes.
+/// The divisors are literals at the points where they are read, however many ticks lead there.
 #[test]
-fn a_plan_with_many_ticks_and_no_toffolis_wins() {
+fn divisions_by_literals_take_no_toffolis() {
     let source = "func @f(i4 %x) -> i8 {
 entry:
     %w = zext i4 %x to i8
@@ -728,8 +736,7 @@ entry:
     ret 0
 }";
     let costs = check(source, 4, 40, |x| if x < 8 { Err(Fault::DivideByZero) } else { Ok(0) });
-    assert_eq!([costs[0][0], costs[1][0]], [0, 0]);
-    assert!(costs[2][0] > 0);
+    assert_eq!(costs.iter().map(|cost| cost[0]).collect::<Vec<_>>(), [0; 3]);
 }
 
 /// Copying on reach drops the call no input enters and beats the plan.

@@ -314,6 +314,7 @@ impl Circuit {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn retain_copy(&mut self, bit: Bit) -> Bit {
         let wire = self.fresh();
         self.xor_into(wire, bit, ONE);
