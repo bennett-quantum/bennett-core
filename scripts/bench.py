@@ -83,6 +83,9 @@ def count(root, options, label):
     bench = ROOT / "crates/bench"
     if root != ROOT:
         shutil.copytree(bench, root / "crates/bench", dirs_exist_ok=True)
+        # Counting needs no profile, and the emitter of an older revision has no such feature.
+        copied = root / "crates/bench/Cargo.toml"
+        copied.write_text(copied.read_text().replace('["bennett-emit/profile"]', "[]"))
         manifest = root / "Cargo.toml"
         text = manifest.read_text()
         if '"crates/bench"' not in text:
