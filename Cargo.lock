@@ -155,6 +155,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bennett-random"
+version = "0.1.0"
+dependencies = [
+ "bennett-emit",
+ "bennett-exec",
+ "bennett-ir",
+ "clap",
+ "rand",
+ "rand_chacha",
+]
+
+[[package]]
 name = "bennett-testkit"
 version = "0.1.0"
 dependencies = [

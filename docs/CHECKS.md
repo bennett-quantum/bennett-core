@@ -75,6 +75,42 @@ optimiser; classification is not a proof of support for every placement or custo
 The reasons record conditional handling and current debts. Native differential tests remain necessary.
 
 
+## Random programs
+
+`crates/random` generates device programs that `apply` a function to at most eight qubits, compiles each `apply` at several step
+budgets in the modes `Automatic` and `StepMachine`, and compares every circuit with direct evaluation on
+every input: the result, the fault code, unchanged inputs, zero scratch, and destinations that do not start at zero.
+Run it on a change of the gate emitter; it is not part of `scripts/check.sh`.
+
+```sh
+cargo run --release -p bennett-random -- run --seed 1 --count 5000 --out new.tsv
+```
+
+It exits non-zero for a wrong circuit or a panic and prints the program with its seed and number. A refusal is
+not an error; the summary counts them, and gives the share of each construction. `--jobs` sets the threads.
+A seed and a number name the same program on every machine, until `src/generate.rs` changes.
+
+To compare two builds, build the tool in both checkouts, with the same `crates/random`, and run the same seed and count in each:
+
+```sh
+bennett-random compare old.tsv new.tsv
+```
+
+It counts the circuits that are the same, cheaper, dearer in Toffolis, dearer only in scratch, newly compiled and newly refused, and
+prints the worst. It exits non-zero if a circuit the old build made is refused or wrong in the new one; a dearer circuit is
+for you to judge. The counts are the gates of the emitted list, before any cancelling.
+
+`show --seed S --number K` prints a program, `check` its circuits, and `reduce` a shorter program that is still
+wrong. `reduce --against OLD_TOOL` keeps what the other build's binary makes with fewer Toffolis.
+
+A run is a sample. A variable `ashr` made wrong on purpose for amounts of at least the word's width failed in 2 of
+1,500 programs, so use several seeds for a change to one operation.
+
+Not covered: more than eight input qubits, recursion, `setjmp`, `longjmp` and `retaddr` (the emitter
+refuses these inside an `apply`), and programs of the size C compiles to.
+`cargo test -p bennett-random` checks the tool itself: one changed gate must be found in
+the result, the fault, an input and the scratch.
+
 ## Measured attribute placements and native comparisons (2026-11-17)
 
 The inventory is a measurement of clang **18.1.3**, target `x86_64-pc-linux-gnu`, before any

@@ -6,6 +6,7 @@ members = [
     "crates/cli",
     "crates/testkit",
     "crates/bench",
+    "crates/random",
     "front/tests",
     "corpora/lua-probe/harness",
     "corpora/sqlite-on-device/harness",
