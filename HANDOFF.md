@@ -47,9 +47,8 @@ It is on the local branch `inline-units`, which is not pushed. [The
 record](docs/records/2026-12-23-program.md#held-functions-that-llvm-may-inline) says what it needs first.
 
 **Not finished:** the whole of `scripts/check.sh` has passed on `c61dfa6`. The landings after it passed the
-benchmark and their authors' tests, and the full run on them was still going. Three mutation runs of changed lines
-were still going too: the constants of loops (`6a45329`), the division (`151b2a2..ad9bf25`), and the benchmark and
-random-program tools.
+benchmark and their authors' tests, and the full run on them was still going. Two mutation runs of changed lines
+were still going too: the constants of loops (`6a45329`) and the division (`151b2a2..ad9bf25`).
 
 ### How to measure
 
