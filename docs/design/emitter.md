@@ -525,8 +525,8 @@ uses a budget that allows every input to return.
 
 | Example and budget | Construction | One-qubit gates | Two-qubit gates | Toffolis | Peak qubits | Depth |
 |---|---|---:|---:|---:|---:|---:|
-| Ordinary loop, 31 | Control gates | 460 | 494 | 204 | 169 | 413 |
-| Ordinary loop, 31 | Step machine | 324 | 570 | 232 | 181 | 397 |
+| Ordinary loop, 31 | Control gates | 392 | 432 | 192 | 117 | 457 |
+| Ordinary loop, 31 | Step machine | 292 | 502 | 222 | 132 | 401 |
 | Unequal routes, 3 | Control gates | 3 | 0 | 0 | 14 | 1 |
 | Unequal routes, 3 | Step machine | 6 | 6 | 0 | 14 | 12 |
 | 2-bit shift, 14 | Control gates | 44 | 14 | 20 | 26 | 58 |
@@ -534,17 +534,17 @@ uses a budget that allows every input to return.
 | 3-bit shift, 19 | Control gates | 104 | 30 | 46 | 41 | 102 |
 | 3-bit shift, 19 | Step machine | 122 | 123 | 94 | 62 | 142 |
 | 4-bit shift, 24 | Control gates | 164 | 52 | 79 | 59 | 133 |
-| 4-bit shift, 24 | Step machine | 174 | 245 | 166 | 99 | 212 |
+| 4-bit shift, 24 | Step machine | 174 | 243 | 166 | 98 | 212 |
 | 5-bit shift, 29 | Control gates | 248 | 80 | 121 | 82 | 197 |
-| 5-bit shift, 29 | Step machine | 234 | 407 | 257 | 146 | 294 |
+| 5-bit shift, 29 | Step machine | 234 | 401 | 257 | 143 | 294 |
 | 6-bit shift, 34 | Control gates | 336 | 114 | 169 | 108 | 241 |
-| 6-bit shift, 34 | Step machine | 302 | 609 | 367 | 203 | 388 |
+| 6-bit shift, 34 | Step machine | 302 | 597 | 367 | 197 | 388 |
 | 8-bit shift, 44 | Control gates | 532 | 200 | 284 | 169 | 338 |
-| 8-bit shift, 44 | Step machine | 462 | 1,133 | 644 | 347 | 612 |
-| Nested shifts, 53 | Control gates | 256 | 270 | 215 | 138 | 293 |
-| Nested shifts, 53 | Step machine | 1,460 | 6,926 | 3,111 | 1,675 | 1,160 |
+| 8-bit shift, 44 | Step machine | 462 | 1,103 | 644 | 332 | 612 |
+| Nested shifts, 53 | Control gates | 256 | 264 | 215 | 135 | 291 |
+| Nested shifts, 53 | Step machine | 1,460 | 6,652 | 3,111 | 1,538 | 1,142 |
 | Draining shifts, 85 | Control gates | 832 | 648 | 547 | 309 | 769 |
-| Draining shifts, 85 | Step machine | 4,736 | 24,474 | 10,719 | 5,614 | 4,314 |
+| Draining shifts, 85 | Step machine | 4,736 | 23,816 | 10,719 | 5,285 | 3,920 |
 
 Run `cargo test -p bennett-emit --test apply controlled_apply -- --nocapture` for the counts and
 boundary checks. The simulator compares amplitudes with direct evaluation at the return
@@ -562,7 +562,7 @@ of two words with distinct variable bits uses one Toffoli per bit pair by
 complementing the inputs and result of an AND. For a product
 of two words with distinct variable bits, `P` counts bit pairs in the retained columns,
 `F` counts full adders that produce a carry and `H` counts half adders that produce a
-carry. The product uses `2(P + 2F + H)` Toffolis, or `6w² − 6w` for two words of width
+carry. The product uses `2(P + F + H)` Toffolis, or `4w² − 2w` for two words of width
 `w ≥ 2` with a double-width result. The general remainder uses `6pm` for a dividend
 with `p` possible significant bits and a divisor with `m`. A general unsigned quotient
 uses `6pm − 2m` Toffolis. An eight-bit unsigned quotient at `B = 2` including its zero
@@ -573,12 +573,21 @@ are `w`. The two input negations and one result negation add a total of
 of `m` distinct variable bits uses `2(m − 1)` for `m ≥ 1`. A known nonzero modulus
 needs no zero-test gates, and a power-of-two modulus needs no reduction gates.
 
-| Operand width `w` | Product, `6w² − 6w` | Remainder, `p = 2w, m = w` | Variable divisor zero test, `2(w − 1)` |
+| Operand width `w` | Product, `4w² − 2w` | Remainder, `p = 2w, m = w` | Variable divisor zero test, `2(w − 1)` |
 |---:|---:|---:|---:|
-| 4 | 72 | 192 | 6 |
-| 6 | 180 | 432 | 10 |
-| 8 | 336 | 768 | 14 |
-| 64 | 24,192 | 49,152 | 126 |
+| 4 | 56 | 192 | 6 |
+| 6 | 132 | 432 | 10 |
+| 8 | 240 | 768 | 14 |
+| 64 | 16,256 | 49,152 | 126 |
+
+The carry of three bits is `a XOR (a XOR b) AND (a XOR c)`: one Toffoli on a new wire, with both differences
+held on the wires of `b` and `c` meanwhile. The sum bit then takes the wire of the incoming carry, which nothing
+else reads. So a sum or difference of two `w`-bit words uses `w − 1` Toffolis and `w` wires, and an ordered
+comparison, which is a borrow chain, uses `w` and `w`. An equality uses `w − 1` Toffolis and at most `w` wires. These
+are the least: `k` Toffolis compute polynomials of degree at most `k + 1` in the inputs (Schnorr's degree bound: a function of degree `d` needs `d − 1` ANDs), and the top bit of a sum has
+degree `w`, a borrow out of `w` bits degree `w + 1`, and an equality of two words degree `w`.
+Extended words repeat their top pair of bits: the carry and the sum stay the same from its
+second place on, and a comparison skips all but its highest place.
 
 A choice between two bits, `c ? y : n`, is `n XOR c AND (y XOR n)`: one Toffoli and one wire. The
 difference `y XOR n` is held on the wire of `y` while the Toffoli reads it, and two CNOTs put it there and
@@ -606,7 +615,7 @@ scratch in zero.
 The complete `mulmod` applies a double-width product followed by remainder with
 modulus `2^w − 3` held in an ordinary value. Both modes emit the same gate list at
 `B = 7`. For `3 ≤ w ≤ 64`, reversing both gadgets after copying the result gives
-`2((6w² − 6w) + 6(2w)w) = 36w² − 12w` Toffolis. At width two the modulus is
+`2((4w² − 2w) + 6(2w)w) = 32w² − 4w` Toffolis. At width two the modulus is
 one, so the remainder takes no gates and the complete circuit uses 24 Toffolis
 for the product and its reversal. Peak qubits include both inputs, the output and
 the fault register.
@@ -892,7 +901,7 @@ Words wider than 128 bits (out fields can be) are compared bit by bit, never as 
 `modexp` of `examples/shor.c`, written as a device program (the block `{base, modulus, exponent,
 residue}`, the fixture's `powmod`), compiles at its measured budget of 100 steps to the register form's
 circuit: 962 one-qubit gates, 3,236 CNOTs, 1,552 Toffolis, 16 scratch wires (37 qubits with its interface).
-With one step less, an input ends at the budget, and the step machine's circuit has 66,648 Toffolis. With
+With one step less, an input ends at the budget, and the step machine's circuit has 63,184 Toffolis. With
 `powmod` inlined at clang `-O2`, the value proof gives the same in-place counts at the finishing budget of 99 steps.
 At 98 steps the step machine gives the budget fault for exponent 255. Tests
 (`crates/emit/tests/block_apply.rs`) compare the simulator's direct evaluation with this circuit on the

@@ -1,8 +1,12 @@
 //! Reversible integer expressions. Every newly computed wire starts in zero.
 
+use std::collections::HashSet;
+
 use bennett_ir::{BinOp, CastOp, Predicate};
 
+use super::adders::{Term, full_add, majority};
 use super::bits::{Bit, Circuit, ONE, Word, ZERO, definite};
+use super::identity::Identity;
 use super::ranges::{product_bits, unsigned_max};
 use super::{division, products, shifts};
 
@@ -40,21 +44,26 @@ pub(super) fn fold_binary(circuit: &mut Circuit, op: BinOp, left: &[Bit], right:
     binary(circuit, op, left, right)
 }
 
-fn add(circuit: &mut Circuit, left: &[Bit], right: impl Iterator<Item = Bit>, mut carry: Bit) -> Word {
-    left.iter()
-        .zip(right)
-        .enumerate()
-        .map(|(index, (&a, b))| {
-            let different = circuit.xor(a, b);
-            let sum = circuit.xor(different, carry);
-            if index + 1 < left.len() {
-                let both = circuit.and(a, b);
-                let propagated = circuit.and(different, carry);
-                carry = circuit.xor(both, propagated);
-            }
-            sum
-        })
-        .collect()
+fn add(circuit: &mut Circuit, left: &[Bit], right: impl Iterator<Item = Bit>, carry: Bit) -> Word {
+    let pairs = left.iter().copied().zip(right).collect::<Vec<_>>();
+    // From the second of a run of equal pairs on (two extended words), the carry and the sum stay the same.
+    let repeated = pairs.last().map_or(0, |&(a, b)| {
+        pairs.iter().rev().take_while(|(left, right)| left.same_value(a) && right.same_value(b)).count()
+    });
+    let distinct = pairs.len() - repeated.saturating_sub(2);
+    let mut carry = Term::shared(carry);
+    let mut word = Word::with_capacity(pairs.len());
+    for (index, &(a, b)) in pairs[..distinct].iter().enumerate() {
+        let (sum, next) = full_add(circuit, [Term::shared(a), Term::shared(b), carry], index + 1 < distinct);
+        word.push(sum.bit);
+        if let Some(next) = next {
+            carry = next;
+        }
+    }
+    if let Some(&last) = word.last() {
+        word.resize(pairs.len(), last);
+    }
+    word
 }
 
 fn multiply(circuit: &mut Circuit, word: &[Bit], mut factor: u128) -> Word {
@@ -77,10 +86,9 @@ pub(super) fn compare(circuit: &mut Circuit, pred: Predicate, lhs: &[Bit], rhs: 
     }
     let checkpoint = circuit.checkpoint();
     let result = if matches!(pred, Predicate::Eq | Predicate::Ne) {
-        let equal = lhs.iter().zip(rhs).fold(ONE, |equal, (&a, &b)| {
-            let different = circuit.xor(a, b);
-            circuit.and(equal, different.not())
-        });
+        let equal = distinct_pairs(lhs.iter().copied().zip(rhs.iter().copied()))
+            .into_iter()
+            .fold(ONE, |equal, (a, b)| and_same(circuit, equal, a, b));
         if pred == Predicate::Eq { equal } else { equal.not() }
     } else {
         order(circuit, pred, lhs, rhs)
@@ -92,6 +100,35 @@ pub(super) fn compare(circuit: &mut Circuit, pred: Predicate, lhs: &[Bit], rhs: 
         return Bit::Constant(value);
     }
     result
+}
+
+// Two words differ first at the highest pair of unequal bits. A pair that comes again further up, as in
+// extended words, decides nothing in its lower place.
+fn distinct_pairs(pairs: impl DoubleEndedIterator<Item = (Bit, Bit)>) -> Vec<(Bit, Bit)> {
+    let mut seen = HashSet::new();
+    let mut kept = pairs
+        .rev()
+        .filter(|(a, b)| {
+            let complement = matches!(a.identity(), Identity::Literal(true) | Identity::Source(_, true));
+            seen.insert((a.with_flip(complement).identity(), b.with_flip(complement).identity()))
+        })
+        .collect::<Vec<_>>();
+    kept.reverse();
+    kept
+}
+
+/// `equal AND (a = b)`, with the difference on an operand's own wire while a Toffoli reads it.
+fn and_same(circuit: &mut Circuit, equal: Bit, a: Bit, b: Bit) -> Bit {
+    if equal.literal().is_some() || a.literal().is_some() || b.literal().is_some() || a.same_value(b) {
+        let different = circuit.xor(a, b);
+        return circuit.and(equal, different.not());
+    }
+    // `equal` can itself be a bit of one word that was compared with a constant.
+    let on = |bit: Bit| bit.wire().zip(equal.wire()).is_some_and(|((left, _), (right, _))| left == right);
+    let (held, other) = if on(b) { (a, b) } else { (b, a) };
+    let wire = circuit.fresh();
+    circuit.with_difference(held, other, |circuit, different| circuit.xor_into(wire, equal, different.not()));
+    circuit.value(wire)
 }
 
 fn order(circuit: &mut Circuit, pred: Predicate, lhs: &[Bit], rhs: &[Bit]) -> Bit {
@@ -106,13 +143,12 @@ fn order(circuit: &mut Circuit, pred: Predicate, lhs: &[Bit], rhs: &[Bit]) -> Bi
         .zip(rhs)
         .enumerate()
         .map(|(index, (&a, &b))| if signed && index + 1 == lhs.len() { (a.not(), b.not()) } else { (a, b) });
+    let pairs = distinct_pairs(pairs);
     // Any known difference decides the comparison of its bit and all lower bits.
-    let decisive = pairs.clone().enumerate().rfind(|&(_, (a, b))| a.same_value(b.not()));
-    let (first, mut less) = decisive.map_or((0, ZERO), |(index, (_, b))| (index + 1, b));
-    for (a, b) in pairs.skip(first) {
-        let different = circuit.xor(a, b);
-        less = circuit.select(different, b, less);
-    }
+    let decisive = pairs.iter().rposition(|(a, b)| a.same_value(b.not()));
+    let (first, less) = decisive.map_or((0, ZERO), |index| (index + 1, pairs[index].1));
+    // Where the bits differ, `b` decides, and otherwise the lower bits do: a borrow.
+    let less = pairs[first..].iter().fold(less, |less, &(a, b)| majority(circuit, a.not(), b, less));
     if matches!(pred, Predicate::Ule | Predicate::Uge | Predicate::Sle | Predicate::Sge) { less.not() } else { less }
 }
 

@@ -31,6 +31,23 @@ pub(super) fn definite(word: &[Bit]) -> Option<u128> {
     word.iter().enumerate().try_fold(0, |value, (index, bit)| bit.literal().map(|set| value | u128::from(set) << index))
 }
 
+/// The symbolic bits left in the XOR of `bits` after equal and opposite ones cancel, and whether to
+/// complement their XOR.
+pub(super) fn distinct_terms(bits: &[Bit]) -> (Vec<Bit>, bool) {
+    let mut terms = Vec::<Bit>::new();
+    let mut inverted = false;
+    for &bit in bits {
+        if let Some(value) = bit.literal() {
+            inverted ^= value;
+        } else if let Some(index) = terms.iter().position(|term| term.same_value(bit) || term.same_value(bit.not())) {
+            inverted ^= !terms.remove(index).same_value(bit);
+        } else {
+            terms.push(bit);
+        }
+    }
+    (terms, inverted)
+}
+
 pub(super) struct Circuit {
     start: Wire,
     next: Option<Wire>,
@@ -205,24 +222,26 @@ impl Circuit {
     }
 
     pub(super) fn xor(&mut self, left: Bit, right: Bit) -> Bit {
-        match (left.literal(), right.literal()) {
-            (Some(value), _) => right.with_flip(value),
-            (_, Some(value)) => left.with_flip(value),
-            (None, None) => {
-                if left.same_value(right) {
-                    return ZERO;
-                }
-                if left.same_value(right.not()) {
-                    return ONE;
-                }
-                let (_, neg_a) = left.wire().expect("symbolic XOR operand");
-                let (_, neg_b) = right.wire().expect("symbolic XOR operand");
+        let (terms, inverted) = distinct_terms(&[left, right]);
+        match terms.as_slice() {
+            [] => Bit::Constant(inverted),
+            &[bit] => bit.with_flip(inverted),
+            terms => {
                 let wire = self.fresh();
-                self.xor_into(wire, left.with_flip(neg_a), ONE);
-                self.xor_into(wire, right.with_flip(neg_b), ONE);
-                self.value(wire).with_flip(neg_a ^ neg_b)
+                self.xor_onto(self.value(wire), terms).with_flip(inverted)
             }
         }
+    }
+
+    /// The XOR of `held` and `terms` on the wire of `held`, whose old value nothing reads again.
+    pub(super) fn xor_onto(&mut self, held: Bit, terms: &[Bit]) -> Bit {
+        let (target, mut inverted) = held.wire().expect("a held bit has a wire");
+        for bit in terms {
+            let (control, complement) = bit.wire().expect("a symbolic bit has a wire");
+            self.flip(target, vec![control]);
+            inverted ^= complement;
+        }
+        Bit::produced(target, Generation::next()).with_flip(inverted)
     }
 
     pub(super) fn select(&mut self, condition: Bit, yes: Bit, no: Bit) -> Bit {
@@ -439,6 +458,13 @@ mod tests {
                     [wires[0] == wires[1], wires[0] == wires[2], wires[1] == wires[2]];
                 let toffolis = usize::from(!opposite && !(yes_known && no_known));
                 assert!(scratch <= 1, "{wires:?} {flips}");
+                let cnots = circuit.forward_gates().iter().filter(|gate| gate.controls.len() == 1).count();
+                let expected = match (yes_known || no_known, opposite) {
+                    (true, _) => 0,
+                    (false, true) => 2,
+                    (false, false) => 3,
+                };
+                assert!(cnots <= expected, "{wires:?} {flips}: {cnots} CNOTs");
                 let block = circuit.finish(0, "select").expect("valid gadget wires");
                 for values in 0..1u128 << args {
                     let value = |i: usize| values >> wires[i] & 1 ^ flips >> i & 1;

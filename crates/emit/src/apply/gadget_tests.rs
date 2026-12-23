@@ -4,12 +4,26 @@ use bennett_exec::{BlockOp, GateBlock};
 
 use super::bits::Word;
 
+/// Checks the value of `result` and the number of Toffolis of a gadget that clears its work wires.
 pub(super) fn check(block: &GateBlock, result: &Word, inputs: &[(usize, u128)], expected: u128, toffolis: usize) {
+    let work_start = result.iter().filter_map(|bit| bit.wire()).map(|(wire, _)| wire as usize + 1).max().unwrap_or(0);
+    let (found, measured, wires) = simulate(block, result, inputs);
+    assert_eq!((found, measured), (expected, toffolis));
+    let args = inputs.iter().map(|&(width, _)| width).sum::<usize>();
+    assert!(wires[work_start.max(args)..].iter().all(|&bit| !bit), "gadget work wires must return to zero");
+}
+
+/// The value of `result` on `inputs` and the number of Toffolis.
+pub(super) fn run(block: &GateBlock, result: &Word, inputs: &[(usize, u128)]) -> (u128, usize) {
+    let (found, toffolis, _) = simulate(block, result, inputs);
+    (found, toffolis)
+}
+
+fn simulate(block: &GateBlock, result: &Word, inputs: &[(usize, u128)]) -> (u128, usize, Vec<bool>) {
     let [BlockOp::Allocate(scratch), gates @ .., BlockOp::ReleaseZero(_)] = block.ops() else {
         panic!("expected one scratch range");
     };
     let measured = gates.iter().filter(|op| matches!(op, BlockOp::Gate(gate) if gate.controls.len() == 2)).count();
-    assert_eq!(measured, toffolis);
 
     let mut wires = vec![false; scratch.end as usize];
     let args =
@@ -24,18 +38,13 @@ pub(super) fn check(block: &GateBlock, result: &Word, inputs: &[(usize, u128)], 
             wires[gate.target as usize] ^= true;
         }
     }
-    let mut work_start = args.len();
     let found = result.iter().enumerate().fold(0, |value, (i, bit)| {
         let actual = match bit.wire() {
             None => bit.literal().expect("a literal bit"),
-            Some((wire, inverted)) => {
-                work_start = work_start.max(wire as usize + 1);
-                wires[wire as usize] ^ inverted
-            }
+            Some((wire, inverted)) => wires[wire as usize] ^ inverted,
         };
         value | (u128::from(actual) << i)
     });
-    assert_eq!(found, expected);
     assert_eq!(&wires[..args.len()], &args);
-    assert!(wires[work_start..].iter().all(|&bit| !bit), "gadget work wires must return to zero");
+    (found, measured, wires)
 }

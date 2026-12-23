@@ -1,5 +1,6 @@
 //! Compile an ordinary applied function to a reversible compute, copy and undo circuit.
 
+mod adders;
 mod allowance;
 mod arithmetic;
 mod bits;

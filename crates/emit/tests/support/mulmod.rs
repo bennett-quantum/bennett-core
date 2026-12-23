@@ -123,7 +123,7 @@ fn mulmod_permutation_and_count_from_two_to_sixty_four_bits() {
         auto.send(&mut counter).expect("count native gates");
         let counts = counter.counts();
         let w_terms = u128::from(w);
-        let expected_toffolis = if width == 2 { 24 } else { 36 * w_terms * w_terms - 12 * w_terms };
+        let expected_toffolis = if width == 2 { 24 } else { 32 * w_terms * w_terms - 4 * w_terms };
         assert_eq!(counts.toffoli, expected_toffolis);
         assert_eq!(counts.discarded_qubits, 0);
         assert_eq!(counts.zero_released_qubits, counts.peak_qubits as u128 - u128::from(input.scratch_start));

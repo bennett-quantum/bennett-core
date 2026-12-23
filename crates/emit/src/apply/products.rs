@@ -1,5 +1,6 @@
 //! Truncated unsigned products by reducing the columns of partial products.
 
+use super::adders::{Term, full_add};
 use super::bits::{Bit, Circuit, Word, ZERO};
 use super::ranges::{product_bits, unsigned_max};
 
@@ -12,7 +13,7 @@ pub(super) fn multiply(circuit: &mut Circuit, left: &[Bit], right: &[Bit]) -> Wo
         for (i, &a) in left.iter().take(width).enumerate() {
             for (j, &b) in right.iter().take(width - i).enumerate() {
                 if !a.is_zero() && !b.is_zero() {
-                    columns[i + j].push(circuit.and(a, b));
+                    columns[i + j].push(Term::and(circuit, a, b));
                 }
             }
         }
@@ -25,22 +26,14 @@ pub(super) fn multiply(circuit: &mut Circuit, left: &[Bit], right: &[Bit]) -> Wo
             while column.len() >= 2 {
                 let a = column.pop().expect("two bits remain");
                 let b = column.pop().expect("two bits remain");
-                let different = circuit.xor(a, b);
-                if let Some(c) = column.pop() {
-                    column.push(circuit.xor(different, c));
-                    if let Some(higher) = &mut next {
-                        let both = circuit.and(a, b);
-                        let propagated = circuit.and(different, c);
-                        higher.push(circuit.xor(both, propagated));
-                    }
-                } else {
-                    column.push(different);
-                    if let Some(higher) = &mut next {
-                        higher.push(circuit.and(a, b));
-                    }
+                let c = column.pop().unwrap_or(Term::shared(ZERO));
+                let (sum, carry) = full_add(circuit, [a, b, c], next.is_some());
+                column.push(sum);
+                if let (Some(higher), Some(carry)) = (&mut next, carry) {
+                    higher.push(carry);
                 }
             }
-            word.push(column.pop().unwrap_or(ZERO));
+            word.push(column.pop().map_or(ZERO, |sum| sum.bit));
         }
         word
     });
@@ -64,7 +57,7 @@ mod tests {
             let full = height.saturating_sub(1) / 2;
             let half = usize::from(height != 0 && height.is_multiple_of(2));
             if column + 1 < width {
-                count += 2 * full + half;
+                count += full + half;
             }
             incoming = full + half;
         }
